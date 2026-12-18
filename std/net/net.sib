@@ -79,7 +79,7 @@ pub {
     }
 
     func listen(host: string, port: u16, backlog: i32) ?TcpListener {
-        let bindHost: string = if __str_len(host) == 0 : "0.0.0.0" ?: host
+        let bindHost: string = if __str_len(host) == 0 : "0.0.0.0" ? host
         ip := parseIpv4(bindHost)
         if ip == null {
             return null
@@ -88,7 +88,7 @@ pub {
         if fd < 0 {
             return null
         }
-        bl := if backlog <= 0 : i32(16) ?: backlog
+        bl := if backlog <= 0 : i32(16) ? backlog
         if __net_bind_listen(fd, ip, port, bl) != 0 {
             _ := __net_close(fd)
             return null
@@ -147,7 +147,7 @@ pub impl TcpStream {
         if maxBytes == 0 {
             return NetReadResult{ok: true, eof: false, errCode: 0, data: ""}
         }
-        cap := if maxBytes > MAX_NET_READ : MAX_NET_READ ?: maxBytes
+        cap := if maxBytes > MAX_NET_READ : MAX_NET_READ ? maxBytes
         buf := __alloc(cap + 1)
         if __ptr_to_usize(buf) == 0 {
             return NetReadResult{ok: false, eof: false, errCode: 12, data: ""}
@@ -180,7 +180,7 @@ pub impl TcpStream {
                 if sent > 0 {
                     return isize(sent)
                 }
-                return if n < 0 : n ?: isize(-1)
+                return if n < 0 : n ? isize(-1)
             }
             sent = sent + usize(n)
         }
@@ -203,7 +203,7 @@ pub impl TcpStream {
                 if sent > 0 {
                     return isize(sent)
                 }
-                return if n < 0 : n ?: isize(-1)
+                return if n < 0 : n ? isize(-1)
             }
             sent = sent + usize(n)
         }

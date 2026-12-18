@@ -1,6 +1,6 @@
 func maxListElems(elemSize: usize) usize {
     // Cap allocations safely across 32-bit and 64-bit targets without multiply overflow.
-    maxBytes := if sizeof(usize) <= 4 : usize(1073741824) ?: usize(4611686018427387904)
+    maxBytes := if sizeof(usize) <= 4 : usize(1073741824) ? usize(4611686018427387904)
     if elemSize <= 1 {
         return maxBytes
     }
@@ -10,7 +10,7 @@ func maxListElems(elemSize: usize) usize {
 func allocListBuf(elems: usize, elemSize: usize, ctx: string) *u8 {
     limit := maxListElems(elemSize)
     if elems > limit : panic("{}: capacity {} exceeds limit {}", ctx, elems, limit)
-    bytesNeeded := if elems == 0 : elemSize ?: elems * elemSize
+    bytesNeeded := if elems == 0 : elemSize ? elems * elemSize
     p := __alloc(bytesNeeded)
     if __ptr_to_usize(p) == 0 : panic("{}: out of memory", ctx)
     p
@@ -36,7 +36,7 @@ pub {
     }
 
     func ptrListWithCap(cap: usize) PtrList {
-        initial := if cap < 8 : usize(8) ?: cap
+        initial := if cap < 8 : usize(8) ? cap
         raw := allocListBuf(initial, sizeof(usize), "list.ptrListWithCap")
         PtrList{items: __cast_ptr_usize(raw), len: 0, cap: initial}
     }
@@ -135,7 +135,7 @@ pub impl PtrList {
     }
 
     func clone(l: *PtrList) PtrList {
-        c := if l.cap < 8 : usize(8) ?: l.cap
+        c := if l.cap < 8 : usize(8) ? l.cap
         raw := allocListBuf(c, sizeof(usize), "PtrList.clone")
         if l.len > 0 {
             __memcpy(raw, l.items as *u8, l.len * sizeof(usize))
@@ -290,7 +290,7 @@ pub {
     }
 
     func i64ListWithCap(cap: usize) I64List {
-        initial := if cap < 8 : usize(8) ?: cap
+        initial := if cap < 8 : usize(8) ? cap
         raw := allocListBuf(initial, 8, "list.i64ListWithCap")
         I64List{items: __cast_ptr_i64(raw), len: 0, cap: initial}
     }
@@ -388,7 +388,7 @@ pub impl I64List {
     }
 
     func clone(l: *I64List) I64List {
-        c := if l.cap < 8 : usize(8) ?: l.cap
+        c := if l.cap < 8 : usize(8) ? l.cap
         raw := allocListBuf(c, 8, "I64List.clone")
         if l.len > 0 {
             __memcpy(raw, l.items as *u8, l.len * 8)
@@ -417,7 +417,7 @@ pub {
     }
 
     func u8ListWithCap(cap: usize) U8List {
-        initial := if cap < 16 : usize(16) ?: cap
+        initial := if cap < 16 : usize(16) ? cap
         raw := allocListBuf(initial, 1, "list.u8ListWithCap")
         U8List{items: raw, len: 0, cap: initial}
     }
@@ -515,7 +515,7 @@ pub impl U8List {
     }
 
     func clone(l: *U8List) U8List {
-        c := if l.cap < 16 : usize(16) ?: l.cap
+        c := if l.cap < 16 : usize(16) ? l.cap
         raw := allocListBuf(c, 1, "U8List.clone")
         if l.len > 0 {
             __memcpy(raw, l.items, l.len)
@@ -559,7 +559,7 @@ pub {
     }
 
     func usizeListWithCap(cap: usize) UsizeList {
-        initial := if cap < 8 : usize(8) ?: cap
+        initial := if cap < 8 : usize(8) ? cap
         raw := allocListBuf(initial, sizeof(usize), "list.usizeListWithCap")
         UsizeList{items: __cast_ptr_usize(raw), len: 0, cap: initial}
     }
@@ -657,7 +657,7 @@ pub impl UsizeList {
     }
 
     func clone(l: *UsizeList) UsizeList {
-        c := if l.cap < 8 : usize(8) ?: l.cap
+        c := if l.cap < 8 : usize(8) ? l.cap
         raw := allocListBuf(c, sizeof(usize), "UsizeList.clone")
         if l.len > 0 {
             __memcpy(raw, l.items as *u8, l.len * sizeof(usize))

@@ -144,7 +144,7 @@ pub {
         if gStdinPtr != null && gStdinOff < gStdinLen {
             let bp: *u8 = gStdinPtr
             avail := gStdinLen - gStdinOff
-            take := if avail < maxBytes : avail ?: maxBytes
+            take := if avail < maxBytes : avail ? maxBytes
             __memcpy(buf, __ptr_add(bp, gStdinOff), take)
             gStdinOff = gStdinOff + take
             if gStdinOff >= gStdinLen {
@@ -181,7 +181,7 @@ pub {
         if fd == 0 && gStdinPtr != null && gStdinOff < gStdinLen {
             let bp: *u8 = gStdinPtr
             avail := gStdinLen - gStdinOff
-            take := if avail < count : avail ?: count
+            take := if avail < count : avail ? count
             __memcpy(buf, __ptr_add(bp, gStdinOff), take)
             gStdinOff = gStdinOff + take
             if gStdinOff >= gStdinLen {
@@ -264,7 +264,7 @@ pub {
     }
 
     func readLspFrame(maxFrameBytes: usize) IoResult {
-        limit := if maxFrameBytes == 0 || maxFrameBytes > MAX_STREAM_READ : MAX_STREAM_READ ?: maxFrameBytes
+        limit := if maxFrameBytes == 0 || maxFrameBytes > MAX_STREAM_READ : MAX_STREAM_READ ? maxFrameBytes
         if ensureStdinBuf() == null {
             return IoResult{ok: false, errCode: ERR_NOMEM, text: ""}
         }
@@ -309,7 +309,7 @@ pub {
                 }
             }
 
-            segLen := if foundNl : (gStdinOff - startOff - 1) ?: (gStdinOff - startOff)
+            segLen := if foundNl : (gStdinOff - startOff - 1) ? (gStdinOff - startOff)
             if segLen > 0 {
                 lineBuf.appendRaw(__ptr_add(bp, startOff), segLen)
             }
@@ -380,7 +380,7 @@ pub {
         }
 
         fsize := __sys_fsize(fd)
-        let buf: bytes.Bytes = if fsize > 0 && fsize < 67108864 : bytes.withCap(usize(fsize) + 1) ?: bytes.withCap(4096)
+        let buf: bytes.Bytes = if fsize > 0 && fsize < 67108864 : bytes.withCap(usize(fsize) + 1) ? bytes.withCap(4096)
 
         scratch := __alloc(4096)
         if __ptr_to_usize(scratch) == 0 {

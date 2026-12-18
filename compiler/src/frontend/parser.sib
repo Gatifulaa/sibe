@@ -766,7 +766,7 @@ impl Parser {
         st.line = tok.line
         st.col = tok.col
         kw := tok.lexeme
-        shortOp := if st.isMut : ":=" ?: ":=="
+        shortOp := if st.isMut : ":=" ? ":=="
         let name: string = ""
         if p.atKind(lexer.TOK_IDENT) {
             nt := p.advance()
@@ -1052,6 +1052,9 @@ impl Parser {
             st.body = thenStmt
             if p.atKind(lexer.TOK_ELVIS) {
                 p.advance()
+                st.elseBody = p.parseInlineIfStmtBody()
+            } else if p.atKind(lexer.TOK_QUESTION) {
+                p.advance()
                 st.elseBody = p.parseStmt()
             } else if p.atKind(lexer.TOK_ELSE) {
                 p.advance()
@@ -1123,14 +1126,65 @@ impl Parser {
         ex
     }
 
+    func parseInlineIfStmtBody(p: *Parser) *ast.StmtNode {
+        st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
+        st.kind = ast.STMT_IF
+        st.line = p.cur().line
+        st.col = p.cur().col
+        st.cond = p.parseCondExpr()
+        p.expectKind(lexer.TOK_COLON, "expected ':' after condition in inline if")
+        st.body = p.parseStmt()
+        if p.atKind(lexer.TOK_ELVIS) {
+            p.advance()
+            st.elseBody = p.parseInlineIfStmtBody()
+        } else if p.atKind(lexer.TOK_QUESTION) {
+            p.advance()
+            st.elseBody = p.parseStmt()
+        }
+        p.setStmtSemi(st)
+        st
+    }
+
+    func parseInlineIfExprAfterIf(p: *Parser, line: usize, col: usize) *ast.ExprNode {
+        cond := p.parseCondExpr()
+        p.expectKind(lexer.TOK_COLON, "expected ':' after condition in inline if expression")
+        thenExpr := p.parseExpr(PREC_LOWEST)
+        let elseExpr: ?*ast.ExprNode = null
+        if p.atKind(lexer.TOK_ELVIS) {
+            et := p.advance()
+            elseExpr = p.parseInlineIfExprAfterIf(et.line, et.col)
+        } else if p.atKind(lexer.TOK_QUESTION) {
+            p.advance()
+            elseExpr = p.parseExpr(PREC_LOWEST)
+        } else {
+            p.addErr(p.cur(), "expected '?:' or '?' in inline if expression")
+        }
+        ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
+        ex.kind = ast.EXPR_IF
+        ex.cond = cond
+        ex.left = thenExpr
+        ex.right = elseExpr
+        ex.line = line
+        ex.col = col
+        ex
+    }
+
     func parseIfExpr(p: *Parser) *ast.ExprNode {
         tok := p.advance() // 'if'
         cond := p.parseCondExpr()
         if p.atKind(lexer.TOK_COLON) {
             p.advance()
             thenExpr := p.parseExpr(PREC_LOWEST)
-            p.expectKind(lexer.TOK_ELVIS, "expected '?:' in inline if expression")
-            elseExpr := p.parseExpr(PREC_LOWEST)
+            let elseExpr: ?*ast.ExprNode = null
+            if p.atKind(lexer.TOK_ELVIS) {
+                et := p.advance()
+                elseExpr = p.parseInlineIfExprAfterIf(et.line, et.col)
+            } else if p.atKind(lexer.TOK_QUESTION) {
+                p.advance()
+                elseExpr = p.parseExpr(PREC_LOWEST)
+            } else {
+                p.addErr(p.cur(), "expected '?:' or '?' in inline if expression")
+            }
             ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
             ex.kind = ast.EXPR_IF
             ex.cond = cond
@@ -1552,7 +1606,7 @@ impl Parser {
             p.advance()
             rhs := p.parseExpr(opPrec)
             inf := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
-            inf.kind = if okKind == lexer.TOK_DOTDOT : ast.EXPR_RANGE ?: ast.EXPR_INFIX
+            inf.kind = if okKind == lexer.TOK_DOTDOT : ast.EXPR_RANGE ? ast.EXPR_INFIX
             inf.op = opTok.lexeme
             inf.left = left
             inf.right = rhs
@@ -1622,7 +1676,7 @@ impl Parser {
         }
         if k == lexer.TOK_AT {
             atTok := p.advance()
-            let attrDoc: string = if bytes.strLen(doc) > 0 : doc ?: atTok.doc
+            let attrDoc: string = if bytes.strLen(doc) > 0 : doc ? atTok.doc
             if !p.atKind(lexer.TOK_IDENT) || p.cur().lexeme != "test" {
                 p.addErr(p.cur(), "unknown attribute (expected '@test')")
                 p.syncTop(outerPub)
@@ -1731,7 +1785,7 @@ pub {
 func test_parser_decls_extern_and_test_attr() {
     let raw: mem.Arena = mem.createScratchArena()
     let a: *mem.Arena = &raw
-    src := "extern \"C\" func puts(s: *u8) i32\nextern \"C\" {\n    pub func strlen(s: *u8) usize\n}\nstruct Pair { pub a: i32, pub b: i32 }\n@test\nfunc smoke() {\n    v := if true : 10 ?: 20\n}\n"
+    src := "extern \"C\" func puts(s: *u8) i32\nextern \"C\" {\n    pub func strlen(s: *u8) usize\n}\nstruct Pair { pub a: i32, pub b: i32 }\n@test\nfunc smoke() {\n    v := if true : 10 ? 20\n}\n"
     prog := parseProgram(a, src, "parse_ok.sib")
     assertEq(prog.errors.len(), usize(0))
     assertEq(prog.structs.len(), usize(1))

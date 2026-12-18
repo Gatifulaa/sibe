@@ -153,19 +153,19 @@ pub {
     }
 
     func exeExt() string {
-        if isWindows() : ".exe" ?: ""
+        if isWindows() : ".exe" ? ""
     }
 
     func objExt() string {
-        if isWindows() : ".obj" ?: ".o"
+        if isWindows() : ".obj" ? ".o"
     }
 
     func pathSep() u8 {
-        if isWindows() : '\\' ?: '/'
+        if isWindows() : '\\' ? '/'
     }
 
     func pathListSep() u8 {
-        if isWindows() : ';' ?: ':'
+        if isWindows() : ';' ? ':'
     }
 
     func hasPathSep(path: string) bool {
@@ -678,7 +678,7 @@ pub {
             return null
         }
 
-        sepStr := if isWindows() : ";" ?: ":"
+        sepStr := if isWindows() : ";" ? ":"
         dirs := bytes.strSplit(pathEnv, sepStr)
         let i: usize = 0
         while i < dirs.len() {
@@ -724,8 +724,8 @@ pub {
         let outPtr: usize = 0
         let errPtr: usize = 0
         rc := __sys_exec_io(resolved, ptrs, null, __str_to_ptr(input), __str_len(input), &outPtr, &errPtr)
-        outStr := if outPtr != 0 : __ptr_to_str(__usize_to_ptr(outPtr)) ?: ""
-        errStr := if errPtr != 0 : __ptr_to_str(__usize_to_ptr(errPtr)) ?: ""
+        outStr := if outPtr != 0 : __ptr_to_str(__usize_to_ptr(outPtr)) ? ""
+        errStr := if errPtr != 0 : __ptr_to_str(__usize_to_ptr(errPtr)) ? ""
         ExecResult{exitCode: rc, stdout: outStr, stderr: errStr}
     }
 

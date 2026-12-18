@@ -66,11 +66,11 @@ func emitNetSc(a: *mem.Arena, isDarwin: bool, isArm: bool, res: string, nr: stri
     let prefix: string = ""
     if isDarwin {
         prefix = if isArm :
-            " = call i64 asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0A1:\", \"={x0},{x16}" ?:
+            " = call i64 asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0A1:\", \"={x0},{x16}" ?
             " = call i64 asm sideeffect \"syscall\\0Ajnc 1f\\0Aneg %rax\\0A1:\", \"={rax},{rax}"
     } else {
         prefix = if isArm :
-            " = call i64 asm sideeffect \"svc #0\", \"={x0},{x8}" ?:
+            " = call i64 asm sideeffect \"svc #0\", \"={x0},{x8}" ?
             " = call i64 asm sideeffect \"syscall\", \"={rax},{rax}"
     }
     s1 := arena_list.arenaConcat(a, res, prefix)
@@ -82,9 +82,9 @@ func emitNetSc(a: *mem.Arena, isDarwin: bool, isArm: bool, res: string, nr: stri
 pub {
     func emitNetOps(a: *mem.Arena, tgt: target.Target, opaquePtrs: bool, p: string, p32: string, p64: string) string {
         t := arena_list.newArenaBuf(a, 4096)
-        pa16 := if opaquePtrs : "ptr" ?: "[16 x i8]*"
-        pa512 := if opaquePtrs : "ptr" ?: "[512 x i8]*"
-        paTv := if opaquePtrs : "ptr" ?: "[2 x i64]*"
+        pa16 := if opaquePtrs : "ptr" ? "[16 x i8]*"
+        pa512 := if opaquePtrs : "ptr" ? "[512 x i8]*"
+        paTv := if opaquePtrs : "ptr" ? "[2 x i64]*"
 
         // Shared sockaddr_in filler: sa[0..15]
         t.appendLine("define internal void @__sibe_net_fill_sa({P} %sa, i32 %ip, i16 %port) nounwind {")
@@ -405,7 +405,7 @@ pub {
             t.appendLine("")
         } else if tgt.arch == "x86" {
             // Linux i386 direct socket syscalls (359..367) + read/write/close (3/4/6)
-            paTv32 := if opaquePtrs : "ptr" ?: "[2 x i32]*"
+            paTv32 := if opaquePtrs : "ptr" ? "[2 x i32]*"
             t.appendLine("define internal i64 @__sibe_net_socket() nounwind {")
             t.appendLine("entry:")
             t.appendLine("  %r32 = call i32 asm sideeffect \"int $$0x80\", \"={eax},{eax},{ebx},{ecx},{edx},~{memory}\"(i32 359, i32 2, i32 1, i32 6)")
@@ -556,10 +556,10 @@ pub {
             // POSIX direct syscalls (Linux amd64/arm64 & Darwin amd64/arm64)
             isDarwin := tgt.os == "darwin"
             isArm := tgt.arch == "arm64"
-            solSock := if isDarwin : "65535" ?: "1"
-            soReuse := if isDarwin : "4" ?: "2"
-            soRcvTo := if isDarwin : "4102" ?: "20"
-            soSndTo := if isDarwin : "4101" ?: "21"
+            solSock := if isDarwin : "65535" ? "1"
+            soReuse := if isDarwin : "4" ? "2"
+            soRcvTo := if isDarwin : "4102" ? "20"
+            soSndTo := if isDarwin : "4101" ? "21"
 
             let scSocket: string = "41"
             let scConnect: string = "42"
@@ -608,10 +608,10 @@ pub {
                 scClose = "57"
             }
 
-            c3 := if isArm : ",{x0},{x1},{x2},~{memory}" ?: ",{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}"
-            c1 := if isArm : ",{x0},~{memory}" ?: ",{rdi},~{rcx},~{r11},~{memory}"
-            c5 := if isArm : ",{x0},{x1},{x2},{x3},{x4},~{memory}" ?: ",{rdi},{rsi},{rdx},{r10},{r8},~{rcx},~{r11},~{memory}"
-            c6 := if isArm : ",{x0},{x1},{x2},{x3},{x4},{x5},~{memory}" ?: ",{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"
+            c3 := if isArm : ",{x0},{x1},{x2},~{memory}" ? ",{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}"
+            c1 := if isArm : ",{x0},~{memory}" ? ",{rdi},~{rcx},~{r11},~{memory}"
+            c5 := if isArm : ",{x0},{x1},{x2},{x3},{x4},~{memory}" ? ",{rdi},{rsi},{rdx},{r10},{r8},~{rcx},~{r11},~{memory}"
+            c6 := if isArm : ",{x0},{x1},{x2},{x3},{x4},{x5},~{memory}" ? ",{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"
 
             // socket()
             t.appendLine("define internal i64 @__sibe_net_socket() nounwind {")
@@ -813,7 +813,7 @@ pub {
             t.appendLine("")
         }
 
-        wcc := if tgt.os == "windows" && tgt.arch == "x86" : "x86_stdcallcc " ?: ""
+        wcc := if tgt.os == "windows" && tgt.arch == "x86" : "x86_stdcallcc " ? ""
         out := arena_list.newArenaBuf(a, 4096)
         syscalls_exec.appendSubstEx(out, t.toString(), p, p32, p64, "", "", "", wcc)
         out.toString()

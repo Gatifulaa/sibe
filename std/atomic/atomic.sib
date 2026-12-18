@@ -13,7 +13,7 @@ pub {
     }
 
     func atomicBool(init: bool) AtomicBool {
-        iv := if init : i64(1) ?: i64(0)
+        iv := if init : i64(1) ? i64(0)
         let p: *i64 = box(iv)
         AtomicBool{inner: p}
     }
@@ -51,16 +51,16 @@ pub impl AtomicBool {
     }
 
     func store(self: *AtomicBool, val: bool) {
-        __atomic_store_i64(self.inner, if val : i64(1) ?: i64(0))
+        __atomic_store_i64(self.inner, if val : i64(1) ? i64(0))
     }
 
     func add(self: *AtomicBool, delta: bool) bool {
-        old := __atomic_swap_i64(self.inner, if delta : i64(1) ?: self.loadInt())
+        old := __atomic_swap_i64(self.inner, if delta : i64(1) ? self.loadInt())
         old != 0
     }
 
     func sub(self: *AtomicBool, delta: bool) bool {
-        old := __atomic_swap_i64(self.inner, if delta : i64(0) ?: self.loadInt())
+        old := __atomic_swap_i64(self.inner, if delta : i64(0) ? self.loadInt())
         old != 0
     }
 
@@ -69,12 +69,12 @@ pub impl AtomicBool {
     }
 
     func swap(self: *AtomicBool, val: bool) bool {
-        __atomic_swap_i64(self.inner, if val : i64(1) ?: i64(0)) != 0
+        __atomic_swap_i64(self.inner, if val : i64(1) ? i64(0)) != 0
     }
 
     func swapIf(self: *AtomicBool, expected: bool, desired: bool) bool {
-        exp := if expected : i64(1) ?: i64(0)
-        des := if desired : i64(1) ?: i64(0)
+        exp := if expected : i64(1) ? i64(0)
+        des := if desired : i64(1) ? i64(0)
         __atomic_cas_i64(self.inner, exp, des)
     }
 }

@@ -66,8 +66,8 @@ pub {
 
     func newDefaultManifest(a: *mem.Arena, kind: string, name: string, desc: string, author: string) *Manifest {
         m := arena_list.arenaAllocZeroed(a, sizeof(Manifest)) as *Manifest
-        k := if kind == "lib" : "lib" ?: "app"
-        ent := if k == "lib" : "src/lib.sib" ?: "src/main.sib"
+        k := if kind == "lib" : "lib" ? "app"
+        ent := if k == "lib" : "src/lib.sib" ? "src/main.sib"
         authors := arena_list.newArenaList(a, 4)
         at := arena_list.arenaTrim(a, author)
         if bytes.strLen(at) > 0 {
@@ -509,7 +509,7 @@ pub {
 
     func formatManifest(a: *mem.Arena, m: *Manifest) string {
         buf := arena_list.newArenaBuf(a, 512)
-        k := if m.pkg.kind == "lib" : "@lib" ?: "@app"
+        k := if m.pkg.kind == "lib" : "@lib" ? "@app"
         buf.appendLine(k)
         if bytes.strLen(m.pkg.name) > 0 {
             buf.appendStr("name: ")

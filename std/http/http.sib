@@ -147,7 +147,7 @@ func parseBindAddr(addr: string) ParsedAddr {
         return ParsedAddr{ok: false, errMsg: "invalid listen port", host: "", port: 0}
     }
     let p: u16 = portOpt
-    host := if bytes.strLen(hostPart) == 0 : "0.0.0.0" ?: hostPart
+    host := if bytes.strLen(hostPart) == 0 : "0.0.0.0" ? hostPart
     ParsedAddr{ok: true, errMsg: "", host: host, port: p}
 }
 
@@ -508,7 +508,7 @@ pub {
             return failResult(111, bytes.strConcat("failed to connect to ", u.host))
         }
         let stream: net.TcpStream = sOpt
-        tmo := if timeoutMs <= 0 : DEFAULT_HTTP_TIMEOUT_MS ?: timeoutMs
+        tmo := if timeoutMs <= 0 : DEFAULT_HTTP_TIMEOUT_MS ? timeoutMs
         _ :== stream.setTimeout(tmo)
 
         let reqBuf: bytes.Bytes = bytes.withCap(256 + bytes.strLen(body))
@@ -661,7 +661,7 @@ pub {
             errCode: 0,
             value: Response{
                 status: i32(statusCode64),
-                reason: if bytes.strLen(reason) > 0 : reason ?: reasonPhrase(i32(statusCode64)),
+                reason: if bytes.strLen(reason) > 0 : reason ? reasonPhrase(i32(statusCode64)),
                 headers: respHeaders,
                 body: respBody
             }
@@ -762,7 +762,7 @@ pub impl HttpResult {
 }
 
 func formatHttpResponse(resp: *Response) bytes.Bytes {
-    reason := if bytes.strLen(resp.reason) > 0 : resp.reason ?: reasonPhrase(resp.status)
+    reason := if bytes.strLen(resp.reason) > 0 : resp.reason ? reasonPhrase(resp.status)
     blen := bytes.strLen(resp.body)
     let out: bytes.Bytes = bytes.withCap(192 + blen)
     out.appendStr("HTTP/1.1 ")
@@ -939,7 +939,7 @@ pub impl Server {
         {
             reqOpt = readServerRequest(&client)
         }
-        let resp: Response = if reqOpt != null : self.dispatch(reqOpt) ?: text(400, "Bad Request")
+        let resp: Response = if reqOpt != null : self.dispatch(reqOpt) ? text(400, "Bad Request")
         wire := formatHttpResponse(&resp)
         {
             _ :== client.writeBytes(&wire)

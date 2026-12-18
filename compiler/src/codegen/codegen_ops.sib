@@ -145,7 +145,7 @@ pub {
         if vst0.kind == types.KIND_OPTIONAL && target.kind != types.KIND_OPTIONAL {
             val = unwrapOptional(cg, val)
         }
-        let vst: *types.Type = if val.sibeType != null : val.sibeType ?: tyUnknown(cg.arena)
+        let vst: *types.Type = if val.sibeType != null : val.sibeType ? tyUnknown(cg.arena)
         if target.kind == types.KIND_OPTIONAL {
             if vst.kind == types.KIND_OPTIONAL {
                 if val.llvmType == targetLLVM {
@@ -165,7 +165,7 @@ pub {
             }
             res := cg.newTemp()
             if vst.bits < target.bits {
-                op := if vst.signed : "sext" ?: "zext"
+                op := if vst.signed : "sext" ? "zext"
                 b := arena_list.newArenaBuf(cg.arena, 64)
                 b.appendStr(res)
                 b.appendStr(" = ")
@@ -202,7 +202,7 @@ pub {
                 return codegen_types.newIRVal(cg.arena, val.reg, targetLLVM, target)
             }
             res := cg.newTemp()
-            op := if vst.bits < target.bits : "fpext" ?: "fptrunc"
+            op := if vst.bits < target.bits : "fpext" ? "fptrunc"
             b := arena_list.newArenaBuf(cg.arena, 64)
             b.appendStr(res)
             b.appendStr(" = ")
@@ -233,13 +233,13 @@ pub {
                 b1.appendStr(", 0")
                 cg.pushInstr(cg.curBB(), b1.toString())
                 res := cg.newTemp()
-                cond := if isEq : "eq" ?: "ne"
+                cond := if isEq : "eq" ? "ne"
                 cg.emitTypedICmp(cg.curBB(), res, cond, "i1", has, "false")
                 return codegen_types.newIRVal(cg.arena, res, "i1", tyBool(cg.arena))
             }
         }
         res := cg.newTemp()
-        pred := if isEq : "eq" ?: "ne"
+        pred := if isEq : "eq" ? "ne"
         cg.emitTypedICmp(cg.curBB(), res, pred, val.llvmType, val.reg, "null")
         codegen_types.newIRVal(cg.arena, res, "i1", tyBool(cg.arena))
     }
@@ -275,12 +275,12 @@ pub {
         left := coerceValue(cg, leftIn, optTypeOpt)
         right := coerceValue(cg, rightIn, optTypeOpt)
         if codegen_types.isPointerBackedOptional(optTypeOpt) {
-            let optT: *types.Type = if optTypeOpt != null : optTypeOpt ?: tyUnknown(cg.arena)
+            let optT: *types.Type = if optTypeOpt != null : optTypeOpt ? tyUnknown(cg.arena)
             if optT.elem != null {
                 let el: *types.Type = optT.elem
                 if el.kind == types.KIND_POINTER {
                     res := cg.newTemp()
-                    pred := if isEq : "eq" ?: "ne"
+                    pred := if isEq : "eq" ? "ne"
                     cg.emitTypedICmp(cg.curBB(), res, pred, left.llvmType, left.reg, right.reg)
                     return codegen_types.newIRVal(cg.arena, res, "i1", tyBool(cg.arena))
                 }
@@ -355,7 +355,7 @@ pub {
             fc.currentBB = absentBB
             fc.blocks.push(absentBB as *u8)
             samePresence := cg.newTemp()
-            pred := if isEq : "eq" ?: "ne"
+            pred := if isEq : "eq" ? "ne"
             cg.emitTypedICmp(absentBB, samePresence, pred, "i1", hasL, hasR)
             cg.emitBr(absentBB, mergeBB.name)
 
@@ -370,7 +370,7 @@ pub {
                 if lst.kind == types.KIND_FLOAT { isFlt = true }
             }
             if isFlt {
-                fpred := if isEq : "oeq" ?: "one"
+                fpred := if isEq : "oeq" ? "one"
                 fb := arena_list.newArenaBuf(cg.arena, 64)
                 fb.appendStr(valRes)
                 fb.appendStr(" = fcmp ")
@@ -454,7 +454,7 @@ pub {
     func emitWriteValue(cg: *codegen_types.CodeGen, fd: string, vIn: *codegen_types.IRValue) {
         i8p := cg.i8PtrType()
         v := unwrapOptional(cg, vIn)
-        let st: *types.Type = if v.sibeType != null : v.sibeType ?: tyI32(cg.arena)
+        let st: *types.Type = if v.sibeType != null : v.sibeType ? tyI32(cg.arena)
         if st.kind == types.KIND_STRING {
             cg.sc.needWriteCStr = true
             b := arena_list.newArenaBuf(cg.arena, 64)
@@ -579,7 +579,7 @@ pub {
             }
             let val64: string = v.reg
             if st.bits < 64 {
-                op := if st.signed : "sext" ?: "zext"
+                op := if st.signed : "sext" ? "zext"
                 ext := cg.newTemp()
                 eb := arena_list.newArenaBuf(cg.arena, 64)
                 eb.appendStr(ext)
@@ -703,7 +703,7 @@ pub {
         }
         res := cg.newTemp()
         if vst.kind == types.KIND_INT && target.kind == types.KIND_FLOAT {
-            op := if vst.signed : "sitofp" ?: "uitofp"
+            op := if vst.signed : "sitofp" ? "uitofp"
             b := arena_list.newArenaBuf(cg.arena, 64)
             b.appendStr(res)
             b.appendStr(" = ")
@@ -718,7 +718,7 @@ pub {
             return codegen_types.newIRVal(cg.arena, res, targetLLVM, target)
         }
         if vst.kind == types.KIND_FLOAT && target.kind == types.KIND_INT {
-            op := if target.signed : "fptosi" ?: "fptoui"
+            op := if target.signed : "fptosi" ? "fptoui"
             b := arena_list.newArenaBuf(cg.arena, 64)
             b.appendStr(res)
             b.appendStr(" = ")
@@ -1055,7 +1055,7 @@ pub {
                     os = el
                 }
                 if os.kind == types.KIND_STRUCT {
-                    pkg := if bytes.strLen(os.pkg) == 0 : cg.packageName ?: os.pkg
+                    pkg := if bytes.strLen(os.pkg) == 0 : cg.packageName ? os.pkg
                     stOpt := cg.lookupStruct(pkg, os.name)
                     if stOpt != null {
                         let st: *ast.StructDecl = stOpt
@@ -1153,7 +1153,7 @@ pub {
                         os = el
                     }
                     if os.kind == types.KIND_STRUCT || os.kind == types.KIND_ENUM {
-                        pkg := if bytes.strLen(os.pkg) == 0 : cg.packageName ?: os.pkg
+                        pkg := if bytes.strLen(os.pkg) == 0 : cg.packageName ? os.pkg
                         mangled := cg.mangleName(pkg, arena_list.arenaConcat(cg.arena, arena_list.arenaConcat(cg.arena, os.name, "_"), fnE.text))
                         fnPtr := cg.funcDecls.get(mangled)
                         if fnPtr != null {
@@ -1224,14 +1224,14 @@ pub {
             if ex.kind == ast.EXPR_INT {
                 initVal = codegen_types.formatIRInt(cg.arena, ex.text, false, sibeTy)
             } else if ex.kind == ast.EXPR_CHAR {
-                let cv: u8 = if bytes.strLen(ex.text) > 0 : bytes.strByteAt(ex.text, 0) ?: 0
+                let cv: u8 = if bytes.strLen(ex.text) > 0 : bytes.strByteAt(ex.text, 0) ? 0
                 cb := arena_list.newArenaBuf(cg.arena, 8)
                 cb.appendU64(u64(cv))
                 initVal = cb.toString()
             } else if ex.kind == ast.EXPR_FLOAT {
                 initVal = codegen_types.parseFloatHex(cg.arena, ex.text, false, sibeTy.bits == 32)
             } else if ex.kind == ast.EXPR_BOOL {
-                initVal = if ex.text == "true" : "1" ?: "0"
+                initVal = if ex.text == "true" : "1" ? "0"
             } else if ex.kind == ast.EXPR_PREFIX && ex.op == "-" && ex.right != null {
                 let sub: *ast.ExprNode = ex.right
                 if sub.kind == ast.EXPR_INT {

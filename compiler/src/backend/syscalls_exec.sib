@@ -94,9 +94,9 @@ pub {
     func emitSysExec(arena: *mem.Arena, tgt: target.Target, opaque: bool, p: string, pp: string, ppp: string, p32: string, p64: string) string {
         b := arena_list.newArenaBuf(arena, 4096)
         if tgt.os == "windows" {
-            wcc := if tgt.arch == "x86" : "x86_stdcallcc " ?: ""
-            siSize := if tgt.arch == "x86" : "68" ?: "104"
-            hThrOff := if tgt.arch == "x86" : "4" ?: "8"
+            wcc := if tgt.arch == "x86" : "x86_stdcallcc " ? ""
+            siSize := if tgt.arch == "x86" : "68" ? "104"
+            hThrOff := if tgt.arch == "x86" : "4" ? "8"
             t := arena_list.newArenaBuf(arena, 4096)
             t.appendLine("define internal i32 @__sibe_sys_exec({P} %exe, {P64} %argv, {P64} %envp) nounwind {")
             t.appendLine("entry:")
@@ -329,15 +329,15 @@ pub {
     func emitSysExecIO(arena: *mem.Arena, tgt: target.Target, opaque: bool, p: string, pp: string, ppp: string, p32: string, p64: string) string {
         b := arena_list.newArenaBuf(arena, 8192)
         if tgt.os == "windows" {
-            wcc := if tgt.arch == "x86" : "x86_stdcallcc " ?: ""
-            saSize := if tgt.arch == "x86" : "12" ?: "24"
-            saInhOff := if tgt.arch == "x86" : "8" ?: "16"
-            siSize := if tgt.arch == "x86" : "68" ?: "104"
-            siFlagsOff := if tgt.arch == "x86" : "44" ?: "60"
-            siInOff := if tgt.arch == "x86" : "56" ?: "80"
-            siOutOff := if tgt.arch == "x86" : "60" ?: "88"
-            siErrOff := if tgt.arch == "x86" : "64" ?: "96"
-            hThrOff := if tgt.arch == "x86" : "4" ?: "8"
+            wcc := if tgt.arch == "x86" : "x86_stdcallcc " ? ""
+            saSize := if tgt.arch == "x86" : "12" ? "24"
+            saInhOff := if tgt.arch == "x86" : "8" ? "16"
+            siSize := if tgt.arch == "x86" : "68" ? "104"
+            siFlagsOff := if tgt.arch == "x86" : "44" ? "60"
+            siInOff := if tgt.arch == "x86" : "56" ? "80"
+            siOutOff := if tgt.arch == "x86" : "60" ? "88"
+            siErrOff := if tgt.arch == "x86" : "64" ? "96"
+            hThrOff := if tgt.arch == "x86" : "4" ? "8"
             t := arena_list.newArenaBuf(arena, 8192)
             t.appendLine("define internal i64 @__sibe_win_read_all({P} %h) nounwind {")
             t.appendLine("entry:")
@@ -619,7 +619,7 @@ pub {
             return b.toString()
         }
 
-        p32Arr := if opaque : "ptr" ?: "[2 x i32]*"
+        p32Arr := if opaque : "ptr" ? "[2 x i32]*"
         let pipeCode: string = ""
         let dupFn: string = ""
         let writeFdAsm: string = ""

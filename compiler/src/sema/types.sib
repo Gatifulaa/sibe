@@ -217,8 +217,8 @@ pub {
         if a.kind == KIND_FUNC {
             pa := a.params
             pb := b.params
-            let na: usize = if pa != null : (pa as *arena_list.ArenaList).len() ?: 0
-            let nb: usize = if pb != null : (pb as *arena_list.ArenaList).len() ?: 0
+            let na: usize = if pa != null : (pa as *arena_list.ArenaList).len() ? 0
+            let nb: usize = if pb != null : (pb as *arena_list.ArenaList).len() ? 0
             if na != nb { return false }
             if pa != null && pb != null {
                 let la: *arena_list.ArenaList = pa

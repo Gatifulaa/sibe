@@ -239,7 +239,7 @@ pub {
         if la == 0 && lb == 0 { return 0 }
         if la == 0 { return 1 }
         if lb == 0 { return -1 }
-        minN := if la < lb : la ?: lb
+        minN := if la < lb : la ? lb
         let i: usize = 0
         while i < minN {
             ca := bytes.strByteAt(lhs.pre, i)
@@ -276,7 +276,7 @@ pub {
         }
         n := bytes.strLen(s)
         d1 := findByte(s, '.', 0)
-        d2 := if d1 < n : findByte(s, '.', d1 + 1) ?: n
+        d2 := if d1 < n : findByte(s, '.', d1 + 1) ? n
         if d1 >= n || d2 >= n || findByte(s, '.', d2 + 1) < n {
             return SemVerParseResult{ok: false, ver: SemVer{major: 0, minor: 0, patch: 0, pre: ""}, err: "expected MAJOR.MINOR.PATCH"}
         }

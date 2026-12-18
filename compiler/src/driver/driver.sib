@@ -309,7 +309,7 @@ func printProgParseErrors(a: *mem.Arena, prog: *ast.Program) {
     let i: usize = 0
     while i < prog.errors.len() {
         pe := prog.errors.get(i) as *ast.ParseError
-        code := if bytes.strLen(pe.code) > 0 : pe.code ?: "E0101"
+        code := if bytes.strLen(pe.code) > 0 : pe.code ? "E0101"
         msg := diag.formatStyledError(a, pe.filename, code, "syntax", pe.line, pe.col, prog.source, pe.msg, pe.msg, pe.help)
         io.writeStderr(msg)
         io.writeStderr("\n")
@@ -542,7 +542,7 @@ func visitUnit(
         return null
     }
 
-    resolvedPkg := if bytes.strLen(pkgName) == 0 : "Main" ?: pkgName
+    resolvedPkg := if bytes.strLen(pkgName) == 0 : "Main" ? pkgName
     prog.packageName = resolvedPkg
 
     an := sema.newAnalyzer(a, resolvedPkg)
@@ -734,12 +734,12 @@ func collectTestTargets(a: *mem.Arena, units: *arena_list.ArenaList, filter: str
     while ui < units.len() {
         u := units.get(ui) as *LoadedPkg
         if !bytes.strStartsWith(u.importKey, "embed:") && !bytes.strStartsWith(u.prog.filename, "std/") && !bytes.strContains(u.prog.filename, "/std/") && !bytes.strContains(u.prog.filename, "\\std\\") {
-            let pkg: string = if bytes.strLen(u.pkgName) > 0 : u.pkgName ?: u.prog.packageName
+            let pkg: string = if bytes.strLen(u.pkgName) > 0 : u.pkgName ? u.prog.packageName
             let fi: usize = 0
             while fi < u.prog.funcs.len() {
                 fn := u.prog.funcs.get(fi) as *ast.FuncDecl
                 if fn.isTest {
-                    display := if bytes.strLen(pkg) > 0 && pkg != "Main" : arena_list.arenaConcat(a, arena_list.arenaConcat(a, pkg, "."), fn.name) ?: fn.name
+                    display := if bytes.strLen(pkg) > 0 && pkg != "Main" : arena_list.arenaConcat(a, arena_list.arenaConcat(a, pkg, "."), fn.name) ? fn.name
                     let matched: bool = true
                     if bytes.strLen(fLow) > 0 {
                         dLow := target.toLowerAscii(a, display)
@@ -749,7 +749,7 @@ func collectTestTargets(a: *mem.Arena, units: *arena_list.ArenaList, filter: str
                         }
                     }
                     if matched {
-                        mangled := if bytes.strLen(pkg) > 0 : arena_list.arenaConcat(a, arena_list.arenaConcat(a, pkg, "_"), fn.name) ?: fn.name
+                        mangled := if bytes.strLen(pkg) > 0 : arena_list.arenaConcat(a, arena_list.arenaConcat(a, pkg, "_"), fn.name) ? fn.name
                         tt := arena_list.arenaAllocZeroed(a, sizeof(codegen_types.TestTarget)) as *codegen_types.TestTarget
                         tt.pkg = pkg
                         tt.name = fn.name
@@ -771,14 +771,14 @@ func formatOptTag(a: *mem.Arena, opts: *toolchain.BuildOptions, llvmMaj: i32, is
     b.push('O')
     b.appendI64(i64(opts.optLevel))
     b.appendStr("_lto")
-    b.push(if opts.lto : '1' ?: '0')
+    b.push(if opts.lto : '1' ? '0')
     b.appendStr("_cpu")
-    b.push(if opts.nativeCpu : '1' ?: '0')
+    b.push(if opts.nativeCpu : '1' ? '0')
     b.appendStr("_llvm")
     b.appendI64(i64(llvmMaj))
     if includeEntry {
         b.appendStr("_entry")
-        b.push(if isEntry : '1' ?: '0')
+        b.push(if isEntry : '1' ? '0')
     }
     b.toString()
 }
@@ -790,7 +790,7 @@ pub {
             return ""
         }
         stem := stripExt(a, os.baseName(inputFile))
-        let name: string = if bytes.strLen(stem) == 0 || stem == "." : "out" ?: stem
+        let name: string = if bytes.strLen(stem) == 0 || stem == "." : "out" ? stem
         if emitLl {
             return arena_list.arenaConcat(a, name, ".ll")
         }
@@ -824,7 +824,7 @@ pub {
         let errMsg: string = ""
         entryOpt := visitUnit(a, absEntry, cfg.inputFile, os.dirName(absEntry), entrySrc, "Main", cfg.depRoots, roots, state, byKey, res.order, &errMsg)
         if entryOpt == null {
-            res.err = if bytes.strLen(errMsg) > 0 : errMsg ?: "compilation failed"
+            res.err = if bytes.strLen(errMsg) > 0 : errMsg ? "compilation failed"
             return res
         }
 
@@ -849,7 +849,7 @@ pub {
                     }
                     tSrc := arena_list.arenaDupStr(a, trr.text)
                     stem := stripExt(a, os.baseName(absTf))
-                    basePkg := if bytes.strLen(stem) == 0 : "test_unit" ?: stem
+                    basePkg := if bytes.strLen(stem) == 0 : "test_unit" ? stem
                     let candPkg: string = basePkg
                     let suffixIdx: i64 = 1
                     while usedPkgs.has(candPkg) {
@@ -864,7 +864,7 @@ pub {
                     let tfErr: string = ""
                     tOpt := visitUnit(a, absTf, tf, os.dirName(absTf), tSrc, candPkg, cfg.depRoots, roots, state, byKey, res.order, &tfErr)
                     if tOpt == null {
-                        res.err = if bytes.strLen(tfErr) > 0 : tfErr ?: "test compilation failed"
+                        res.err = if bytes.strLen(tfErr) > 0 : tfErr ? "test compilation failed"
                         return res
                     }
                 }
@@ -908,7 +908,7 @@ pub {
 
         graph := loadPackageGraph(a, cfg)
         if !graph.ok || graph.entry == null {
-            return if bytes.strLen(graph.err) > 0 : graph.err ?: "semantic analysis failed"
+            return if bytes.strLen(graph.err) > 0 : graph.err ? "semantic analysis failed"
         }
         let entryUnit: *LoadedPkg = graph.entry
 
@@ -924,7 +924,7 @@ pub {
         }
 
         hasMain := hasFuncNamed(entryUnit.prog, "main")
-        testTargets := if cfg.testMode : collectTestTargets(a, graph.order, cfg.testFilter) ?: arena_list.newArenaList(a, 1)
+        testTargets := if cfg.testMode : collectTestTargets(a, graph.order, cfg.testFilter) ? arena_list.newArenaList(a, 1)
         if cfg.testMode {
             hasMain = true
         }
@@ -1035,7 +1035,7 @@ pub {
         compilerTag := compilerSignature(a)
         cacheDir := objCacheDir(a)
         objPaths := arena_list.newArenaList(a, graph.order.len() + 2)
-        manifestSig := if bytes.strLen(cfg.manifestHash) > 0 : cfg.manifestHash ?: "none"
+        manifestSig := if bytes.strLen(cfg.manifestHash) > 0 : cfg.manifestHash ? "none"
         let compiledUnits: usize = 0
         let cachedUnits: usize = 0
         let rtRebuilt: bool = false
@@ -1325,7 +1325,7 @@ pub {
     }
 
     func execChildDirect(a: *mem.Arena, exePath: string, extraArgs: *list.StrList, startIdx: usize) i32 {
-        n := if extraArgs.len() > startIdx : extraArgs.len() - startIdx ?: usize(0)
+        n := if extraArgs.len() > startIdx : extraArgs.len() - startIdx ? usize(0)
         raw := arena_list.arenaAllocZeroed(a, (n + 2) * sizeof(usize))
         ptrs := raw as *usize
         ptrs[0] = (__str_to_ptr(exePath)) as usize

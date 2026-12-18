@@ -16,7 +16,7 @@ import {
     driver/driver
 }
 
-const VERSION: string = "0.1.0"
+const VERSION: string = "0.1.1"
 
 struct CheckStats {
     filesChecked: usize,
@@ -140,7 +140,7 @@ func cmdInit(ws: *mem.Arena, args: *list.StrList) i32 {
     }
 
     wdOpt := os.workDir()
-    let cwd: string = if wdOpt != null : arena_list.arenaDupStr(ws, wdOpt) ?: "."
+    let cwd: string = if wdOpt != null : arena_list.arenaDupStr(ws, wdOpt) ? "."
     let projDir: string = cwd
     if bytes.strLen(targetName) > 0 {
         projDir = arena_list.arenaDupStr(ws, os.cleanPath(os.joinPath(cwd, targetName)))
@@ -168,8 +168,8 @@ func cmdInit(ws: *mem.Arena, args: *list.StrList) i32 {
         return 1
     }
 
-    entryPath := if kind == "lib" : os.joinPath(srcDir, "lib.sib") ?: os.joinPath(srcDir, "main.sib")
-    entrySrc := if kind == "lib" : "pub func greet(name: string) string {\n    name\n}\n" ?: "func main() {\n    println(\"Hello, Sibe!\")\n}\n"
+    entryPath := if kind == "lib" : os.joinPath(srcDir, "lib.sib") ? os.joinPath(srcDir, "main.sib")
+    entrySrc := if kind == "lib" : "pub func greet(name: string) string {\n    name\n}\n" ? "func main() {\n    println(\"Hello, Sibe!\")\n}\n"
     if !io.fileExists(entryPath) {
         if !io.writeFile(entryPath, entrySrc) {
             println("error: failed to write {}", entryPath)
@@ -187,10 +187,10 @@ func cmdAdd(ws: *mem.Arena, args: *list.StrList) i32 {
         return 1
     }
     let depName: string = args.get(2)
-    let depSpec: string = if args.len() == 4 : args.get(3) ?: ""
+    let depSpec: string = if args.len() == 4 : args.get(3) ? ""
 
     wdOpt := os.workDir()
-    let cwd: string = if wdOpt != null : arena_list.arenaDupStr(ws, wdOpt) ?: "."
+    let cwd: string = if wdOpt != null : arena_list.arenaDupStr(ws, wdOpt) ? "."
     mOpt := resolve.findManifestUp(ws, cwd)
     if mOpt == null {
         println("error: sibe.gtt not found in {} or parent directories", cwd)
@@ -247,8 +247,8 @@ func cmdCheck(ws: *mem.Arena, args: *list.StrList) i32 {
 
     if syntaxMode {
         wdOpt := os.workDir()
-        let cwd: string = if wdOpt != null : arena_list.arenaDupStr(ws, wdOpt) ?: "."
-        let tgt: string = if bytes.strLen(targetArg) == 0 : cwd ?: os.cleanPath(os.joinPath(cwd, targetArg))
+        let cwd: string = if wdOpt != null : arena_list.arenaDupStr(ws, wdOpt) ? "."
+        let tgt: string = if bytes.strLen(targetArg) == 0 : cwd ? os.cleanPath(os.joinPath(cwd, targetArg))
         if bytes.strLen(targetArg) > 0 && (bytes.strByteAt(targetArg, 0) == '/' || bytes.strByteAt(targetArg, 0) == '\\' || (bytes.strLen(targetArg) >= 2 && bytes.strByteAt(targetArg, 1) == ':')) {
             tgt = os.cleanPath(targetArg)
         }
@@ -585,7 +585,7 @@ func cmdBuildOrRun(ws: *mem.Arena, cmd: string, args: *list.StrList) i32 {
             }
         }
         if rc == 0 {
-            exeToRun := if bytes.strLen(cfg.outputFile) > 0 : arena_list.arenaDupStr(sa, cfg.outputFile) ?: ""
+            exeToRun := if bytes.strLen(cfg.outputFile) > 0 : arena_list.arenaDupStr(sa, cfg.outputFile) ? ""
             buildErr := driver.runBuild(sa, cfg)
             if bytes.strLen(buildErr) > 0 {
                 errMsg = arena_list.arenaDupStr(ws, buildErr)
@@ -616,7 +616,7 @@ func cmdClean(ws: *mem.Arena, args: *list.StrList) i32 {
 }
 
 func cmdFmt(ws: *mem.Arena, args: *list.StrList) i32 {
-    targetArg := if args.len() >= 3 : args.get(2) ?: "sibe.gtt"
+    targetArg := if args.len() >= 3 : args.get(2) ? "sibe.gtt"
     m := gtt.loadManifest(ws, targetArg)
     if !m.ok {
         println("error: {}", m.err)
@@ -796,7 +796,7 @@ func cmdTest(ws: *mem.Arena, args: *list.StrList) i32 {
             cfg.testFilter = filterStr
             applyResolvedToConfig(sa, cfg, rt, targetArg, profile, optOverride, verifyIr)
             if !bytes.strEndsWith(targetArg, ".sib") && !bytes.strEndsWith(targetArg, ".SIB") {
-                scanDir := if bytes.strLen(rt.projectDir) > 0 : rt.projectDir ?: os.dirName(rt.entryFile)
+                scanDir := if bytes.strLen(rt.projectDir) > 0 : rt.projectDir ? os.dirName(rt.entryFile)
                 cfg.testFiles = collectStandaloneTestFiles(sa, scanDir)
             }
             let localErr: string = ""
@@ -816,7 +816,7 @@ func cmdTest(ws: *mem.Arena, args: *list.StrList) i32 {
     let dirCand: string = targetArg
     if bytes.strLen(dirCand) == 0 {
         wdOpt := os.workDir()
-        dirCand = if wdOpt != null : arena_list.arenaDupStr(ws, wdOpt) ?: "."
+        dirCand = if wdOpt != null : arena_list.arenaDupStr(ws, wdOpt) ? "."
     }
     if os.isDir(dirCand) {
         scratch := mem.createScratchArena()
@@ -931,7 +931,7 @@ func cmdUpdate(ws: *mem.Arena, argv0: string) i32 {
     archLabel := mapArchAsset(ht.arch)
     println("Checking for updates ({}-{})...", osLabel, archLabel)
 
-    curlCmd := if os.isWindows() : "curl.exe" ?: "curl"
+    curlCmd := if os.isWindows() : "curl.exe" ? "curl"
     apiArgs := list.newStrList()
     apiArgs.push("-sSL")
     apiArgs.push("-H")
@@ -964,7 +964,7 @@ func cmdUpdate(ws: *mem.Arena, argv0: string) i32 {
     }
 
     println("Updating Sibe {} -> {}...", VERSION, remoteVer)
-    ext := if os.isWindows() : ".exe" ?: ""
+    ext := if os.isWindows() : ".exe" ? ""
     assetName := arena_list.arenaConcat(ws, arena_list.arenaConcat(ws, arena_list.arenaConcat(ws, "sibe-", osLabel), "-"), arena_list.arenaConcat(ws, archLabel, ext))
     dlUrl := arena_list.arenaConcat(ws, arena_list.arenaConcat(ws, arena_list.arenaConcat(ws, "https://github.com/sibe-lang/sibe/releases/download/", rawTag), "/"), assetName)
 
@@ -994,7 +994,7 @@ func cmdUpdate(ws: *mem.Arena, argv0: string) i32 {
         return 1
     }
 
-    binName := if os.isWindows() : "sibe.exe" ?: "sibe"
+    binName := if os.isWindows() : "sibe.exe" ? "sibe"
     selfPath := resolveSelfExePath(ws, argv0)
     selfDir := os.dirName(selfPath)
     if os.isWindows() {
@@ -1065,7 +1065,7 @@ func cmdUninstall(ws: *mem.Arena, args: *list.StrList) i32 {
         i = i + 1
     }
 
-    homeOpt := if os.isWindows() : os.getenv("USERPROFILE") ?: os.getenv("HOME")
+    homeOpt := if os.isWindows() : os.getenv("USERPROFILE") ? os.getenv("HOME")
     if homeOpt == null {
         println("error: could not determine home directory")
         return 1

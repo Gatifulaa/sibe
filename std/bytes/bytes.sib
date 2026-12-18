@@ -6,7 +6,7 @@ const I64_MAX_MAG: u64 = 9223372036854775807
 const I64_MIN_MAG: u64 = 9223372036854775808
 
 func maxBytesCap() usize {
-    if sizeof(usize) <= 4 : usize(1073741824) ?: usize(4611686018427387904)
+    if sizeof(usize) <= 4 : usize(1073741824) ? usize(4611686018427387904)
 }
 
 func allocChecked(sz: usize, ctx: string) *u8 {
@@ -41,7 +41,7 @@ pub {
     }
 
     func withCap(cap: usize) Bytes {
-        let initialCap: usize = if cap < 16 : 16 ?: cap
+        let initialCap: usize = if cap < 16 : 16 ? cap
         buf := allocChecked(initialCap, "bytes.withCap")
         Bytes{data: buf, len: 0, cap: initialCap}
     }
@@ -69,7 +69,7 @@ pub impl Bytes {
         if needed <= b.cap {
             return
         }
-        let newCap: usize = if b.cap == 0 : 16 ?: b.cap
+        let newCap: usize = if b.cap == 0 : 16 ? b.cap
         while newCap < needed {
             if newCap > limit / 2 {
                 newCap = needed
@@ -752,7 +752,7 @@ pub {
                 return null
             }
         }
-        limit := if neg : I64_MIN_MAG ?: I64_MAX_MAG
+        limit := if neg : I64_MIN_MAG ? I64_MAX_MAG
         let acc: u64 = 0
         while i < slen {
             ch := p[i]
@@ -857,7 +857,7 @@ pub {
 
     func offsetToLspPos(text: string, byteOffset: usize) LspPos {
         slen := __str_len(text)
-        target := if byteOffset > slen : slen ?: byteOffset
+        target := if byteOffset > slen : slen ? byteOffset
         p := __str_to_ptr(text)
         let line: usize = 0
         let col: usize = 0

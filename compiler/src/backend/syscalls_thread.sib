@@ -257,7 +257,7 @@ pub {
             t.appendLine("")
         }
 
-        wcc := if tgt.os == "windows" && tgt.arch == "x86" : "x86_stdcallcc " ?: ""
+        wcc := if tgt.os == "windows" && tgt.arch == "x86" : "x86_stdcallcc " ? ""
         out := arena_list.newArenaBuf(arena, 4096)
         syscalls_exec.appendSubstEx(out, t.toString(), p, p32, p64, pp, "", "", wcc)
         out.toString()

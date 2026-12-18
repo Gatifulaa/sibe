@@ -9,7 +9,7 @@ const STATE_TOMBSTONE: u8 = 2
 
 func maxMapCap() usize {
     // 25 bytes per slot total across states/keys/hashes/vals; keep safe across 32-bit and 64-bit targets.
-    if sizeof(usize) <= 4 : usize(134217727) ?: usize(576460752303423487)
+    if sizeof(usize) <= 4 : usize(134217727) ? usize(576460752303423487)
 }
 
 func allocMapBytes(sz: usize, ctx: string) *u8 {
@@ -101,7 +101,7 @@ impl StrMap {
         while probes < m.cap {
             st := m.states[idx]
             if st == STATE_EMPTY {
-                target := if firstTomb >= 0 : usize(firstTomb) ?: idx
+                target := if firstTomb >= 0 : usize(firstTomb) ? idx
                 if m.states[target] == STATE_TOMBSTONE {
                     m.tombstones = m.tombstones - 1
                 }
@@ -259,7 +259,7 @@ pub impl StrMap {
     }
 
     func clone(m: *StrMap) StrMap {
-        let out: StrMap = strMapWithCap(if m.cap < 16 : usize(16) ?: m.cap)
+        let out: StrMap = strMapWithCap(if m.cap < 16 : usize(16) ? m.cap)
         let i: usize = 0
         while i < m.cap {
             if m.states[i] == STATE_OCCUPIED {

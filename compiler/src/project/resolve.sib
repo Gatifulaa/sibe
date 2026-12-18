@@ -48,7 +48,7 @@ func isRegularFile(p: string) bool {
 }
 
 func getSibeCacheDir(a: *mem.Arena) string {
-    homeOpt := if os.isWindows() : os.getenv("USERPROFILE") ?: os.getenv("HOME")
+    homeOpt := if os.isWindows() : os.getenv("USERPROFILE") ? os.getenv("HOME")
     if homeOpt == null {
         return os.joinPath(".", ".sibe-cache")
     }
@@ -101,7 +101,7 @@ func resolveGithubDep(a: *mem.Arena, d: *gtt.DepSpec, roots: *arena_list.ArenaLi
     }
 
     if !hasBest {
-        curlCmd := if os.isWindows() : "curl.exe" ?: "curl"
+        curlCmd := if os.isWindows() : "curl.exe" ? "curl"
         apiUrl := arena_list.arenaConcat(a, arena_list.arenaConcat(a, "https://api.github.com/repos/", owner), arena_list.arenaConcat(a, arena_list.arenaConcat(a, "/", repo), "/tags?per_page=100"))
         apiArgs := list.newStrList()
         apiArgs.push("-sSL")
@@ -172,7 +172,7 @@ func resolveGithubDep(a: *mem.Arena, d: *gtt.DepSpec, roots: *arena_list.ArenaLi
                 return false
             }
             _ := os.makeDirAll(destDir)
-            tarCmd := if os.isWindows() : "tar.exe" ?: "tar"
+            tarCmd := if os.isWindows() : "tar.exe" ? "tar"
             tarArgs := list.newStrList()
             tarArgs.push("-xf")
             tarArgs.push(tarPath)
@@ -269,7 +269,7 @@ pub {
         let cwd: string = cwdArg
         if bytes.strLen(cwd) == 0 {
             wdOpt := os.workDir()
-            cwd = if wdOpt != null : arena_list.arenaDupStr(a, wdOpt) ?: "."
+            cwd = if wdOpt != null : arena_list.arenaDupStr(a, wdOpt) ? "."
         }
         tgt := arena_list.arenaTrim(a, targetArg)
 

@@ -165,7 +165,7 @@ pub {
             *outType = codegen_ops.tyUnknown(cg.arena)
             return ""
         }
-        pkg := if bytes.strLen(structSibe.pkg) == 0 : cg.packageName ?: structSibe.pkg
+        pkg := if bytes.strLen(structSibe.pkg) == 0 : cg.packageName ? structSibe.pkg
         stOpt := cg.lookupStruct(pkg, structSibe.name)
         if stOpt == null {
             *outType = codegen_ops.tyUnknown(cg.arena)
@@ -285,7 +285,7 @@ pub {
             }
             out.appendLine(") nounwind {")
             out.appendLine("entry:")
-            callTarget := if fn.isExtern : fn.name ?: actualName
+            callTarget := if fn.isExtern : fn.name ? actualName
             if defPkg != cg.packageName && !fn.isExtern {
                 if !cg.externalDecls.has(actualName) {
                     cg.externalDecls.set(actualName, __str_to_ptr(cg.formatFuncDecl(defPkg, "", fn)))
@@ -363,7 +363,7 @@ pub {
             args.push(v as *u8)
             i = i + 1
         }
-        let retSibe: *types.Type = if fnSibe.elem != null : fnSibe.elem ?: codegen_ops.tyVoid(cg.arena)
+        let retSibe: *types.Type = if fnSibe.elem != null : fnSibe.elem ? codegen_ops.tyVoid(cg.arena)
         retLLVM := cg.llvmReturnType(retSibe)
         codegen_ops.emitTypedCall(cg, fnPtr, args, retLLVM, retSibe)
     }
@@ -577,7 +577,7 @@ pub {
             return codegen_types.newIRVal(cg.arena, reg, cg.llvmTypeFromSibe(t), t)
         }
         if e.kind == ast.EXPR_CHAR {
-            let cv: u8 = if bytes.strLen(e.text) > 0 : bytes.strByteAt(e.text, 0) ?: 0
+            let cv: u8 = if bytes.strLen(e.text) > 0 : bytes.strByteAt(e.text, 0) ? 0
             cb := arena_list.newArenaBuf(cg.arena, 8)
             cb.appendU64(u64(cv))
             return codegen_types.newIRVal(cg.arena, cb.toString(), "i8", codegen_ops.tyU8(cg.arena))
@@ -595,7 +595,7 @@ pub {
             return codegen_types.newIRVal(cg.arena, lit, cg.llvmTypeFromSibe(t), t)
         }
         if e.kind == ast.EXPR_BOOL {
-            reg := if e.text == "true" : "1" ?: "0"
+            reg := if e.text == "true" : "1" ? "0"
             return codegen_types.newIRVal(cg.arena, reg, "i1", codegen_ops.tyBool(cg.arena))
         }
         if e.kind == ast.EXPR_NULL {
@@ -762,7 +762,7 @@ pub {
                 ptrReg = alloca
                 finalElemOpt = val.sibeType
             }
-            elemSibe := if finalElemOpt != null : finalElemOpt ?: codegen_ops.tyI32(cg.arena)
+            elemSibe := if finalElemOpt != null : finalElemOpt ? codegen_ops.tyI32(cg.arena)
             ptrSibe := types.makePtrType(cg.arena, elemSibe)
             return codegen_types.newIRVal(cg.arena, ptrReg, cg.llvmTypeFromSibe(ptrSibe), ptrSibe)
         }
@@ -853,7 +853,7 @@ pub {
             return codegen_types.newIRVal(cg.arena, "1", "i1", codegen_ops.tyBool(cg.arena))
         }
         if leftIsNull || rightIsNull {
-            opt := if leftIsNull : right ?: left
+            opt := if leftIsNull : right ? left
             return codegen_ops.emitIsNullCheck(cg, opt, true)
         }
         if lk == types.KIND_OPTIONAL || rk == types.KIND_OPTIONAL {
@@ -1080,7 +1080,7 @@ pub {
                 if re.kind == ast.EXPR_NULL { rIsNullLit = true }
             }
             if lIsNullLit && rIsNullLit {
-                reg := if ie.op == "==" : "1" ?: "0"
+                reg := if ie.op == "==" : "1" ? "0"
                 return codegen_types.newIRVal(cg.arena, reg, "i1", codegen_ops.tyBool(cg.arena))
             }
             if rIsNullLit {
@@ -1123,11 +1123,11 @@ pub {
             leftIsNull := lk == types.KIND_NULL
             rightIsNull := rk == types.KIND_NULL
             if leftIsNull && rightIsNull {
-                reg := if ie.op == "==" : "1" ?: "0"
+                reg := if ie.op == "==" : "1" ? "0"
                 return codegen_types.newIRVal(cg.arena, reg, "i1", codegen_ops.tyBool(cg.arena))
             }
             if leftIsNull || rightIsNull {
-                opt := if leftIsNull : right ?: left
+                opt := if leftIsNull : right ? left
                 return codegen_ops.emitIsNullCheck(cg, opt, ie.op == "==")
             }
             if lk == types.KIND_OPTIONAL || rk == types.KIND_OPTIONAL {
@@ -1151,7 +1151,7 @@ pub {
                 if ls.kind != types.KIND_INT || !ls.signed { isSigned = false }
             }
             let sop: string = "shl"
-            if ie.op == ">>" { sop = if isSigned : "ashr" ?: "lshr" }
+            if ie.op == ">>" { sop = if isSigned : "ashr" ? "lshr" }
             cg.emitTypedOp(cg.curBB(), res, sop, opType, left.reg, right.reg)
             return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
         }
@@ -1192,27 +1192,27 @@ pub {
             return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
         }
         if ie.op == "+" {
-            op := if isFloat : "fadd" ?: if isSigned : "add nsw" ?: "add"
+            op := if isFloat : "fadd" ? if isSigned : "add nsw" ? "add"
             cg.emitTypedOp(cg.curBB(), res, op, opType, left.reg, right.reg)
             return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
         }
         if ie.op == "-" {
-            op := if isFloat : "fsub" ?: if isSigned : "sub nsw" ?: "sub"
+            op := if isFloat : "fsub" ? if isSigned : "sub nsw" ? "sub"
             cg.emitTypedOp(cg.curBB(), res, op, opType, left.reg, right.reg)
             return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
         }
         if ie.op == "*" {
-            op := if isFloat : "fmul" ?: if isSigned : "mul nsw" ?: "mul"
+            op := if isFloat : "fmul" ? if isSigned : "mul nsw" ? "mul"
             cg.emitTypedOp(cg.curBB(), res, op, opType, left.reg, right.reg)
             return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
         }
         if ie.op == "/" {
-            op := if isFloat : "fdiv" ?: if isSigned : "sdiv" ?: "udiv"
+            op := if isFloat : "fdiv" ? if isSigned : "sdiv" ? "udiv"
             cg.emitTypedOp(cg.curBB(), res, op, opType, left.reg, right.reg)
             return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
         }
         if ie.op == "%" {
-            op := if isSigned : "srem" ?: "urem"
+            op := if isSigned : "srem" ? "urem"
             cg.emitTypedOp(cg.curBB(), res, op, opType, left.reg, right.reg)
             return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
         }
@@ -1238,10 +1238,10 @@ pub {
             } else {
                 let pred: string = "eq"
                 if ie.op == "!=" { pred = "ne" }
-                else if ie.op == "<" { pred = if isSigned : "slt" ?: "ult" }
-                else if ie.op == ">" { pred = if isSigned : "sgt" ?: "ugt" }
-                else if ie.op == "<=" { pred = if isSigned : "sle" ?: "ule" }
-                else if ie.op == ">=" { pred = if isSigned : "sge" ?: "uge" }
+                else if ie.op == "<" { pred = if isSigned : "slt" ? "ult" }
+                else if ie.op == ">" { pred = if isSigned : "sgt" ? "ugt" }
+                else if ie.op == "<=" { pred = if isSigned : "sle" ? "ule" }
+                else if ie.op == ">=" { pred = if isSigned : "sge" ? "uge" }
                 cg.emitTypedICmp(cg.curBB(), res, pred, opType, left.reg, right.reg)
             }
             return codegen_types.newIRVal(cg.arena, res, "i1", codegen_ops.tyBool(cg.arena))
@@ -1662,7 +1662,7 @@ pub {
         if name == "__atomic_add_i64" || name == "__atomic_sub_i64" || name == "__atomic_swap_i64" {
             ptrV := generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, ptrU8)
             valV := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, tI64), tI64)
-            rmwOp := if name == "__atomic_add_i64" : "add" ?: if name == "__atomic_sub_i64" : "sub" ?: "xchg"
+            rmwOp := if name == "__atomic_add_i64" : "add" ? if name == "__atomic_sub_i64" : "sub" ? "xchg"
             res := cg.newTemp()
             b := arena_list.newArenaBuf(cg.arena, 80)
             b.appendStr(res)
@@ -1850,7 +1850,7 @@ pub {
             if valOpt != null {
                 let rawV: *codegen_types.IRValue = valOpt
                 v := codegen_ops.unwrapOptional(cg, rawV)
-                let st: *types.Type = if v.sibeType != null : v.sibeType ?: codegen_ops.tyI32(cg.arena)
+                let st: *types.Type = if v.sibeType != null : v.sibeType ? codegen_ops.tyI32(cg.arena)
                 if st.kind == types.KIND_STRING {
                     cg.sc.needStrLen = true
                     n := cg.newTemp()
@@ -1920,7 +1920,7 @@ b.appendStr(bp)
                         bp := cg.gepBuffer(buf, 32)
                         let val64: string = v.reg
                         if st.bits < 64 {
-                            op := if st.signed : "sext" ?: "zext"
+                            op := if st.signed : "sext" ? "zext"
                             ext := cg.newTemp()
                             eb := arena_list.newArenaBuf(cg.arena, 64)
                             eb.appendStr(ext)
@@ -2149,7 +2149,7 @@ cb.appendStr(" to ")
             cg.pushInstr(cg.curBB(), cb.toString())
         }
         cg.emitStore(cg.curBB(), val.reg, typedPtr, val.llvmType)
-        elem := if val.sibeType != null : val.sibeType ?: codegen_ops.tyU8(cg.arena)
+        elem := if val.sibeType != null : val.sibeType ? codegen_ops.tyU8(cg.arena)
         codegen_types.newIRVal(cg.arena, typedPtr, ptrLLVM, types.makePtrType(cg.arena, elem))
     }
 
@@ -2253,7 +2253,7 @@ b.appendStr(" to ")
     }
 
     func generateEnumTupleValue(cg: *codegen_types.CodeGen, enumSibe: *types.Type, en: *ast.EnumDecl, varName: string, rawArgs: *arena_list.ArenaList) *codegen_types.IRValue {
-        pkg := if bytes.strLen(enumSibe.pkg) == 0 : cg.packageName ?: enumSibe.pkg
+        pkg := if bytes.strLen(enumSibe.pkg) == 0 : cg.packageName ? enumSibe.pkg
         let tagIdx: usize = 0
         varOpt := codegen_ops.findEnumVariant(en, varName, &tagIdx)
         enumLLVM := cg.llvmTypeFromSibe(enumSibe)
@@ -2294,7 +2294,7 @@ vb.appendStr("__")
     }
 
     func generateEnumStructVariantInto(cg: *codegen_types.CodeGen, sl: *ast.ExprNode, destAlloca: string, enumSibe: *types.Type) {
-        pkg := if bytes.strLen(enumSibe.pkg) == 0 : cg.packageName ?: enumSibe.pkg
+        pkg := if bytes.strLen(enumSibe.pkg) == 0 : cg.packageName ? enumSibe.pkg
         enOpt := cg.lookupEnum(pkg, enumSibe.name)
         enumLLVM := cg.llvmTypeFromSibe(enumSibe)
         cg.emitStore(cg.curBB(), "zeroinitializer", destAlloca, enumLLVM)
@@ -2368,7 +2368,7 @@ vb.appendStr("__")
     func generateStructLiteralInto(cg: *codegen_types.CodeGen, sl: *ast.ExprNode, destAlloca: string, structSibe: *types.Type) {
         structLLVM := cg.llvmTypeFromSibe(structSibe)
         cg.emitStore(cg.curBB(), "zeroinitializer", destAlloca, structLLVM)
-        pkg := if bytes.strLen(structSibe.pkg) == 0 : cg.packageName ?: structSibe.pkg
+        pkg := if bytes.strLen(structSibe.pkg) == 0 : cg.packageName ? structSibe.pkg
         stOpt := cg.lookupStruct(pkg, structSibe.name)
         if stOpt == null { return }
         let st: *ast.StructDecl = stOpt
@@ -2412,7 +2412,7 @@ vb.appendStr("__")
 
     func generateArrayLiteralInto(cg: *codegen_types.CodeGen, al: *ast.ExprNode, destAlloca: string, arrSibe: *types.Type) {
         arrLLVM := cg.llvmTypeFromSibe(arrSibe)
-        elemSibe := if arrSibe.elem != null : arrSibe.elem ?: codegen_ops.tyI32(cg.arena)
+        elemSibe := if arrSibe.elem != null : arrSibe.elem ? codegen_ops.tyI32(cg.arena)
         elemLLVM := cg.llvmTypeFromSibe(elemSibe)
         if al.items == null {
             cg.emitStore(cg.curBB(), "zeroinitializer", destAlloca, arrLLVM)
@@ -2436,7 +2436,7 @@ vb.appendStr("__")
 
     func generateArrayLiteral(cg: *codegen_types.CodeGen, al: *ast.ExprNode, targetOpt: ?*types.Type) *codegen_types.IRValue {
         let elemSibe: *types.Type = codegen_ops.tyI32(cg.arena)
-        let cnt: i64 = if al.items != null : i64((al.items as *arena_list.ArenaList).len()) ?: 0
+        let cnt: i64 = if al.items != null : i64((al.items as *arena_list.ArenaList).len()) ? 0
         let setElem: bool = false
         if targetOpt != null {
             let tgt: *types.Type = targetOpt
@@ -2522,7 +2522,7 @@ vb.appendStr("__")
         let fieldSibeOpt: ?*types.Type = null
         fieldPtr := generateFieldAddress(cg, fa, &fieldSibeOpt)
         if bytes.strLen(fieldPtr) == 0 { return codegen_ops.i32ZeroIRVal(cg) }
-        fieldSibe := if fieldSibeOpt != null : fieldSibeOpt ?: codegen_ops.tyI32(cg.arena)
+        fieldSibe := if fieldSibeOpt != null : fieldSibeOpt ? codegen_ops.tyI32(cg.arena)
         fieldLLVM := cg.llvmTypeFromSibe(fieldSibe)
         res := cg.newTemp()
         cg.emitLoad(cg.curBB(), res, fieldPtr, fieldLLVM)
@@ -2533,7 +2533,7 @@ vb.appendStr("__")
         let elemSibeOpt: ?*types.Type = null
         elPtr := generateIndexAddress(cg, ie, &elemSibeOpt)
         if bytes.strLen(elPtr) == 0 { return codegen_ops.i32ZeroIRVal(cg) }
-        elemSibe := if elemSibeOpt != null : elemSibeOpt ?: codegen_ops.tyI32(cg.arena)
+        elemSibe := if elemSibeOpt != null : elemSibeOpt ? codegen_ops.tyI32(cg.arena)
         elemLLVM := cg.llvmTypeFromSibe(elemSibe)
         res := cg.newTemp()
         cg.emitLoad(cg.curBB(), res, elPtr, elemLLVM)
@@ -2541,7 +2541,7 @@ vb.appendStr("__")
     }
 
     func generateCallExpression(cg: *codegen_types.CodeGen, ce: *ast.ExprNode) *codegen_types.IRValue {
-        rawArgs := if ce.items != null : ce.items as *arena_list.ArenaList ?: arena_list.newArenaList(cg.arena, 2)
+        rawArgs := if ce.items != null : ce.items as *arena_list.ArenaList ? arena_list.newArenaList(cg.arena, 2)
         if ce.left != null {
             let fnE: *ast.ExprNode = ce.left
             if fnE.kind == ast.EXPR_IDENT {
@@ -2605,7 +2605,7 @@ vb.appendStr("__")
                     }
                 }
                 fnPtr := cg.funcDecls.get(mangled)
-                let fnOpt: ?*ast.FuncDecl = if fnPtr != null : fnPtr as *ast.FuncDecl ?: null
+                let fnOpt: ?*ast.FuncDecl = if fnPtr != null : fnPtr as *ast.FuncDecl ? null
                 return generateNamedFuncCall(cg, mangled, cg.packageName, fnOpt, rawArgs)
             }
             if fnE.kind == ast.EXPR_FIELD && fnE.left != null {
@@ -2621,13 +2621,13 @@ vb.appendStr("__")
                         if pOpt != null {
                             pi := pOpt as *null_own.PackageInfo
                             fnPtr := pi.funcs.get(fnE.text)
-                            let fnOpt: ?*ast.FuncDecl = if fnPtr != null : fnPtr as *ast.FuncDecl ?: null
+                            let fnOpt: ?*ast.FuncDecl = if fnPtr != null : fnPtr as *ast.FuncDecl ? null
                             return generateNamedFuncCall(cg, cg.mangleName(obj.text, fnE.text), obj.text, fnOpt, rawArgs)
                         }
                         if cg.structTypes.has(cg.mangleName(cg.packageName, obj.text)) {
                             mangled := cg.mangleName(cg.packageName, arena_list.arenaConcat(cg.arena, arena_list.arenaConcat(cg.arena, obj.text, "_"), fnE.text))
                             fnPtr := cg.funcDecls.get(mangled)
-                            let fnOpt: ?*ast.FuncDecl = if fnPtr != null : fnPtr as *ast.FuncDecl ?: null
+                            let fnOpt: ?*ast.FuncDecl = if fnPtr != null : fnPtr as *ast.FuncDecl ? null
                             return generateNamedFuncCall(cg, mangled, cg.packageName, fnOpt, rawArgs)
                         }
                         enOpt := cg.lookupEnum(cg.packageName, obj.text)
@@ -2664,10 +2664,10 @@ vb.appendStr("__")
                     let el: *types.Type = structType.elem
                     structType = el
                 }
-                pkg := if bytes.strLen(structType.pkg) == 0 : cg.packageName ?: structType.pkg
+                pkg := if bytes.strLen(structType.pkg) == 0 : cg.packageName ? structType.pkg
                 mangledMethod := cg.mangleName(pkg, arena_list.arenaConcat(cg.arena, arena_list.arenaConcat(cg.arena, structType.name, "_"), fnE.text))
                 mPtr := cg.funcDecls.get(mangledMethod)
-                let methodOpt: ?*ast.FuncDecl = if mPtr != null : mPtr as *ast.FuncDecl ?: null
+                let methodOpt: ?*ast.FuncDecl = if mPtr != null : mPtr as *ast.FuncDecl ? null
                 if methodOpt == null {
                     fnVal := generateFieldAccess(cg, fnE)
                     return emitClosureCall(cg, fnVal, rawArgs)
@@ -2729,7 +2729,7 @@ vb.appendStr("__")
                     let pSibe: ?*types.Type = null
                     if methodOpt != null {
                         let mfn: *ast.FuncDecl = methodOpt
-                        pIdx := if passReceiver && hasExplicitReceiver : ai + 1 ?: ai
+                        pIdx := if passReceiver && hasExplicitReceiver : ai + 1 ? ai
                         if pIdx < mfn.params.len() {
                             pd := mfn.params.get(pIdx) as *ast.ParamDecl
                             pSibe = cg.resolveSibeTypeInPkg(pd.ty, pkg)
@@ -2874,7 +2874,7 @@ vb.appendStr("__")
                 if resultOpt == null || !nt.untyped { resultOpt = nt }
             }
         }
-        arms := if me.items != null : me.items as *arena_list.ArenaList ?: arena_list.newArenaList(cg.arena, 4)
+        arms := if me.items != null : me.items as *arena_list.ArenaList ? arena_list.newArenaList(cg.arena, 4)
         targetSibe := codegen_ops.inferSibeType(cg, me.cond)
         let enumPtr: string = ""
         let enumLLVM: string = ""
@@ -2915,7 +2915,7 @@ vb.appendStr("__")
             if arm.isWildcard && wildcardIdx < 0 { wildcardIdx = isize(ai) }
             ai = ai + 1
         }
-        defaultBB := if wildcardIdx >= 0 : armBBs.get(usize(wildcardIdx)) as *codegen_types.BasicBlock ?: cg.newBasicBlock("match.unreach")
+        defaultBB := if wildcardIdx >= 0 : armBBs.get(usize(wildcardIdx)) as *codegen_types.BasicBlock ? cg.newBasicBlock("match.unreach")
         mergeBB := cg.newBasicBlock("match.merge")
 
         if isEnumMatch && enOpt != null {
@@ -3253,7 +3253,7 @@ lv.isMut = false
         let targetSibeOpt: ?*types.Type = null
         ptrReg := generateLValueAddress(cg, st.target, &targetSibeOpt)
         if bytes.strLen(ptrReg) == 0 { return }
-        targetSibe := if targetSibeOpt != null : targetSibeOpt ?: codegen_ops.tyI32(cg.arena)
+        targetSibe := if targetSibeOpt != null : targetSibeOpt ? codegen_ops.tyI32(cg.arena)
         targetLLVM := cg.llvmTypeFromSibe(targetSibe)
         val := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, st.expr, targetSibe), targetSibe)
         cg.emitStore(cg.curBB(), val.reg, ptrReg, targetLLVM)
@@ -3441,7 +3441,7 @@ lv.isMut = false
             curIdx := cg.newTemp()
             cg.emitLoad(condBB, curIdx, idxAlloca, elemLLVM)
             cmp := cg.newTemp()
-            pred := if elemSibe.signed : "slt" ?: "ult"
+            pred := if elemSibe.signed : "slt" ? "ult"
             cg.emitTypedICmp(condBB, cmp, pred, elemLLVM, curIdx, endVal.reg)
             cg.emitCondBr(condBB, cmp, bodyBB.name, endBB.name)
 
@@ -3465,7 +3465,7 @@ lv.sibeType = elemSibe
             stepCur := cg.newTemp()
             cg.emitLoad(stepBB, stepCur, idxAlloca, elemLLVM)
             nextIdx := cg.newTemp()
-            stepOp := if elemSibe.signed : "add nsw" ?: "add"
+            stepOp := if elemSibe.signed : "add nsw" ? "add"
             cg.emitTypedOp(stepBB, nextIdx, stepOp, elemLLVM, stepCur, "1")
             cg.emitStore(stepBB, nextIdx, idxAlloca, elemLLVM)
             cg.emitBr(stepBB, condBB.name)
@@ -3792,7 +3792,7 @@ out.push(' ')
 out.appendStr(sibeMain)
             out.appendLine("()")
             if retSibe.kind == types.KIND_INT && retSibe.bits < 32 {
-                op := if retSibe.signed : "sext" ?: "zext"
+                op := if retSibe.signed : "sext" ? "zext"
                 out.appendStr("  %ret = ")
 out.appendStr(op)
 out.push(' ')
@@ -4112,7 +4112,7 @@ out.appendStr(retLLVM)
         let pi: usize = 0
         while pi < programs.len() {
             prog := programs.get(pi) as *ast.Program
-            p := if bytes.strLen(prog.packageName) == 0 : pkg ?: prog.packageName
+            p := if bytes.strLen(prog.packageName) == 0 : pkg ? prog.packageName
             let si: usize = 0
             while si < prog.structs.len() {
                 s := prog.structs.get(si) as *ast.StructDecl
@@ -4173,7 +4173,7 @@ out.appendStr(retLLVM)
                             k = k + 1
                             continue
                         }
-                        key := if fn.isExtern : arena_list.arenaConcat(cg.arena, "extern_", fn.name) ?: cg.mangleName(impName, fn.name)
+                        key := if fn.isExtern : arena_list.arenaConcat(cg.arena, "extern_", fn.name) ? cg.mangleName(impName, fn.name)
                         cg.externalDecls.set(key, __str_to_ptr(cg.formatFuncDecl(impName, "", fn)))
                     }
                     k = k + 1
@@ -4389,7 +4389,7 @@ out.appendStr(cg.tgt.triple)
         let pi: usize = 0
         while pi < programs.len() {
             prog := programs.get(pi) as *ast.Program
-            pkg := if bytes.strLen(prog.packageName) == 0 : entryPkg ?: prog.packageName
+            pkg := if bytes.strLen(prog.packageName) == 0 : entryPkg ? prog.packageName
             let si: usize = 0
             while si < prog.structs.len() {
                 s := prog.structs.get(si) as *ast.StructDecl
@@ -4432,7 +4432,7 @@ out.appendStr(cg.tgt.triple)
         pi = 0
         while pi < programs.len() {
             prog := programs.get(pi) as *ast.Program
-            pkg := if bytes.strLen(prog.packageName) == 0 : entryPkg ?: prog.packageName
+            pkg := if bytes.strLen(prog.packageName) == 0 : entryPkg ? prog.packageName
             cg.packageName = pkg
             let sti: usize = 0
             while sti < prog.stmts.len() {

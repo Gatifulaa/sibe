@@ -48,7 +48,7 @@ func main() {
     let idx: usize = usize(0)
     while idx <= textLen {
         atEnd := idx == textLen
-        isSpace := if !atEnd : bytes.isWhitespace(bytes.strByteAt(res.text, idx)) ?: false
+        isSpace := if !atEnd : bytes.isWhitespace(bytes.strByteAt(res.text, idx)) ? false
         if atEnd || isSpace {
             if idx > start {
                 w := bytes.strSlice(res.text, start, idx)

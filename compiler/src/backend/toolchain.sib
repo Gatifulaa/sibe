@@ -77,7 +77,7 @@ func dupCStr(a: *mem.Arena, buf: *u8, cap: usize) string {
 func strCmpLex(a: string, b: string) i32 {
     la := bytes.strLen(a)
     lb := bytes.strLen(b)
-    n := if la < lb : la ?: lb
+    n := if la < lb : la ? lb
     let i: usize = 0
     while i < n {
         ca := bytes.strByteAt(a, i)
@@ -425,7 +425,7 @@ func emitParsedModuleViaFFI(a: *mem.Arena, tc: *Toolchain, ctx: *u8, mod: *u8, o
     let cgOpt: i32 = opts.optLevel
     if cgOpt < 0 { cgOpt = 0 }
     if cgOpt > 3 { cgOpt = 3 }
-    reloc := if tgt.os == "linux" : llvm_ffi.LLVM_RELOC_PIC ?: llvm_ffi.LLVM_RELOC_DEFAULT
+    reloc := if tgt.os == "linux" : llvm_ffi.LLVM_RELOC_PIC ? llvm_ffi.LLVM_RELOC_DEFAULT
     tmOpt := llvm_ffi.LLVMCreateTargetMachine(llvmTgt, tgt.triple, cpuStr, featStr, cgOpt, reloc, llvm_ffi.LLVM_CODE_MODEL_DEFAULT)
     if tmOpt == null {
         llvm_ffi.LLVMDisposeModule(mod)
@@ -617,7 +617,7 @@ func runExternalLinker(a: *mem.Arena, cmd: string, args: *arena_list.ArenaList, 
     }
     res := os.exec(cmd, cliArgs)
     if res.exitCode != 0 {
-        errTxt := if bytes.strLen(res.stderr) > 0 : res.stderr ?: res.stdout
+        errTxt := if bytes.strLen(res.stderr) > 0 : res.stderr ? res.stdout
         return arena_list.arenaConcat(a, arena_list.arenaConcat(a, label, " failed: "), errTxt)
     }
     ""
@@ -731,7 +731,7 @@ pub {
     }
 
     func findWindowsCRTPaths(a: *mem.Arena, arch: string) WinCRTResult {
-        msvcArch := if arch == "arm64" : "arm64" ?: if arch == "x86" : "x86" ?: "x64"
+        msvcArch := if arch == "arm64" : "arm64" ? if arch == "x86" : "x86" ? "x64"
         libDirs := arena_list.newArenaList(a, 16)
 
         envLib := os.getenv("LIB")
@@ -850,7 +850,7 @@ pub {
             cands.push("/usr/lib" as *u8)
         }
 
-        gccTriple := if tgt.arch == "arm64" : "aarch64-linux-gnu" ?: if tgt.arch == "x86" : "i686-linux-gnu" ?: "x86_64-linux-gnu"
+        gccTriple := if tgt.arch == "arm64" : "aarch64-linux-gnu" ? if tgt.arch == "x86" : "i686-linux-gnu" ? "x86_64-linux-gnu"
         gccBase := arena_list.arenaDupStr(a, os.joinPath("/usr/lib/gcc", gccTriple))
         if os.isDir(gccBase) {
             gccVers := joinDirEntries(a, gccBase, true)
@@ -1408,7 +1408,7 @@ pub {
 
         if tgt.os == "darwin" {
             args := arena_list.newArenaList(a, 64)
-            lldArch := if tgt.arch == "arm64" : "arm64" ?: "x86_64"
+            lldArch := if tgt.arch == "arm64" : "arm64" ? "x86_64"
             args.push("-arch" as *u8)
             args.push(lldArch as *u8)
             args.push("-platform_version" as *u8)

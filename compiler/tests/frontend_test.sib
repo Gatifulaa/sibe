@@ -11,7 +11,7 @@ import {
 func test_frontend_comments_and_ternary_parse() {
     let raw: mem.Arena = mem.createScratchArena()
     let a: *mem.Arena = &raw
-    src := "/* block\n   comment */\nfunc pick(flag: bool) i32 {//attached\n    if flag : 10 ?: 20\n}\n"
+    src := "/* block\n   comment */\nfunc pick(flag: bool) i32 {//attached\n    if flag : 10 ? 20\n}\n"
     prog := parser.parseProgram(a, src, "ternary.sib")
     assertEq(prog.errors.len(), usize(0))
     assertEq(prog.funcs.len(), usize(1))
@@ -29,5 +29,22 @@ func test_frontend_diag_snippet_formatting() {
     assert(bytes.strContains(out, "sample.sib:2:5: error[E0109] (resolution): undefined function"), "header mismatch")
     assert(bytes.strContains(out, "bad_call()"), "source line snippet missing")
     assert(bytes.strContains(out, "maybe try: define bad_call"), "help hint missing")
+    a.destroy()
+}
+
+@test
+func test_inline_if_elseif_else_and_nested() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    src := "func f1(a: bool, b: bool) i32 { if a : 10 ?: b : 20 ? 30 }\nfunc f2(a: bool, b: bool, c: bool) i32 { if a : 10 ?: b : 20 ?: c : 30 ? 40 }\nfunc f3(a: bool, b: bool, c: bool) i32 { if a : if b : 10 ? 20 ?: c : 30 ? 40 }\n"
+    prog := parser.parseProgram(a, src, "inline_if.sib")
+    assertEq(prog.errors.len(), usize(0))
+    assertEq(prog.funcs.len(), usize(3))
+
+    badOld := parser.parseProgram(a, "func bad(a: bool) i32 { if a : 10 ?: 20 }\n", "old.sib")
+    assert(badOld.errors.len() > usize(0), "expected old ?: else syntax to be rejected")
+
+    badNoElse := parser.parseProgram(a, "func bad2(a: bool) i32 { x := if a : 10\n x }\n", "no_else.sib")
+    assert(badNoElse.errors.len() > usize(0), "expected missing ? else branch to be rejected")
     a.destroy()
 }

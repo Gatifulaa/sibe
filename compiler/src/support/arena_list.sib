@@ -28,8 +28,8 @@ pub {
     }
 
     func arenaSlicePtr(a: *mem.Arena, srcPtr: *u8, slen: usize, start: usize, end: usize) string {
-        s0 := if start > slen : slen ?: start
-        e0 := if end > slen : slen ?: end
+        s0 := if start > slen : slen ? start
+        e0 := if end > slen : slen ? end
         if e0 <= s0 {
             return ""
         }
@@ -93,7 +93,7 @@ pub {
     }
 
     func newArenaList(a: *mem.Arena, initCap: usize) *ArenaList {
-        c := if initCap < 8 : usize(8) ?: initCap
+        c := if initCap < 8 : usize(8) ? initCap
         if c > MAX_ARENA_ELEMS : panic("ArenaList: capacity overflow")
         raw := arenaAllocZeroed(a, c * 8)
         hdr := arenaAllocZeroed(a, sizeof(ArenaList)) as *ArenaList
@@ -132,7 +132,7 @@ pub impl ArenaList {
 
     func push(l: *ArenaList, item: *u8) {
         if l.len >= l.cap {
-            nc := if l.cap == 0 : usize(8) ?: (if l.cap > MAX_ARENA_ELEMS / 2 : MAX_ARENA_ELEMS ?: l.cap * 2)
+            nc := if l.cap == 0 : usize(8) ? (if l.cap > MAX_ARENA_ELEMS / 2 : MAX_ARENA_ELEMS ? l.cap * 2)
             nr := arenaAllocZeroed(l.arena, nc * 8)
             if l.len > 0 {
                 __memcpy(nr, l.items as *u8, l.len * 8)

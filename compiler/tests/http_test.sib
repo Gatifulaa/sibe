@@ -57,7 +57,7 @@ func test_std_http_server_loopback_and_closures() {
     })
     srv.handle("POST", "/echo", func(req: http.Request) http.Response {
         ctOpt := req.header("Content-Type")
-        ct := if ctOpt != null : ctOpt ?: "none"
+        ct := if ctOpt != null : ctOpt ? "none"
         http.response(200, bytes.strConcat(ct, bytes.strConcat("|", req.body)), contentType: "text/plain")
     })
     srv.handle("GET", "/fnref", testStatusHandler)

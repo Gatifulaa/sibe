@@ -84,7 +84,7 @@ func test_std_thread_spawn_join_and_contention() {
         // Test concurrent heap allocation from spawned thread (lock-safe @__sibe_alloc)
         let s: bytes.Bytes = bytes.fromString("thr-")
         s.appendI64(42)
-        if s.equalsStr("thr-42") : i64(100) ?: i64(0)
+        if s.equalsStr("thr-42") : i64(100) ? i64(0)
     })
     t1 := w1.join()
     r2 := w2.join()
@@ -116,7 +116,7 @@ func test_std_thread_spawn_join_and_contention() {
         http.text(200, "mt-pong")
     })
     srvWorker :== thread.spawn(func() i64 {
-        if srv.acceptOnce() : i64(1) ?: i64(0)
+        if srv.acceptOnce() : i64(1) ? i64(0)
     })
     let ub: bytes.Bytes = bytes.fromString("http://127.0.0.1:")
     ub.appendU64(u64(port))

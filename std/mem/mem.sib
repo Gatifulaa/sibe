@@ -1,6 +1,6 @@
 func maxArenaBytes() usize {
     // Portable allocation cap across 32-bit and 64-bit targets.
-    if sizeof(usize) <= 4 : usize(1073741824) ?: usize(9223372036854775744)
+    if sizeof(usize) <= 4 : usize(1073741824) ? usize(9223372036854775744)
 }
 
 func maxArenaBufBytes() usize {
@@ -8,7 +8,7 @@ func maxArenaBufBytes() usize {
 }
 
 func allocBufRaw(a: *Arena, size: usize) *u8 {
-    sz := if size == 0 : usize(1) ?: size
+    sz := if size == 0 : usize(1) ? size
     if sz > maxArenaBufBytes() : panic("mem.ArenaBuf: capacity {} exceeds limit", sz)
     p := a.alloc(sz)
     if p == null : panic("mem.ArenaBuf: out of memory")
@@ -41,7 +41,7 @@ pub {
     }
 
     func newArenaBuf(a: *Arena, initCap: usize) ArenaBuf {
-        c := if initCap < 32 : usize(32) ?: initCap
+        c := if initCap < 32 : usize(32) ? initCap
         if c > maxArenaBufBytes() : panic("mem.newArenaBuf: capacity {} overflows", c)
         raw := allocBufRaw(a, c)
         ArenaBuf{
@@ -168,7 +168,7 @@ pub impl ArenaBuf {
         if needed <= b.cap {
             return
         }
-        let nc: usize = if b.cap == 0 : usize(32) ?: b.cap
+        let nc: usize = if b.cap == 0 : usize(32) ? b.cap
         while nc < needed {
             if nc > limit / 2 {
                 nc = needed
@@ -215,8 +215,8 @@ pub impl ArenaBuf {
 
     func appendSlice(b: *ArenaBuf, s: string, start: usize, end: usize) {
         slen := __str_len(s)
-        s0 := if start > slen : slen ?: start
-        e0 := if end > slen : slen ?: end
+        s0 := if start > slen : slen ? start
+        e0 := if end > slen : slen ? end
         if e0 <= s0 {
             return
         }

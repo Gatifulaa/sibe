@@ -419,7 +419,7 @@ pub impl OwnershipTracker {
         vo := arena_list.arenaAllocZeroed(ot.arena, sizeof(VarOwnership)) as *VarOwnership
         vo.sym = sym
         vo.ty = ty
-        vo.state = if !initialized : OWN_UNINIT ?: (if isNull : OWN_NULL ?: OWN_OWNED)
+        vo.state = if !initialized : OWN_UNINIT ? (if isNull : OWN_NULL ? OWN_OWNED)
         vo.scopeDepth = ot.scopeDepth
         vo.aliasTarget = alias
         vo.aliases = arena_list.newArenaList(ot.arena, 4)
@@ -523,7 +523,7 @@ pub impl OwnershipTracker {
         vOpt := ot.vars.get(sym as *u8)
         if vOpt != null {
             vo := vOpt as *VarOwnership
-            vo.state = if isNull : OWN_NULL ?: OWN_OWNED
+            vo.state = if isNull : OWN_NULL ? OWN_OWNED
             vo.aliasTarget = alias
             vo.aliases = arena_list.newArenaList(ot.arena, 4)
             if alias != null {

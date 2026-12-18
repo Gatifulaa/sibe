@@ -77,7 +77,7 @@ pub {
     func newAnalyzer(a: *mem.Arena, pkgName: string) *Analyzer {
         an := arena_list.arenaAllocZeroed(a, sizeof(Analyzer)) as *Analyzer
         an.arena = a
-        an.pkgName = if bytes.strLen(pkgName) == 0 : "Main" ?: pkgName
+        an.pkgName = if bytes.strLen(pkgName) == 0 : "Main" ? pkgName
         an.scope = null_own.newScope(a, null, an.pkgName)
         an.errors = arena_list.newArenaList(a, 16)
         an.warnings = arena_list.newArenaList(a, 16)
@@ -358,7 +358,7 @@ impl Analyzer {
             if bytes.strLen(fn.name) > 0 {
                 key := mangleName(a.arena, a.pkgName, fn.name)
                 a.funcDecls.set(key, fn as *u8)
-                retTy := if fn.retTy != null : a.resolveAstTypeOpt(fn.retTy, a.pkgName) ?: a.voidType()
+                retTy := if fn.retTy != null : a.resolveAstTypeOpt(fn.retTy, a.pkgName) ? a.voidType()
                 sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
                 sym.name = fn.name
                 sym.kind = null_own.SYM_FUNC
@@ -377,7 +377,7 @@ impl Analyzer {
     func resolveAstTypeOpt(a: *Analyzer, tnOpt: ?*ast.TypeNode, pkgCtx: string) ?*types.Type {
         if tnOpt == null { return null }
         let tn: *ast.TypeNode = tnOpt
-        pkg := if bytes.strLen(pkgCtx) == 0 : a.pkgName ?: pkgCtx
+        pkg := if bytes.strLen(pkgCtx) == 0 : a.pkgName ? pkgCtx
         if tn.kind == ast.TY_OPTIONAL {
             el := a.resolveAstTypeOpt(tn.elem, pkg)
             if el == null { return null }
@@ -512,7 +512,7 @@ impl Analyzer {
             return
         }
         if ty.kind == types.KIND_STRUCT {
-            k := mangleName(a.arena, if bytes.strLen(ty.pkg) == 0 : a.pkgName ?: ty.pkg, ty.name)
+            k := mangleName(a.arena, if bytes.strLen(ty.pkg) == 0 : a.pkgName ? ty.pkg, ty.name)
             if visiting.has(k) {
                 a.addDiag(line, col, "E0209", "cycle", arena_list.arenaConcat(a.arena, "recursive struct value cycle involving ", ty.name), "infinite-size type cycle", "use pointer '*'")
                 return
@@ -521,7 +521,7 @@ impl Analyzer {
             if sd == null { return }
             let s: *ast.StructDecl = sd
             visiting.set(k, s as *u8)
-            pkg := if bytes.strLen(ty.pkg) == 0 : a.pkgName ?: ty.pkg
+            pkg := if bytes.strLen(ty.pkg) == 0 : a.pkgName ? ty.pkg
             let fi: usize = 0
             while fi < s.fields.len() {
                 f := s.fields.get(fi) as *ast.FieldDecl
@@ -588,7 +588,7 @@ impl Analyzer {
 
     func lookupStructDecl(a: *Analyzer, structType: *types.Type) ?*ast.StructDecl {
         if structType.kind != types.KIND_STRUCT { return null }
-        pkg := if bytes.strLen(structType.pkg) == 0 : a.pkgName ?: structType.pkg
+        pkg := if bytes.strLen(structType.pkg) == 0 : a.pkgName ? structType.pkg
         if pkg == a.pkgName {
             sOpt := a.structTypes.get(mangleName(a.arena, pkg, structType.name))
             if sOpt != null { return sOpt as *ast.StructDecl }
@@ -606,7 +606,7 @@ impl Analyzer {
 
     func lookupEnumDecl(a: *Analyzer, enumType: *types.Type) ?*ast.EnumDecl {
         if enumType.kind != types.KIND_ENUM { return null }
-        pkg := if bytes.strLen(enumType.pkg) == 0 : a.pkgName ?: enumType.pkg
+        pkg := if bytes.strLen(enumType.pkg) == 0 : a.pkgName ? enumType.pkg
         if pkg == a.pkgName {
             eOpt := a.enumTypes.get(mangleName(a.arena, pkg, enumType.name))
             if eOpt != null { return eOpt as *ast.EnumDecl }
@@ -623,7 +623,7 @@ impl Analyzer {
     }
 
     func lookupMethod(a: *Analyzer, structType: *types.Type, methodName: string) ?*ast.FuncDecl {
-        pkg := if bytes.strLen(structType.pkg) == 0 : a.pkgName ?: structType.pkg
+        pkg := if bytes.strLen(structType.pkg) == 0 : a.pkgName ? structType.pkg
         if pkg != a.pkgName {
             pOpt := a.importedPkgs.get(pkg)
             if pOpt != null {
@@ -720,7 +720,7 @@ impl Analyzer {
                 stOpt := a.lookupStructDecl(ot)
                 if stOpt != null {
                     let st: *ast.StructDecl = stOpt
-                    pkg := if bytes.strLen(ot.pkg) == 0 : a.pkgName ?: ot.pkg
+                    pkg := if bytes.strLen(ot.pkg) == 0 : a.pkgName ? ot.pkg
                     let i: usize = 0
                     while i < st.fields.len() {
                         fd := st.fields.get(i) as *ast.FieldDecl
@@ -1168,7 +1168,7 @@ impl Analyzer {
             res = a.analyzeIndexExpr(expr)
         } else if expr.kind == ast.EXPR_CAST {
             _ := a.analyzeExpr(expr.left, true)
-            res = if expr.ty != null : a.resolveAstTypeInPkg(expr.ty, a.pkgName) ?: a.unknownType()
+            res = if expr.ty != null : a.resolveAstTypeInPkg(expr.ty, a.pkgName) ? a.unknownType()
         } else if expr.kind == ast.EXPR_SIZEOF {
             if expr.ty != null && a.resolveAstTypeOpt(expr.ty, a.pkgName) == null {
                 a.addDiag(expr.line, expr.col, "E0201", "type", "unknown type in sizeof", "unknown type", "")
@@ -1185,7 +1185,7 @@ impl Analyzer {
         } else if expr.kind == ast.EXPR_FUNC {
             res = a.analyzeFuncExpr(expr)
         } else if expr.kind == ast.EXPR_PANIC {
-            args := if expr.items != null : expr.items as *arena_list.ArenaList ?: arena_list.newArenaList(a.arena, 1)
+            args := if expr.items != null : expr.items as *arena_list.ArenaList ? arena_list.newArenaList(a.arena, 1)
             if args.len() > 0 {
                 plan := a.analyzeFormatBuiltin("panic", expr.line, expr.col, args)
                 a.formatPlans.set(expr as *u8, plan as *u8)
@@ -1198,7 +1198,7 @@ impl Analyzer {
     }
 
     func funcDeclToType(a: *Analyzer, fn: *ast.FuncDecl, defPkg: string) *types.Type {
-        pkg := if bytes.strLen(defPkg) == 0 : a.pkgName ?: defPkg
+        pkg := if bytes.strLen(defPkg) == 0 : a.pkgName ? defPkg
         ptypes := arena_list.newArenaList(a.arena, fn.params.len())
         let pi: usize = 0
         while pi < fn.params.len() {
@@ -1207,7 +1207,7 @@ impl Analyzer {
             ptypes.push(pt as *u8)
             pi = pi + 1
         }
-        rt := if fn.retTy != null : a.resolveAstTypeInPkg(fn.retTy, pkg) ?: a.voidType()
+        rt := if fn.retTy != null : a.resolveAstTypeInPkg(fn.retTy, pkg) ? a.voidType()
         types.makeFuncType(a.arena, ptypes, rt)
     }
 
@@ -1327,7 +1327,7 @@ impl Analyzer {
         if sym.kind == null_own.SYM_FUNC && sym.node != null {
             return a.funcDeclToType(sym.node as *ast.FuncDecl, sym.pkg)
         }
-        let baseT: *types.Type = if sym.resolvedType != null : sym.resolvedType ?: a.unknownType()
+        let baseT: *types.Type = if sym.resolvedType != null : sym.resolvedType ? a.unknownType()
         a.recordClosureCapture(sym, baseT)
         a.applyNullRefinement(id, baseT)
     }
@@ -1372,7 +1372,7 @@ impl Analyzer {
                     let sym: *null_own.Symbol = symOpt
                     a.own.checkBorrow(sym, sym.isMut, pe.line, pe.col)
                     a.flushOwnErrors()
-                    let bt: *types.Type = if sym.resolvedType != null : sym.resolvedType ?: a.unknownType()
+                    let bt: *types.Type = if sym.resolvedType != null : sym.resolvedType ? a.unknownType()
                     a.nodeTypes.set(r as *u8, bt as *u8)
                     if sym.isMut { a.nullEnv.invalidateSymbol(sym) }
                     return types.makePtrType(a.arena, bt)
@@ -1658,7 +1658,7 @@ impl Analyzer {
     }
 
     func validateFuncValCall(a: *Analyzer, fnT: *types.Type, call: *ast.ExprNode, args: *arena_list.ArenaList) *types.Type {
-        ptList := if fnT.params != null : fnT.params as *arena_list.ArenaList ?: arena_list.newArenaList(a.arena, 0)
+        ptList := if fnT.params != null : fnT.params as *arena_list.ArenaList ? arena_list.newArenaList(a.arena, 0)
         if args.len() != ptList.len() {
             a.addDiag(call.line, call.col, "E0501", "call", "wrong argument count for function value", "argument mismatch", "")
         }
@@ -1694,7 +1694,7 @@ impl Analyzer {
     }
 
     func validateCallArgs(a: *Analyzer, fn: *ast.FuncDecl, defPkg: string, recvStruct: ?*types.Type, call: *ast.ExprNode, args: *arena_list.ArenaList) *types.Type {
-        pkg := if bytes.strLen(defPkg) == 0 : a.pkgName ?: defPkg
+        pkg := if bytes.strLen(defPkg) == 0 : a.pkgName ? defPkg
         let startParam: usize = 0
         if recvStruct != null && fn.params.len() > 0 {
             p0 := fn.params.get(0) as *ast.ParamDecl
@@ -1834,7 +1834,7 @@ impl Analyzer {
     }
 
     func analyzeCallExpr(a: *Analyzer, call: *ast.ExprNode) *types.Type {
-        args := if call.items != null : call.items as *arena_list.ArenaList ?: arena_list.newArenaList(a.arena, 1)
+        args := if call.items != null : call.items as *arena_list.ArenaList ? arena_list.newArenaList(a.arena, 1)
         if call.left == null { return a.unknownType() }
         let fnE: *ast.ExprNode = call.left
 
@@ -2054,7 +2054,7 @@ impl Analyzer {
                     sdOpt := a.lookupStructDecl(recvT)
                     if sdOpt != null {
                         let sd: *ast.StructDecl = sdOpt
-                        stPkg := if bytes.strLen(recvT.pkg) == 0 : a.pkgName ?: recvT.pkg
+                        stPkg := if bytes.strLen(recvT.pkg) == 0 : a.pkgName ? recvT.pkg
                         let fi: usize = 0
                         while fi < sd.fields.len() {
                             fd := sd.fields.get(fi) as *ast.FieldDecl
@@ -2081,7 +2081,7 @@ impl Analyzer {
                 return a.unknownType()
             }
             let method: *ast.FuncDecl = mOpt
-            defPkg := if bytes.strLen(recvT.pkg) == 0 : a.pkgName ?: recvT.pkg
+            defPkg := if bytes.strLen(recvT.pkg) == 0 : a.pkgName ? recvT.pkg
             if defPkg != a.pkgName && !method.isPub {
                 a.addDiag(fnE.line, fnE.col, "E0702", "visibility", arena_list.arenaConcat(a.arena, "private method ", fnE.text), "private method", "")
             }
@@ -2167,7 +2167,7 @@ impl Analyzer {
         sdOpt := a.lookupStructDecl(stType)
         if sdOpt == null { return a.unknownType() }
         let sd: *ast.StructDecl = sdOpt
-        stPkg := if bytes.strLen(stType.pkg) == 0 : a.pkgName ?: stType.pkg
+        stPkg := if bytes.strLen(stType.pkg) == 0 : a.pkgName ? stType.pkg
         let i: usize = 0
         while i < sd.fields.len() {
             fd := sd.fields.get(i) as *ast.FieldDecl
@@ -2205,7 +2205,7 @@ impl Analyzer {
     }
 
     func analyzeArrayLitExpr(a: *Analyzer, al: *ast.ExprNode) *types.Type {
-        items := if al.items != null : al.items as *arena_list.ArenaList ?: arena_list.newArenaList(a.arena, 1)
+        items := if al.items != null : al.items as *arena_list.ArenaList ? arena_list.newArenaList(a.arena, 1)
         if items.len() == 0 {
             return types.makeArrayType(a.arena, a.unknownType(), 0)
         }
@@ -2222,7 +2222,7 @@ impl Analyzer {
     }
 
     func analyzeStructLitExpr(a: *Analyzer, sl: *ast.ExprNode) *types.Type {
-        fields := if sl.items != null : sl.items as *arena_list.ArenaList ?: arena_list.newArenaList(a.arena, 1)
+        fields := if sl.items != null : sl.items as *arena_list.ArenaList ? arena_list.newArenaList(a.arena, 1)
         let pkg: string = a.pkgName
         let isEnumLit: bool = false
         let enumName: string = ""
@@ -2352,12 +2352,12 @@ impl Analyzer {
         }
 
         let edOpt: ?*ast.EnumDecl = null
-        enumPkg := if bytes.strLen(matchT.pkg) == 0 : a.pkgName ?: matchT.pkg
+        enumPkg := if bytes.strLen(matchT.pkg) == 0 : a.pkgName ? matchT.pkg
         if matchT.kind == types.KIND_ENUM {
             edOpt = a.lookupEnumDecl(matchT)
         }
 
-        arms := if me.items != null : me.items as *arena_list.ArenaList ?: arena_list.newArenaList(a.arena, 1)
+        arms := if me.items != null : me.items as *arena_list.ArenaList ? arena_list.newArenaList(a.arena, 1)
         savedOwn := a.own.snapshot()
         savedEnv := a.nullEnv.clone()
         covered := arena_map.newArenaStrMap(a.arena, 16)
@@ -2550,10 +2550,10 @@ impl Analyzer {
             return
         }
 
-        let finalT: *types.Type = if declTypeOpt != null : declTypeOpt ?: a.unknownType()
+        let finalT: *types.Type = if declTypeOpt != null : declTypeOpt ? a.unknownType()
         sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
         sym.name = st.name
-        sym.kind = if st.isMut : null_own.SYM_VAR ?: null_own.SYM_CONST
+        sym.kind = if st.isMut : null_own.SYM_VAR ? null_own.SYM_CONST
         sym.astTy = st.ty
         sym.resolvedType = finalT
         sym.node = st as *u8
@@ -2563,7 +2563,7 @@ impl Analyzer {
         a.scope.define(st.name, sym)
         a.nodeTypes.set(st as *u8, finalT as *u8)
 
-        let firstAlias: ?*null_own.Symbol = if aliases.len() > 0 : aliases.get(0) as *null_own.Symbol ?: null
+        let firstAlias: ?*null_own.Symbol = if aliases.len() > 0 : aliases.get(0) as *null_own.Symbol ? null
         a.own.declare(sym, finalT, st.expr != null, isNullLit, firstAlias)
         if aliases.len() > 0 {
             a.own.setAliases(sym, aliases)
@@ -2598,7 +2598,7 @@ impl Analyzer {
                 a.addDiag(st.line, st.col, "E0204", "mutability", arena_list.arenaConcat(a.arena, "cannot assign to constant ", sym.name), "immutable", "")
             }
             vt := a.analyzeExpr(st.expr, true)
-            let dt: *types.Type = if sym.resolvedType != null : sym.resolvedType ?: a.unknownType()
+            let dt: *types.Type = if sym.resolvedType != null : sym.resolvedType ? a.unknownType()
             if !types.areTypesCompatible(dt, vt) {
                 if vt.kind == types.KIND_OPTIONAL && dt.kind != types.KIND_OPTIONAL {
                     a.addDiag(st.line, st.col, "E0301", "null-safety", "cannot assign nullable value to non-optional", "null check required", "")
@@ -2629,7 +2629,7 @@ impl Analyzer {
                 let rhs: *ast.ExprNode = st.expr
                 if rhs.kind == ast.EXPR_NULL { isNullLit = true }
             }
-            let firstAl: ?*null_own.Symbol = if aliases.len() > 0 : aliases.get(0) as *null_own.Symbol ?: null
+            let firstAl: ?*null_own.Symbol = if aliases.len() > 0 : aliases.get(0) as *null_own.Symbol ? null
             a.own.checkAssign(sym, st.line, st.col, isNullLit, firstAl)
             a.flushOwnErrors()
             if aliases.len() > 0 { a.own.setAliases(sym, aliases) }
@@ -2919,7 +2919,7 @@ impl Analyzer {
         let blk: *ast.StmtNode = blkOpt
         if blk.kind != ast.STMT_BLOCK || blk.stmts == null {
             t := a.analyzeStmtFlow(blk)
-            *tailOut = if t : a.neverType() ?: a.voidType()
+            *tailOut = if t : a.neverType() ? a.voidType()
             return t
         }
         prevScope := a.scope
@@ -3152,7 +3152,7 @@ pub {
         a.source = prog.source
         a.filename = prog.filename
         if bytes.strLen(a.pkgName) == 0 {
-            a.pkgName = if bytes.strLen(prog.packageName) == 0 : "Main" ?: prog.packageName
+            a.pkgName = if bytes.strLen(prog.packageName) == 0 : "Main" ? prog.packageName
         }
         a.registerBuiltins()
         a.scope = null_own.newScope(a.arena, a.scope, a.pkgName)
@@ -3188,7 +3188,7 @@ func test_sema_null_narrowing_and_diagnostics() {
     let raw: mem.Arena = mem.createScratchArena()
     let a: *mem.Arena = &raw
 
-    okSrc := "struct Box { pub v: i32 }\nfunc readOpt(b: ?*Box) i32 {\n    if b != null : b.v ?: 0\n}\nfunc main() { }\n"
+    okSrc := "struct Box { pub v: i32 }\nfunc readOpt(b: ?*Box) i32 {\n    if b != null : b.v ? 0\n}\nfunc main() { }\n"
     okProg := parser.parseProgram(a, okSrc, "ok.sib")
     assertEq(okProg.errors.len(), usize(0))
     okAn := newAnalyzer(a, "main")

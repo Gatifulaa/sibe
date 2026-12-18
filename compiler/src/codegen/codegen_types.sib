@@ -123,7 +123,7 @@ pub {
 func strLessThan(a: string, b: string) bool {
     la := bytes.strLen(a)
     lb := bytes.strLen(b)
-    mn := if la < lb : la ?: lb
+    mn := if la < lb : la ? lb
     let i: usize = 0
     while i < mn {
         ca := bytes.strByteAt(a, i)
@@ -238,7 +238,7 @@ pub {
     }
 
     func hexDigit(d: u8) u8 {
-        if d < 10 : '0' + d ?: 'A' + (d - 10)
+        if d < 10 : '0' + d ? 'A' + (d - 10)
     }
 
     func escapeLLVMString(a: *mem.Arena, s: string) string {
@@ -500,7 +500,7 @@ pub impl CodeGen {
     }
 
     func i8PtrType(cg: *CodeGen) string {
-        if cg.useOpaquePointers : "ptr" ?: "i8*"
+        if cg.useOpaquePointers : "ptr" ? "i8*"
     }
 
     func mangleName(cg: *CodeGen, pkg: string, name: string) string {
@@ -513,7 +513,7 @@ pub impl CodeGen {
     }
 
     func lookupStruct(cg: *CodeGen, pkgIn: string, name: string) ?*ast.StructDecl {
-        pkg := if bytes.strLen(pkgIn) == 0 : cg.packageName ?: pkgIn
+        pkg := if bytes.strLen(pkgIn) == 0 : cg.packageName ? pkgIn
         k := cg.mangleName(pkg, name)
         v1 := cg.structTypes.get(k)
         if v1 != null { return v1 as *ast.StructDecl }
@@ -529,7 +529,7 @@ pub impl CodeGen {
     }
 
     func lookupEnum(cg: *CodeGen, pkgIn: string, name: string) ?*ast.EnumDecl {
-        pkg := if bytes.strLen(pkgIn) == 0 : cg.packageName ?: pkgIn
+        pkg := if bytes.strLen(pkgIn) == 0 : cg.packageName ? pkgIn
         k := cg.mangleName(pkg, name)
         v1 := cg.enumTypes.get(k)
         if v1 != null { return v1 as *ast.EnumDecl }
@@ -549,7 +549,7 @@ pub impl CodeGen {
     }
 
     func resolveSibeTypeInPkg(cg: *CodeGen, astType: ?*ast.TypeNode, pkgIn: string) *types.Type {
-        pkg := if bytes.strLen(pkgIn) == 0 : cg.packageName ?: pkgIn
+        pkg := if bytes.strLen(pkgIn) == 0 : cg.packageName ? pkgIn
         if astType == null {
             return types.makePrimType(cg.arena, types.KIND_VOID, "void", 0, false, false, false)
         }
@@ -626,7 +626,7 @@ pub impl CodeGen {
             return b.toString()
         }
         if t.kind == types.KIND_FLOAT {
-            return if t.bits == 32 : "float" ?: "double"
+            return if t.bits == 32 : "float" ? "double"
         }
         if t.kind == types.KIND_STRING || t.kind == types.KIND_NULL {
             return cg.i8PtrType()
@@ -648,7 +648,7 @@ pub impl CodeGen {
             return b.toString()
         }
         if t.kind == types.KIND_STRUCT || t.kind == types.KIND_ENUM {
-            pkg := if bytes.strLen(t.pkg) == 0 : cg.packageName ?: t.pkg
+            pkg := if bytes.strLen(t.pkg) == 0 : cg.packageName ? t.pkg
             b := arena_list.newArenaBuf(cg.arena, 32)
             b.push('%')
             b.appendStr(pkg)
@@ -717,7 +717,7 @@ pub impl CodeGen {
             return alignUp(off + es, ea)
         }
         if t.kind == types.KIND_STRUCT {
-            pkg := if bytes.strLen(t.pkg) == 0 : cg.packageName ?: t.pkg
+            pkg := if bytes.strLen(t.pkg) == 0 : cg.packageName ? t.pkg
             stOpt := cg.lookupStruct(pkg, t.name)
             if stOpt == null {
                 *alignOut = 1
@@ -743,7 +743,7 @@ pub impl CodeGen {
             return alignUp(off, maxA)
         }
         if t.kind == types.KIND_ENUM {
-            pkg := if bytes.strLen(t.pkg) == 0 : cg.packageName ?: t.pkg
+            pkg := if bytes.strLen(t.pkg) == 0 : cg.packageName ? t.pkg
             enOpt := cg.lookupEnum(pkg, t.name)
             if enOpt == null {
                 *alignOut = 4
@@ -820,7 +820,7 @@ pub impl CodeGen {
                 t2 := arena_list.arenaSlice(cg.arena, inner, ci + 2, bytes.strLen(inner))
                 a1 := cg.typeAlignDepth(t1, depth + 1)
                 a2 := cg.typeAlignDepth(t2, depth + 1)
-                return if a2 > a1 : a2 ?: a1
+                return if a2 > a1 : a2 ? a1
             }
         }
         if strStartsWith(llvmTy, "[") && strHasSub(llvmTy, " x ") {
@@ -1037,7 +1037,7 @@ pub impl CodeGen {
         if curOpt != null {
             let c: *types.Type = curOpt
             if c.kind == types.KIND_STRUCT || c.kind == types.KIND_ENUM {
-                depPkg := if bytes.strLen(c.pkg) == 0 : defPkg ?: c.pkg
+                depPkg := if bytes.strLen(c.pkg) == 0 : defPkg ? c.pkg
                 b := arena_list.newArenaBuf(cg.arena, 32)
                 b.push('%')
                 b.appendStr(depPkg)
@@ -1064,7 +1064,7 @@ pub impl CodeGen {
         let pi: usize = 0
         while pi < programs.len() {
             prog := programs.get(pi) as *ast.Program
-            pkg := if bytes.strLen(prog.packageName) == 0 : cg.packageName ?: prog.packageName
+            pkg := if bytes.strLen(prog.packageName) == 0 : cg.packageName ? prog.packageName
             let si: usize = 0
             while si < prog.structs.len() {
                 s := prog.structs.get(si) as *ast.StructDecl

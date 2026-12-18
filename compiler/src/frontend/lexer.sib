@@ -285,7 +285,7 @@ pub {
             start := pos
             col := (pos - lineStart) + 1
             ch := sp[pos]
-            curDoc := if docBuf.len() > 0 : arena_list.arenaDupStr(a, docBuf.toString()) ?: ""
+            curDoc := if docBuf.len() > 0 : arena_list.arenaDupStr(a, docBuf.toString()) ? ""
             docBuf.clear()
 
             // Identifiers & keywords
@@ -443,7 +443,7 @@ pub {
             }
 
             // Two/three-char and single-char operators
-            nxt := if pos + 1 < slen : sp[pos + 1] ?: u8(0)
+            nxt := if pos + 1 < slen : sp[pos + 1] ? u8(0)
             if ch == ':' {
                 if nxt == '=' {
                     if pos + 2 < slen && sp[pos + 2] == '=' {

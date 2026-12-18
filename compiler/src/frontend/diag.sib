@@ -11,10 +11,10 @@ func isIdentChar(ch: u8) bool {
 
 pub {
     func formatLevel(a: *mem.Arena, level: string, filename: string, code: string, category: string, line: usize, col: usize, source: string, msg: string, spanMsg: string, help: string) string {
-        let lvl: string = if bytes.strLen(level) == 0 : "error" ?: level
-        let fn: string = if bytes.strLen(filename) == 0 : "<input>" ?: filename
-        let ln: usize = if line < 1 : usize(1) ?: line
-        let cl: usize = if col < 1 : usize(1) ?: col
+        let lvl: string = if bytes.strLen(level) == 0 : "error" ? level
+        let fn: string = if bytes.strLen(filename) == 0 : "<input>" ? filename
+        let ln: usize = if line < 1 : usize(1) ? line
+        let cl: usize = if col < 1 : usize(1) ? col
 
         b := arena_list.newArenaBuf(a, 256)
         b.appendStr(fn)
@@ -155,16 +155,16 @@ pub {
 
     func formatLevelStyled(a: *mem.Arena, level: string, filename: string, code: string, category: string, line: usize, col: usize, source: string, msg: string, spanMsg: string, help: string) string {
         useColor := shouldUseColor()
-        let lvl: string = if bytes.strLen(level) == 0 : "error" ?: level
-        let fn: string = if bytes.strLen(filename) == 0 : "<input>" ?: filename
-        let ln: usize = if line < 1 : usize(1) ?: line
-        let cl: usize = if col < 1 : usize(1) ?: col
+        let lvl: string = if bytes.strLen(level) == 0 : "error" ? level
+        let fn: string = if bytes.strLen(filename) == 0 : "<input>" ? filename
+        let ln: usize = if line < 1 : usize(1) ? line
+        let cl: usize = if col < 1 : usize(1) ? col
 
-        cReset := if useColor : "\x1b[0m" ?: ""
-        cBold := if useColor : "\x1b[1m" ?: ""
-        cLvl := if !useColor : "" ?: (if lvl == "warning" : "\x1b[1;33m" ?: "\x1b[1;31m")
-        cBlue := if useColor : "\x1b[1;34m" ?: ""
-        cCyan := if useColor : "\x1b[1;36m" ?: ""
+        cReset := if useColor : "\x1b[0m" ? ""
+        cBold := if useColor : "\x1b[1m" ? ""
+        cLvl := if !useColor : "" ? (if lvl == "warning" : "\x1b[1;33m" ? "\x1b[1;31m")
+        cBlue := if useColor : "\x1b[1;34m" ? ""
+        cCyan := if useColor : "\x1b[1;36m" ? ""
 
         b := arena_list.newArenaBuf(a, 320)
         b.appendStr(cLvl)
