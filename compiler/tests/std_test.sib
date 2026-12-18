@@ -1,0 +1,297 @@
+import {
+    std/bytes
+    std/hash
+    std/io
+    std/json
+    std/list
+    std/map
+    std/mem
+    std/net
+    std/os
+    std/time
+}
+
+@test
+func test_std_bytes_and_mem_arenabuf() {
+    assertEq(bytes.strLen("hello"), usize(5))
+    assert(bytes.strContains("sibe-lang", "lang"), "strContains ok")
+    pNeg := bytes.parseI64("-9223372036854775808")
+    assert(pNeg != null, "i64 min must parse")
+    if pNeg != null {
+        let v: i64 = pNeg
+        assertEq(v, -9223372036854775807 - 1)
+    }
+
+    assertEq(bytes.strTrimLeft("  \thi "), "hi ")
+    assertEq(bytes.strTrimRight(" hi \r\n"), " hi")
+    assertEq(bytes.strTrim(" \t sibe \n "), "sibe")
+    assertEq(bytes.strToLower("SiBe-123"), "sibe-123")
+    assertEq(bytes.strToUpper("SiBe-123"), "SIBE-123")
+    assertEq(bytes.strReplace("foo-bar-foo", "foo", "baz"), "baz-bar-baz")
+    assertEq(bytes.strReplace("abc", "", "x"), "abc")
+
+    let parts: list.StrList = bytes.strSplit("a,,b,", ",")
+    assertEq(parts.len(), usize(4))
+    assertEq(parts.get(0), "a")
+    assertEq(parts.get(1), "")
+    assertEq(parts.get(2), "b")
+    assertEq(parts.get(3), "")
+
+    bt := bytes.parseBool("TRUE")
+    assert(bt != null, "parseBool true")
+    if bt != null {
+        let btv: bool = bt
+        assert(btv, "TRUE -> true")
+    }
+    bf := bytes.parseBool(" 0 ")
+    assert(bf != null, "parseBool 0")
+    if bf != null {
+        let bfv: bool = bf
+        assert(!bfv, "0 -> false")
+    }
+    assert(bytes.parseBool("maybe") == null, "invalid bool returns null")
+
+    pf := bytes.parseF64("-12.5")
+    assert(pf != null, "parseF64 ok")
+    if pf != null {
+        let fv: f64 = pf
+        assert(fv < -12.4 && fv > -12.6, "parseF64 value matches")
+    }
+
+    // Safe UTF-8 iteration: ASCII + 2-byte + 4-byte emoji
+    let ub: bytes.Bytes = bytes.newBytes()
+    ub.appendStr("Aé")
+    bytes.appendUtf8Codepoint(&ub, u32(0x1F600))
+    utfSample := ub.toString()
+    assertEq(bytes.utf8Count(utfSample), usize(3))
+    let it: bytes.Utf8Iter = bytes.utf8Iter(utfSample)
+    c1 := it.nextCodepoint()
+    c2 := it.nextCodepoint()
+    c3 := it.nextCodepoint()
+    c4 := it.nextCodepoint()
+    assert(c1 != null && c2 != null && c3 != null && c4 == null, "utf8 3 codepoints")
+    if c1 != null {
+        let v1: u32 = c1
+        assertEq(v1, u32(65))
+    }
+    if c2 != null {
+        let v2: u32 = c2
+        assertEq(v2, u32(0xE9))
+    }
+    if c3 != null {
+        let v3: u32 = c3
+        assertEq(v3, u32(0x1F600))
+    }
+    badStep := bytes.utf8DecodeAt("\xff", 0)
+    assert(!badStep.valid && badStep.codepoint == u32(0xFFFD) && badStep.byteLen == usize(1), "invalid utf8 yields FFFD")
+
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    let abRaw: mem.ArenaBuf = mem.newArenaBuf(a, 16)
+    let ab: *mem.ArenaBuf = &abRaw
+    ab.appendStr("count=")
+    ab.appendI64(42)
+    assertEq(ab.toString(), "count=42")
+    a.destroy()
+}
+
+@test
+func test_std_lists_all_ops() {
+    let sl: list.StrList = list.newStrList()
+    sl.push("alpha")
+    sl.push("gamma")
+    sl.insert(1, "beta")
+    assertEq(sl.len(), usize(3))
+    assertEq(sl.join(","), "alpha,beta,gamma")
+    assert(sl.contains("beta"), "StrList contains")
+    assertEq(sl.indexOf("gamma"), isize(2))
+    assertEq(sl.removeAt(1), "beta")
+    assertEq(sl.len(), usize(2))
+
+    let slCopy: list.StrList = sl.clone()
+    slCopy.push("delta")
+    assertEq(sl.len(), usize(2))
+    assertEq(slCopy.len(), usize(3))
+
+    let u8l: list.U8List = list.newU8List()
+    u8l.push(10)
+    u8l.push(30)
+    u8l.insert(1, 20)
+    assertEq(u8l.get(1), u8(20))
+    assert(u8l.contains(30), "U8List contains")
+    assertEq(u8l.removeAt(0), u8(10))
+    let u8c: list.U8List = u8l.clone()
+    assertEq(u8c.len(), usize(2))
+
+    let usl: list.UsizeList = list.newUsizeList()
+    usl.push(usize(100))
+    usl.push(usize(300))
+    usl.insert(1, usize(200))
+    assertEq(usl.indexOf(usize(200)), isize(1))
+    assertEq(usl.removeAt(2), usize(300))
+    let usc: list.UsizeList = usl.clone()
+    assertEq(usc.len(), usize(2))
+}
+
+@test
+func test_std_map_tombstones_and_clone() {
+    let mpRaw: map.StrMap = map.newStrMap()
+    let mp: *map.StrMap = &mpRaw
+    // Repeated insert + remove cycles must keep tombstones cleaned and occupancy accurate.
+    let round: i64 = 0
+    while round < 120 {
+        let k: string = format("key_{}", round)
+        let v: string = format("val_{}", round)
+        mp.setStr(k, v)
+        if round >= 10 {
+            oldK := format("key_{}", round - 10)
+            _ := mp.remove(oldK)
+        }
+        round = round + 1
+    }
+    assertEq(mp.len(), usize(10))
+    assert(mp.has("key_119"), "latest key present")
+    assert(!mp.has("key_50"), "removed key absent")
+
+    let cloned: map.StrMap = mp.clone()
+    cloned.setStr("extra", "1")
+    assertEq(cloned.len(), usize(11))
+    assertEq(mp.len(), usize(10))
+}
+
+@test
+func test_std_os_paths_files_and_walkdir() {
+    assertEq(os.cleanPath("a/b/../c/./d.sib"), "a/c/d.sib")
+    assert(!os.isAbsPath("C:"), "drive-relative C: is not absolute")
+    assert(os.isAbsPath("C:/a"), "C:/a is absolute")
+    assert(os.isPathWithinRoot(".", "sub/a.sib"), "relative child inside .")
+    assert(!os.isPathWithinRoot(".", "../outside.sib"), "parent escape rejected")
+    assert(!os.isPathWithinRoot(".", "C:foo"), "drive-relative rejected under .")
+    assert(!os.isPathWithinRoot("src", "C:/src/a.sib"), "abs under relative root rejected")
+
+    if os.isWindows() {
+        assertEq(os.cleanPath("\\\\server\\share\\sub\\..\\file.txt"), "//server/share/file.txt")
+        assertEq(os.cleanPath("\\\\server\\share\\.."), "//server/share")
+        assert(os.isPathWithinRoot("C:\\Work\\Proj", "c:/work/proj/src/a.sib"), "case-insensitive windows root check")
+        assert(!os.isPathWithinRoot("//srv/shareA", "//srv/shareB/x"), "UNC share isolation")
+    }
+
+    d1 := os.makeTempDir("sibetest-")
+    d2 := os.makeTempDir("sibetest-")
+    assert(d1 != d2, "makeTempDir must avoid collisions")
+    assert(os.isDir(d1) && os.isDir(d2), "temp dirs created")
+
+    sub := os.joinPath(d1, "sub")
+    assert(os.makeDirAll(sub), "makeDirAll ok")
+    srcFile := os.joinPath(d1, "a.txt")
+    copyDst := os.joinPath(sub, "b.txt")
+    movedDst := os.joinPath(sub, "c.txt")
+    assert(io.writeFile(srcFile, "line1\r\nline2\n"), "writeFile ok")
+    assert(io.copyFile(srcFile, copyDst), "copyFile ok")
+    let lines: list.StrList = io.readLines(copyDst)
+    assertEq(lines.len(), usize(2))
+    assertEq(lines.get(0), "line1")
+    assertEq(lines.get(1), "line2")
+
+    assert(os.moveFile(copyDst, movedDst), "moveFile ok")
+    assert(!io.fileExists(copyDst) && io.fileExists(movedDst), "moved destination exists")
+    let walked: list.StrList = os.walkDir(d1)
+    assert(walked.contains(movedDst), "walkDir discovers nested files")
+
+    assert(os.removeDirAll(d1), "cleanup d1")
+    assert(os.removeDirAll(d2), "cleanup d2")
+}
+
+@test
+func test_std_json_float_and_clone() {
+    pr := json.parse("{\"ok\":true,\"n\":7,\"pi\":3.5}")
+    assert(pr.ok && pr.value.kind == json.JSON_OBJECT, "json parse object")
+    let obj: *json.JsonValue = &pr.value
+    piNode := obj.get("pi")
+    assert(piNode != null, "pi present")
+    if piNode != null {
+        let p: *json.JsonValue = piNode
+        assert(p.isFloat() && p.isNumber(), "isFloat & isNumber")
+    }
+    piVal := obj.getFloat("pi")
+    assert(piVal != null, "getFloat present")
+    if piVal != null {
+        let f: f64 = piVal
+        assert(f > 3.49 && f < 3.51, "float value 3.5")
+    }
+    piStr := obj.getFloatStr("pi")
+    assert(piStr != null, "getFloatStr present")
+    if piStr != null {
+        let s: string = piStr
+        assertEq(s, "3.5")
+    }
+
+    let cloned: json.JsonValue = obj.clone()
+    _ := cloned.objSet("pi", json.floatValF64(1.25))
+    piOrig := obj.getFloatStr("pi")
+    if piOrig != null {
+        let s0: string = piOrig
+        assertEq(s0, "3.5")
+    }
+}
+
+@test
+func test_std_time_and_hash() {
+    t0 := time.nowMs()
+    ns0 := time.nowNs()
+    time.sleepMs(5)
+    t1 := time.nowMs()
+    ns1 := time.nowNs()
+    assert(t1 >= t0, "monotonic ms")
+    assert(ns1 >= ns0, "monotonic ns")
+
+    assertEq(hash.fnv1a64(""), u64(0xcbf29ce484222325))
+    assertEq(hash.sha256(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+    assertEq(hash.sha256("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+}
+
+@test
+func test_std_net_tcp_loopback() {
+    lnOpt := net.listen("127.0.0.1", 0, 8)
+    if lnOpt == null {
+        assert(false, "tcp listen on ephemeral port")
+        return
+    }
+    let ln: net.TcpListener = lnOpt
+    port := ln.localPort()
+    assert(port > 0, "ephemeral port assigned")
+
+    cliOpt := net.connect("127.0.0.1", port)
+    if cliOpt == null {
+        assert(false, "tcp connect to listener")
+        ln.close()
+        return
+    }
+    let cli: net.TcpStream = cliOpt
+    srvOpt := ln.accept()
+    if srvOpt == null {
+        assert(false, "tcp accept client")
+        cli.close()
+        ln.close()
+        return
+    }
+    let srv: net.TcpStream = srvOpt
+    assert(srv.setTimeout(50), "setTimeout ok")
+    wn := cli.write("ping")
+    assertEq(wn, isize(4))
+    r1 := srv.read(64)
+    assert(r1.ok && !r1.eof, "server read ok")
+    assertEq(r1.data, "ping")
+    ws := srv.write("pong")
+    assertEq(ws, isize(4))
+    r2 := cli.read(64)
+    assert(r2.ok, "client read ok")
+    assertEq(r2.data, "pong")
+    // Verify read timeout triggers cleanly when peer stays silent.
+    assert(cli.setReadTimeout(15), "setReadTimeout ok")
+    rTimeout := cli.read(64)
+    assert(!rTimeout.ok && rTimeout.errCode > 0, "read timeout surfaces error")
+    srv.close()
+    cli.close()
+    ln.close()
+}

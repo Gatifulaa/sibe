@@ -1,0 +1,21 @@
+struct Agency {
+    model: ?string,
+    value: i16
+}
+
+impl Agency {
+    func getModel(a: *Agency) string {
+        if a.model == null : a.model = "My fictional name"
+        a.model
+    }
+}
+
+func main() {
+    agency := Agency{model: null, value: 42}
+    modelName := agency.getModel()
+    println("{modelName}")
+
+    for i in (0..40) {
+        println("{}", i)
+    }
+}

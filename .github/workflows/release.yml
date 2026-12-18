@@ -1,0 +1,182 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - '[0-9]*.[0-9]*.[0-9]*'
+
+permissions:
+  contents: write
+
+jobs:
+  stage1-objects:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download bootstrap sibe compiler
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          curl -fSL -o sibe-bootstrap.exe "https://github.com/sibe-lang/sibe/releases/download/${TAG}/sibe-windows-x86_64.exe" || \
+          curl -fSL -o sibe-bootstrap.exe "https://github.com/sibe-lang/sibe/releases/latest/download/sibe-windows-x86_64.exe"
+
+      - name: Emit Stage 1 object files
+        shell: bash
+        run: |
+          mkdir -p dist-obj
+          cd compiler
+          ../sibe-bootstrap.exe build --release --emit-obj --target x86_64-unknown-linux-gnu -o ../dist-obj/sibe-linux-x86_64.o
+          ../sibe-bootstrap.exe build --release --emit-obj --target i686-unknown-linux-gnu -o ../dist-obj/sibe-linux-x86.o
+          ../sibe-bootstrap.exe build --release --emit-obj --target aarch64-unknown-linux-gnu -o ../dist-obj/sibe-linux-aarch64.o
+          ../sibe-bootstrap.exe build --release --emit-obj --target aarch64-apple-darwin -o ../dist-obj/sibe-macos-aarch64.o
+          ../sibe-bootstrap.exe build --release --emit-obj --target x86_64-apple-darwin -o ../dist-obj/sibe-macos-x86_64.o
+
+      - name: Upload Stage 1 objects
+        uses: actions/upload-artifact@v4
+        with:
+          name: sibe-stage1-objects
+          path: dist-obj/*.o
+
+  build:
+    needs: stage1-objects
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            asset: sibe-windows-x86_64.exe
+            target: x86_64-pc-windows-msvc
+            obj: ""
+          - os: windows-latest
+            asset: sibe-windows-x86.exe
+            target: i686-pc-windows-msvc
+            obj: ""
+          - os: windows-latest
+            asset: sibe-windows-aarch64.exe
+            target: aarch64-pc-windows-msvc
+            obj: ""
+          - os: ubuntu-latest
+            asset: sibe-linux-x86_64
+            target: x86_64-unknown-linux-gnu
+            obj: sibe-linux-x86_64.o
+          - os: ubuntu-latest
+            asset: sibe-linux-x86
+            target: i686-unknown-linux-gnu
+            obj: sibe-linux-x86.o
+          - os: ubuntu-24.04-arm
+            asset: sibe-linux-aarch64
+            target: aarch64-unknown-linux-gnu
+            obj: sibe-linux-aarch64.o
+          - os: macos-latest
+            asset: sibe-macos-aarch64
+            target: aarch64-apple-darwin
+            obj: sibe-macos-aarch64.o
+          - os: macos-15-intel
+            asset: sibe-macos-x86_64
+            target: x86_64-apple-darwin
+            obj: sibe-macos-x86_64.o
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install LLVM and LLD (Ubuntu)
+        if: runner.os == 'Linux' && matrix.target != 'i686-unknown-linux-gnu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm-dev lld clang
+
+      - name: Install LLVM and LLD (macOS)
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+        run: |
+          if [ "${{ matrix.target }}" = "x86_64-apple-darwin" ]; then
+            curl -fSL -o llvm-macos.tar.xz "https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-macOS-X64.tar.xz"
+            mkdir -p llvm-macos
+            tar -xf llvm-macos.tar.xz -C llvm-macos --strip-components=1
+            rm -f llvm-macos/lib/libc++*.dylib llvm-macos/lib/libunwind*.dylib
+            echo "$(pwd)/llvm-macos/bin" >> $GITHUB_PATH
+            echo "LLVM_PREFIX=$(pwd)/llvm-macos" >> $GITHUB_ENV
+            echo "LLVM_HOME=$(pwd)/llvm-macos" >> $GITHUB_ENV
+          else
+            brew install llvm lld
+            echo "$(brew --prefix llvm)/bin" >> $GITHUB_PATH
+            echo "LLVM_PREFIX=$(brew --prefix llvm)" >> $GITHUB_ENV
+          fi
+
+      - name: Download Stage 1 object (Unix)
+        if: runner.os != 'Windows'
+        uses: actions/download-artifact@v4
+        with:
+          name: sibe-stage1-objects
+          path: dist-obj
+
+      - name: Link Stage 1 and build ${{ matrix.asset }} (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          curl -fSL -o sibe-bootstrap.exe "https://github.com/sibe-lang/sibe/releases/download/${TAG}/sibe-windows-x86_64.exe" || \
+          curl -fSL -o sibe-bootstrap.exe "https://github.com/sibe-lang/sibe/releases/latest/download/sibe-windows-x86_64.exe"
+          if [ "${{ matrix.target }}" = "aarch64-pc-windows-msvc" ]; then
+            curl -fSL -o llvm-arm64.tar.xz "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.8/clang+llvm-23.1.8-aarch64-pc-windows-msvc.tar.xz"
+            mkdir -p llvm-target
+            tar -xf llvm-arm64.tar.xz -C llvm-target --strip-components=1
+            export LLVM_HOME="$(pwd -W)/llvm-target"
+          elif [ "${{ matrix.target }}" = "i686-pc-windows-msvc" ]; then
+            curl -fSL -o llvm-win32.exe "https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-win32.exe"
+            mkdir -p llvm-target
+            7z x -y llvm-win32.exe -ollvm-target >/dev/null
+            export LLVM_HOME="$(pwd -W)/llvm-target"
+          fi
+          cd compiler
+          ../sibe-bootstrap.exe build --release --target "${{ matrix.target }}" -o "../${{ matrix.asset }}"
+
+      - name: Link Stage 1 and build ${{ matrix.asset }} (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if [ "${{ matrix.target }}" = "i686-unknown-linux-gnu" ]; then
+            docker run --rm --security-opt seccomp=unconfined --network host --platform linux/386 -v "$PWD:/work" -w /work debian:trixie bash -c '
+              set -e
+              apt-get update
+              apt-get install -y gcc llvm-dev lld clang
+              LLVM_LIBDIR="$(llvm-config --libdir)"
+              clang "dist-obj/${{ matrix.obj }}" -L"${LLVM_LIBDIR}" -Wl,-rpath,"${LLVM_LIBDIR}" -lLLVM -lpthread -ldl -lm -o "${{ matrix.asset }}"
+              chmod +x "${{ matrix.asset }}"
+              "./${{ matrix.asset }}" version
+            '
+          else
+            LLVM_LIBDIR="$(llvm-config --libdir)"
+            clang "dist-obj/${{ matrix.obj }}" -L"${LLVM_LIBDIR}" -Wl,-rpath,"${LLVM_LIBDIR}" -lLLVM -lpthread -ldl -lm -o sibe-stage1
+            chmod +x sibe-stage1
+            cd compiler
+            ../sibe-stage1 build --release --target "${{ matrix.target }}" -o "../${{ matrix.asset }}"
+          fi
+
+      - name: Link Stage 1 and build ${{ matrix.asset }} (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          if [ -f "${LLVM_PREFIX}/lib/libLLVM.dylib" ]; then
+            clang "dist-obj/${{ matrix.obj }}" -L"${LLVM_PREFIX}/lib" -Wl,-rpath,"${LLVM_PREFIX}/lib" -lLLVM -lpthread -ldl -lm -o sibe-stage1
+            chmod +x sibe-stage1
+            cd compiler
+            ../sibe-stage1 build --release --target "${{ matrix.target }}" -o "../${{ matrix.asset }}"
+          else
+            /usr/bin/clang++ -isysroot "$(xcrun --show-sdk-path)" "dist-obj/${{ matrix.obj }}" $(${LLVM_PREFIX}/bin/llvm-config --ldflags --libs core irreader passes target linker x86 aarch64 --system-libs) -lc++ -lc++abi -o "${{ matrix.asset }}"
+            chmod +x "${{ matrix.asset }}"
+            "./${{ matrix.asset }}" version
+          fi
+
+      - name: Upload release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release upload "${GITHUB_REF_NAME}" "${{ matrix.asset }}" --clobber

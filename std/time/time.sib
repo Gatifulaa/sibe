@@ -1,0 +1,13 @@
+pub {
+    func nowMs() i64 {
+        __clock_ms()
+    }
+
+    func nowNs() i64 {
+        __clock_ns()
+    }
+
+    func sleepMs(ms: i64) {
+        __sleep_ms(ms)
+    }
+}

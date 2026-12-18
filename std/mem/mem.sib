@@ -1,0 +1,276 @@
+func maxArenaBytes() usize {
+    // Portable allocation cap across 32-bit and 64-bit targets.
+    if sizeof(usize) <= 4 : usize(1073741824) ?: usize(9223372036854775744)
+}
+
+func maxArenaBufBytes() usize {
+    usize(1073741824)
+}
+
+func allocBufRaw(a: *Arena, size: usize) *u8 {
+    sz := if size == 0 : usize(1) ?: size
+    if sz > maxArenaBufBytes() : panic("mem.ArenaBuf: capacity {} exceeds limit", sz)
+    p := a.alloc(sz)
+    if p == null : panic("mem.ArenaBuf: out of memory")
+    p
+}
+
+pub {
+    struct Arena {
+        handle: ?*u8
+    }
+
+    struct ArenaBuf {
+        arena: *Arena,
+        data: *u8,
+        len: usize,
+        cap: usize
+    }
+
+    func createArena(chunkCap: usize) Arena {
+        h := __arena_create(chunkCap)
+        Arena{handle: h}
+    }
+
+    func createWorkspaceArena() Arena {
+        createArena(1048576)
+    }
+
+    func createScratchArena() Arena {
+        createArena(262144)
+    }
+
+    func newArenaBuf(a: *Arena, initCap: usize) ArenaBuf {
+        c := if initCap < 32 : usize(32) ?: initCap
+        if c > maxArenaBufBytes() : panic("mem.newArenaBuf: capacity {} overflows", c)
+        raw := allocBufRaw(a, c)
+        ArenaBuf{
+            arena: a,
+            data: raw,
+            len: 0,
+            cap: c
+        }
+    }
+}
+
+pub impl Arena {
+    func isValid(a: *Arena) bool {
+        a.handle != null
+    }
+
+    func alloc(a: *Arena, size: usize) ?*u8 {
+        if a.handle == null || size > maxArenaBytes() {
+            return null
+        }
+        __arena_alloc(a.handle, size)
+    }
+
+    func allocZeroed(a: *Arena, size: usize) ?*u8 {
+        p := a.alloc(size)
+        if p == null {
+            return null
+        }
+        let ptr: *u8 = p
+        let i: usize = 0
+        while i < size {
+            ptr[i] = 0
+            i = i + 1
+        }
+        ptr
+    }
+
+    func allocArray(a: *Arena, count: usize, elemSize: usize) ?*u8 {
+        limit := maxArenaBytes()
+        if elemSize > 0 && count > (limit / elemSize) {
+            return null
+        }
+        a.alloc(count * elemSize)
+    }
+
+    func allocCopy(a: *Arena, src: *u8, size: usize) ?*u8 {
+        p := a.alloc(size)
+        if p == null {
+            return null
+        }
+        if size > 0 {
+            if __ptr_to_usize(src) == 0 {
+                return null
+            }
+            __memcpy(p, src, size)
+        }
+        p
+    }
+
+    func dupStr(a: *Arena, s: string) ?string {
+        slen := __str_len(s)
+        limit := maxArenaBytes()
+        if slen >= limit {
+            return null
+        }
+        p := a.alloc(slen + 1)
+        if p == null {
+            return null
+        }
+        if slen > 0 {
+            __memcpy(p, __str_to_ptr(s), slen)
+        }
+        p[slen] = '\0'
+        __ptr_to_str(p)
+    }
+
+    func reset(a: *Arena) {
+        if a.handle != null {
+            __arena_reset(a.handle)
+        }
+    }
+
+    func destroy(a: *Arena) {
+        if a.handle != null {
+            __arena_destroy(a.handle)
+            a.handle = null
+        }
+    }
+}
+
+pub impl ArenaBuf {
+    func len(b: *ArenaBuf) usize {
+        b.len
+    }
+
+    func capacity(b: *ArenaBuf) usize {
+        b.cap
+    }
+
+    func dataPtr(b: *ArenaBuf) *u8 {
+        b.data
+    }
+
+    func clear(b: *ArenaBuf) {
+        b.len = 0
+    }
+
+    func lastByte(b: *ArenaBuf) i32 {
+        if b.len == 0 {
+            return -1
+        }
+        i32(b.data[b.len - 1])
+    }
+
+    func pop(b: *ArenaBuf) {
+        if b.len > 0 {
+            b.len = b.len - 1
+        }
+    }
+
+    func ensure(b: *ArenaBuf, needed: usize) {
+        limit := maxArenaBufBytes()
+        if needed > limit : panic("mem.ArenaBuf: capacity overflow")
+        if needed <= b.cap {
+            return
+        }
+        let nc: usize = if b.cap == 0 : usize(32) ?: b.cap
+        while nc < needed {
+            if nc > limit / 2 {
+                nc = needed
+            } else {
+                nc = nc * 2
+            }
+        }
+        nr := allocBufRaw(b.arena, nc)
+        if b.len > 0 {
+            __memcpy(nr, b.data, b.len)
+        }
+        b.data = nr
+        b.cap = nc
+    }
+
+    func push(b: *ArenaBuf, ch: u8) {
+        limit := maxArenaBufBytes()
+        if b.len >= limit : panic("mem.ArenaBuf.push: length overflow")
+        b.ensure(b.len + 1)
+        b.data[b.len] = ch
+        b.len = b.len + 1
+    }
+
+    func appendRaw(b: *ArenaBuf, src: *u8, n: usize) {
+        if n == 0 {
+            return
+        }
+        limit := maxArenaBufBytes()
+        if n > limit || b.len > limit - n : panic("mem.ArenaBuf.appendRaw: length overflow")
+        b.ensure(b.len + n)
+        __memcpy(__ptr_add(b.data, b.len), src, n)
+        b.len = b.len + n
+    }
+
+    func appendStr(b: *ArenaBuf, s: string) {
+        n := __str_len(s)
+        b.appendRaw(__str_to_ptr(s), n)
+    }
+
+    func appendLine(b: *ArenaBuf, s: string) {
+        b.appendStr(s)
+        b.push('\n')
+    }
+
+    func appendSlice(b: *ArenaBuf, s: string, start: usize, end: usize) {
+        slen := __str_len(s)
+        s0 := if start > slen : slen ?: start
+        e0 := if end > slen : slen ?: end
+        if e0 <= s0 {
+            return
+        }
+        b.appendRaw(__ptr_add(__str_to_ptr(s), s0), e0 - s0)
+    }
+
+    func appendBuf(b: *ArenaBuf, other: *ArenaBuf) {
+        if other.len > 0 {
+            b.appendRaw(other.data, other.len)
+        }
+    }
+
+    func appendU64(b: *ArenaBuf, v: u64) {
+        if v == 0 {
+            b.push('0')
+            return
+        }
+        let val: u64 = v
+        let tmp: [u8; 24] = [
+            0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0
+        ]
+        let n: usize = 0
+        while val > 0 {
+            rem := val % 10
+            tmp[n] = '0' + u8(rem)
+            n = n + 1
+            val = val / 10
+        }
+        while n > 0 {
+            n = n - 1
+            b.push(tmp[n])
+        }
+    }
+
+    func appendI64(b: *ArenaBuf, v: i64) {
+        if v < 0 {
+            b.push('-')
+            let mag: u64 = u64(0 - (v + 1)) + u64(1)
+            b.appendU64(mag)
+            return
+        }
+        b.appendU64(u64(v))
+    }
+
+    func toString(b: *ArenaBuf) string {
+        limit := maxArenaBufBytes()
+        if b.len >= limit : panic("mem.ArenaBuf.toString: length overflow")
+        out := allocBufRaw(b.arena, b.len + 1)
+        if b.len > 0 {
+            __memcpy(out, b.data, b.len)
+        }
+        out[b.len] = '\0'
+        __ptr_to_str(out)
+    }
+}

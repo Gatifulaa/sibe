@@ -1,0 +1,282 @@
+import {
+    std/bytes
+    std/mem
+    support/arena_list
+}
+
+func fnvHashStr(s: string) u64 {
+    let h: u64 = 14695981039346656037
+    n := bytes.strLen(s)
+    let i: usize = 0
+    while i < n {
+        b := u64(bytes.strByteAt(s, i))
+        h = h ^ b
+        h = h * 1099511628211
+        i = i + 1
+    }
+    h
+}
+
+func hashUsize(v: usize) u64 {
+    let x: u64 = u64(v)
+    x = (x ^ (x >> 30)) * u64(13787848793156543929)
+    x = (x ^ (x >> 27)) * u64(10723151780598845931)
+    x ^ (x >> 31)
+}
+
+pub {
+    struct StrMapSlot {
+        pub used: bool,
+        pub key: string,
+        pub val: ?*u8
+    }
+
+    struct ArenaStrMap {
+        pub arena: *mem.Arena,
+        pub slots: *u8,
+        pub cap: usize,
+        pub count: usize,
+        pub keys: *arena_list.ArenaList
+    }
+
+    struct PtrMapSlot {
+        pub used: bool,
+        pub key: usize,
+        pub val: ?*u8
+    }
+
+    struct ArenaPtrMap {
+        pub arena: *mem.Arena,
+        pub slots: *u8,
+        pub cap: usize,
+        pub count: usize,
+        pub keys: *arena_list.ArenaList
+    }
+
+    func newArenaStrMap(a: *mem.Arena, initCap: usize) *ArenaStrMap {
+        let c: usize = 32
+        while c < initCap {
+            c = c * 2
+        }
+        m := arena_list.arenaAllocZeroed(a, sizeof(ArenaStrMap)) as *ArenaStrMap
+        m.arena = a
+        m.cap = c
+        m.count = 0
+        m.slots = arena_list.arenaAllocZeroed(a, c * sizeof(StrMapSlot))
+        m.keys = arena_list.newArenaList(a, 16)
+        m
+    }
+
+    func newArenaPtrMap(a: *mem.Arena, initCap: usize) *ArenaPtrMap {
+        let c: usize = 32
+        while c < initCap {
+            c = c * 2
+        }
+        m := arena_list.arenaAllocZeroed(a, sizeof(ArenaPtrMap)) as *ArenaPtrMap
+        m.arena = a
+        m.cap = c
+        m.count = 0
+        m.slots = arena_list.arenaAllocZeroed(a, c * sizeof(PtrMapSlot))
+        m.keys = arena_list.newArenaList(a, 16)
+        m
+    }
+}
+
+func strSlotAt(base: *u8, idx: usize) *StrMapSlot {
+    __ptr_add(base, idx * sizeof(StrMapSlot)) as *StrMapSlot
+}
+
+func ptrSlotAt(base: *u8, idx: usize) *PtrMapSlot {
+    __ptr_add(base, idx * sizeof(PtrMapSlot)) as *PtrMapSlot
+}
+
+pub impl ArenaStrMap {
+    func rehash(m: *ArenaStrMap, newCap: usize) {
+        newSlots := arena_list.arenaAllocZeroed(m.arena, newCap * sizeof(StrMapSlot))
+        mask := newCap - 1
+        let i: usize = 0
+        while i < m.cap {
+            old := strSlotAt(m.slots, i)
+            if old.used {
+                let idx: usize = usize(fnvHashStr(old.key)) & mask
+                while true {
+                    ns := strSlotAt(newSlots, idx)
+                    if !ns.used {
+                        ns.used = true
+                        ns.key = old.key
+                        ns.val = old.val
+                        break
+                    }
+                    idx = (idx + 1) & mask
+                }
+            }
+            i = i + 1
+        }
+        m.slots = newSlots
+        m.cap = newCap
+    }
+
+    func set(m: *ArenaStrMap, key: string, val: ?*u8) {
+        if (m.count + 1) * 10 >= m.cap * 7 {
+            m.rehash(m.cap * 2)
+        }
+        mask := m.cap - 1
+        let idx: usize = usize(fnvHashStr(key)) & mask
+        while true {
+            s := strSlotAt(m.slots, idx)
+            if !s.used {
+                s.used = true
+                s.key = key
+                s.val = val
+                m.count = m.count + 1
+                m.keys.push(key as *u8)
+                return
+            }
+            if s.key == key {
+                s.val = val
+                return
+            }
+            idx = (idx + 1) & mask
+        }
+    }
+
+    func has(m: *ArenaStrMap, key: string) bool {
+        mask := m.cap - 1
+        let idx: usize = usize(fnvHashStr(key)) & mask
+        let probes: usize = 0
+        while probes < m.cap {
+            s := strSlotAt(m.slots, idx)
+            if !s.used {
+                return false
+            }
+            if s.key == key {
+                return true
+            }
+            idx = (idx + 1) & mask
+            probes = probes + 1
+        }
+        false
+    }
+
+    func get(m: *ArenaStrMap, key: string) ?*u8 {
+        mask := m.cap - 1
+        let idx: usize = usize(fnvHashStr(key)) & mask
+        let probes: usize = 0
+        while probes < m.cap {
+            s := strSlotAt(m.slots, idx)
+            if !s.used {
+                return null
+            }
+            if s.key == key {
+                return s.val
+            }
+            idx = (idx + 1) & mask
+            probes = probes + 1
+        }
+        null
+    }
+
+    func clone(m: *ArenaStrMap) *ArenaStrMap {
+        c := newArenaStrMap(m.arena, m.cap)
+        let i: usize = 0
+        while i < m.keys.len() {
+            k := __ptr_to_str(m.keys.get(i))
+            c.set(k, m.get(k))
+            i = i + 1
+        }
+        c
+    }
+}
+
+pub impl ArenaPtrMap {
+    func rehash(m: *ArenaPtrMap, newCap: usize) {
+        newSlots := arena_list.arenaAllocZeroed(m.arena, newCap * sizeof(PtrMapSlot))
+        mask := newCap - 1
+        let i: usize = 0
+        while i < m.cap {
+            old := ptrSlotAt(m.slots, i)
+            if old.used {
+                let idx: usize = usize(hashUsize(old.key)) & mask
+                while true {
+                    ns := ptrSlotAt(newSlots, idx)
+                    if !ns.used {
+                        ns.used = true
+                        ns.key = old.key
+                        ns.val = old.val
+                        break
+                    }
+                    idx = (idx + 1) & mask
+                }
+            }
+            i = i + 1
+        }
+        m.slots = newSlots
+        m.cap = newCap
+    }
+
+    func set(m: *ArenaPtrMap, keyPtr: *u8, val: ?*u8) {
+        if (m.count + 1) * 10 >= m.cap * 7 {
+            m.rehash(m.cap * 2)
+        }
+        kv := keyPtr as usize
+        mask := m.cap - 1
+        let idx: usize = usize(hashUsize(kv)) & mask
+        while true {
+            s := ptrSlotAt(m.slots, idx)
+            if !s.used {
+                s.used = true
+                s.key = kv
+                s.val = val
+                m.count = m.count + 1
+                m.keys.push(keyPtr)
+                return
+            }
+            if s.key == kv {
+                s.val = val
+                return
+            }
+            idx = (idx + 1) & mask
+        }
+    }
+
+    func has(m: *ArenaPtrMap, keyPtr: *u8) bool {
+        kv := keyPtr as usize
+        mask := m.cap - 1
+        let idx: usize = usize(hashUsize(kv)) & mask
+        let probes: usize = 0
+        while probes < m.cap {
+            s := ptrSlotAt(m.slots, idx)
+            if !s.used { return false }
+            if s.key == kv { return true }
+            idx = (idx + 1) & mask
+            probes = probes + 1
+        }
+        false
+    }
+
+    func get(m: *ArenaPtrMap, keyPtr: *u8) ?*u8 {
+        kv := keyPtr as usize
+        mask := m.cap - 1
+        let idx: usize = usize(hashUsize(kv)) & mask
+        let probes: usize = 0
+        while probes < m.cap {
+            s := ptrSlotAt(m.slots, idx)
+            if !s.used { return null }
+            if s.key == kv { return s.val }
+            idx = (idx + 1) & mask
+            probes = probes + 1
+        }
+        null
+    }
+
+    func clone(m: *ArenaPtrMap) *ArenaPtrMap {
+        c := newArenaPtrMap(m.arena, m.cap)
+        let i: usize = 0
+        while i < m.keys.len() {
+            kp := m.keys.get(i)
+            c.set(kp, m.get(kp))
+            i = i + 1
+        }
+        c
+    }
+}

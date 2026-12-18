@@ -1,0 +1,10 @@
+*.exe
+*.obj
+*.o
+*.lib
+*.pdb
+*.ilk
+*.ll
+*.out
+.vscode/
+sibe-stage*

@@ -1,0 +1,80 @@
+pub {
+    struct AtomicI64 {
+        pub inner: *i64
+    }
+
+    struct AtomicBool {
+        pub inner: *i64
+    }
+
+    func atomicI64(init: i64) AtomicI64 {
+        let p: *i64 = box(init)
+        AtomicI64{inner: p}
+    }
+
+    func atomicBool(init: bool) AtomicBool {
+        iv := if init : i64(1) ?: i64(0)
+        let p: *i64 = box(iv)
+        AtomicBool{inner: p}
+    }
+}
+
+pub impl AtomicI64 {
+    func load(self: *AtomicI64) i64 {
+        __atomic_load_i64(self.inner)
+    }
+
+    func store(self: *AtomicI64, val: i64) {
+        __atomic_store_i64(self.inner, val)
+    }
+
+    func add(self: *AtomicI64, delta: i64) i64 {
+        __atomic_add_i64(self.inner, delta)
+    }
+
+    func sub(self: *AtomicI64, delta: i64) i64 {
+        __atomic_sub_i64(self.inner, delta)
+    }
+
+    func swap(self: *AtomicI64, val: i64) i64 {
+        __atomic_swap_i64(self.inner, val)
+    }
+
+    func swapIf(self: *AtomicI64, expected: i64, desired: i64) bool {
+        __atomic_cas_i64(self.inner, expected, desired)
+    }
+}
+
+pub impl AtomicBool {
+    func load(self: *AtomicBool) bool {
+        __atomic_load_i64(self.inner) != 0
+    }
+
+    func store(self: *AtomicBool, val: bool) {
+        __atomic_store_i64(self.inner, if val : i64(1) ?: i64(0))
+    }
+
+    func add(self: *AtomicBool, delta: bool) bool {
+        old := __atomic_swap_i64(self.inner, if delta : i64(1) ?: self.loadInt())
+        old != 0
+    }
+
+    func sub(self: *AtomicBool, delta: bool) bool {
+        old := __atomic_swap_i64(self.inner, if delta : i64(0) ?: self.loadInt())
+        old != 0
+    }
+
+    func loadInt(self: *AtomicBool) i64 {
+        __atomic_load_i64(self.inner)
+    }
+
+    func swap(self: *AtomicBool, val: bool) bool {
+        __atomic_swap_i64(self.inner, if val : i64(1) ?: i64(0)) != 0
+    }
+
+    func swapIf(self: *AtomicBool, expected: bool, desired: bool) bool {
+        exp := if expected : i64(1) ?: i64(0)
+        des := if desired : i64(1) ?: i64(0)
+        __atomic_cas_i64(self.inner, exp, des)
+    }
+}

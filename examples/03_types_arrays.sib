@@ -1,0 +1,20 @@
+func main() {
+    let small: i16 = 120
+    const big: i64 = 50000
+    ratio := 2.5
+    let precise: f64 = 12.75
+    active :== true
+
+    let values: [i64; 4] = [10, 20, 30, 40]
+    values[2] = values[0] + values[1]
+
+    let ptr: *i64 = &big
+    let derefVal: i64 = *ptr
+
+    let sumF64: f64 = precise * 2.0 + ratio
+
+    if active && values[2] == 30 {
+        println("{} {} {}", small, derefVal, values[2])
+        println("{} {}", sumF64, active)
+    }
+}

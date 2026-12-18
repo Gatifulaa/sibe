@@ -1,0 +1,255 @@
+import {
+    std/bytes
+    std/mem
+    support/arena_list
+}
+
+pub {
+    struct Target {
+        pub os: string,
+        pub arch: string,
+        pub triple: string,
+        pub dataLayout: string,
+        pub objExt: string,
+        pub exeExt: string,
+        pub lldMachine: string,
+        pub dynamicLinker: string,
+        pub valid: bool,
+        pub errMsg: string
+    }
+
+    func toLowerAscii(arena: *mem.Arena, s: string) string {
+        n := bytes.strLen(s)
+        if n == 0 { return "" }
+        b := arena_list.newArenaBuf(arena, n + 1)
+        let i: usize = 0
+        while i < n {
+            ch := bytes.strByteAt(s, i)
+            c := if ch >= 'A' && ch <= 'Z' : ch + 32 ?: ch
+            b.push(c)
+            i = i + 1
+        }
+        b.toString()
+    }
+
+    func trimAscii(arena: *mem.Arena, s: string) string {
+        n := bytes.strLen(s)
+        let start: usize = 0
+        while start < n {
+            ch := bytes.strByteAt(s, start)
+            if ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' { break }
+            start = start + 1
+        }
+        let end: usize = n
+        while end > start {
+            ch := bytes.strByteAt(s, end - 1)
+            if ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' { break }
+            end = end - 1
+        }
+        if start == 0 && end == n { return s }
+        arena_list.arenaSlice(arena, s, start, end)
+    }
+
+    func linuxX86() Target {
+        Target {
+            os: "linux",
+            arch: "x86",
+            triple: "i686-unknown-linux-gnu",
+            dataLayout: "e-m:e-p:32:32-p270:32:32-p271:32:32-p272:64:64-f64:32:64-f80:32-n8:16:32-S128",
+            objExt: ".o",
+            exeExt: "",
+            lldMachine: "",
+            dynamicLinker: "/lib/ld-linux.so.2",
+            valid: true,
+            errMsg: ""
+        }
+    }
+
+    func linuxAMD64() Target {
+        Target {
+            os: "linux",
+            arch: "amd64",
+            triple: "x86_64-unknown-linux-gnu",
+            dataLayout: "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
+            objExt: ".o",
+            exeExt: "",
+            lldMachine: "",
+            dynamicLinker: "/lib64/ld-linux-x86-64.so.2",
+            valid: true,
+            errMsg: ""
+        }
+    }
+
+    func linuxARM64() Target {
+        Target {
+            os: "linux",
+            arch: "arm64",
+            triple: "aarch64-unknown-linux-gnu",
+            dataLayout: "e-m:e-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128",
+            objExt: ".o",
+            exeExt: "",
+            lldMachine: "",
+            dynamicLinker: "/lib/ld-linux-aarch64.so.1",
+            valid: true,
+            errMsg: ""
+        }
+    }
+
+    func windowsX86() Target {
+        Target {
+            os: "windows",
+            arch: "x86",
+            triple: "i686-pc-windows-msvc",
+            dataLayout: "e-m:x-p:32:32-p270:32:32-p271:32:32-p272:64:64-i64:64-f80:32-n8:16:32-a:0:32-S32",
+            objExt: ".obj",
+            exeExt: ".exe",
+            lldMachine: "x86",
+            dynamicLinker: "",
+            valid: true,
+            errMsg: ""
+        }
+    }
+
+    func windowsAMD64() Target {
+        Target {
+            os: "windows",
+            arch: "amd64",
+            triple: "x86_64-pc-windows-msvc",
+            dataLayout: "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
+            objExt: ".obj",
+            exeExt: ".exe",
+            lldMachine: "x64",
+            dynamicLinker: "",
+            valid: true,
+            errMsg: ""
+        }
+    }
+
+    func windowsARM64() Target {
+        Target {
+            os: "windows",
+            arch: "arm64",
+            triple: "aarch64-pc-windows-msvc",
+            dataLayout: "e-m:w-p:64:64-i32:32-i64:64-i128:128-n32:64-S128",
+            objExt: ".obj",
+            exeExt: ".exe",
+            lldMachine: "arm64",
+            dynamicLinker: "",
+            valid: true,
+            errMsg: ""
+        }
+    }
+
+    func darwinAMD64() Target {
+        Target {
+            os: "darwin",
+            arch: "amd64",
+            triple: "x86_64-apple-darwin",
+            dataLayout: "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
+            objExt: ".o",
+            exeExt: "",
+            lldMachine: "",
+            dynamicLinker: "",
+            valid: true,
+            errMsg: ""
+        }
+    }
+
+    func darwinARM64() Target {
+        Target {
+            os: "darwin",
+            arch: "arm64",
+            triple: "arm64-apple-darwin",
+            dataLayout: "e-m:o-i64:64-i128:128-n32:64-S128",
+            objExt: ".o",
+            exeExt: "",
+            lldMachine: "",
+            dynamicLinker: "",
+            valid: true,
+            errMsg: ""
+        }
+    }
+
+    func invalidTarget(errMsg: string) Target {
+        Target {
+            os: "",
+            arch: "",
+            triple: "",
+            dataLayout: "",
+            objExt: "",
+            exeExt: "",
+            lldMachine: "",
+            dynamicLinker: "",
+            valid: false,
+            errMsg: errMsg
+        }
+    }
+
+    func resolve(arena: *mem.Arena, osName: string, archName: string) Target {
+        let osNorm: string = toLowerAscii(arena, trimAscii(arena, osName))
+        let archNorm: string = toLowerAscii(arena, trimAscii(arena, archName))
+        if osNorm == "macos" || osNorm == "osx" {
+            osNorm = "darwin"
+        }
+        if archNorm == "x86_64" || archNorm == "x64" || archNorm == "amd64" {
+            archNorm = "amd64"
+        } else if archNorm == "aarch64" || archNorm == "arm64" {
+            archNorm = "arm64"
+        } else if archNorm == "i686" || archNorm == "i386" || archNorm == "x86" || archNorm == "win32" {
+            archNorm = "x86"
+        }
+        key := arena_list.arenaConcat(arena, arena_list.arenaConcat(arena, osNorm, "/"), archNorm)
+        if key == "linux/amd64" { return linuxAMD64() }
+        if key == "linux/x86" { return linuxX86() }
+        if key == "linux/arm64" { return linuxARM64() }
+        if key == "windows/amd64" { return windowsAMD64() }
+        if key == "windows/x86" { return windowsX86() }
+        if key == "windows/arm64" { return windowsARM64() }
+        if key == "darwin/amd64" { return darwinAMD64() }
+        if key == "darwin/arm64" { return darwinARM64() }
+        invalidTarget(arena_list.arenaConcat(arena, "unsupported target: ", key))
+    }
+
+    func host(arena: *mem.Arena) Target {
+        resolve(arena, __target_os(), __target_arch())
+    }
+
+    func parseSpec(arena: *mem.Arena, spec: string) Target {
+        trimmed := toLowerAscii(arena, trimAscii(arena, spec))
+        if bytes.strLen(trimmed) == 0 {
+            return host(arena)
+        }
+        if trimmed == "x86_64-pc-windows-msvc" { return windowsAMD64() }
+        if trimmed == "i686-pc-windows-msvc" { return windowsX86() }
+        if trimmed == "aarch64-pc-windows-msvc" { return windowsARM64() }
+        if trimmed == "x86_64-unknown-linux-gnu" || trimmed == "x86_64-pc-linux-gnu" { return linuxAMD64() }
+        if trimmed == "i686-unknown-linux-gnu" { return linuxX86() }
+        if trimmed == "aarch64-unknown-linux-gnu" { return linuxARM64() }
+        if trimmed == "aarch64-apple-darwin" || trimmed == "arm64-apple-darwin" { return darwinARM64() }
+        if trimmed == "x86_64-apple-darwin" { return darwinAMD64() }
+
+        slash := bytes.strIndexOfByte(trimmed, '/')
+        if slash < 0 {
+            return invalidTarget(arena_list.arenaConcat(arena, "unsupported target (expected <os>/<arch> or triple): ", spec))
+        }
+        idx := slash as usize
+        rest := arena_list.arenaSlice(arena, trimmed, idx + 1, bytes.strLen(trimmed))
+        if bytes.strIndexOfByte(rest, '/') >= 0 {
+            return invalidTarget(arena_list.arenaConcat(arena, "invalid target (expected <os>/<arch>): ", spec))
+        }
+        osPart := arena_list.arenaSlice(arena, trimmed, 0, idx)
+        resolve(arena, osPart, rest)
+    }
+
+    func equal(a: Target, b: Target) bool {
+        a.os == b.os && a.arch == b.arch
+    }
+
+    func isHost(arena: *mem.Arena, t: Target) bool {
+        equal(t, host(arena))
+    }
+
+    func toString(arena: *mem.Arena, t: Target) string {
+        arena_list.arenaConcat(arena, arena_list.arenaConcat(arena, t.os, "/"), t.arch)
+    }
+}

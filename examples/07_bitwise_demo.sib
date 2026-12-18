@@ -1,0 +1,16 @@
+func main() {
+    mask :== 0xFF
+    bits :== 0b1010_0101
+    perm :== 0o755
+    big :== 1_000_000
+
+    ch := 'A'
+    nl := '\n'
+    x := u32(0x1234_0000) | u32(mask)
+    shifted := (x >> 8) & 0xFF
+    flipped := ~u8(0x0F)
+    xored := bits ^ 0xFF
+
+    println("ch={} nl={} shifted={} flipped={} xored={} perm={} big={}",
+        ch, nl, shifted, flipped, xored, perm, big)
+}

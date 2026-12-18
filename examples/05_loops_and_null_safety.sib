@@ -1,0 +1,46 @@
+struct Config {
+    host: ?string,
+    port: i32
+}
+
+impl Config {
+    func getHost(c: *Config) string {
+        if c.host == null : c.host = "localhost"
+        c.host
+    }
+}
+
+func sumRange(limit: i32) i32 {
+    total := 0
+    for i in (0..limit) {
+        if i == 2 {
+            continue
+        }
+        if i == 6 {
+            break
+        }
+        total = total + i
+    }
+    total
+}
+
+func main() {
+    cfg := Config{host: null, port: 8080}
+    maxTries :== 3
+
+    resolved := cfg.getHost()
+    println("{resolved} {}", cfg.port)
+
+    let count: i32 = 0
+    while count < maxTries {
+        println("{count}")
+        count = count + 1
+    }
+
+    scores := [10, 20, 30]
+    for s in scores {
+        println("{s}")
+    }
+
+    println("{}", sumRange(10))
+}

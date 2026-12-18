@@ -1,0 +1,66 @@
+// Pure Sibe FFI bindings to the standard LLVM-C API (no C/C++ wrapper files)
+
+pub extern "C" {
+    func LLVMGetVersion(major: *u32, minor: *u32, patch: *u32)
+
+    func LLVMInitializeX86TargetInfo()
+    func LLVMInitializeX86Target()
+    func LLVMInitializeX86TargetMC()
+    func LLVMInitializeX86AsmPrinter()
+    func LLVMInitializeX86AsmParser()
+
+    func LLVMInitializeAArch64TargetInfo()
+    func LLVMInitializeAArch64Target()
+    func LLVMInitializeAArch64TargetMC()
+    func LLVMInitializeAArch64AsmPrinter()
+    func LLVMInitializeAArch64AsmParser()
+
+    func LLVMContextCreate() ?*u8
+    func LLVMContextDispose(c: *u8)
+
+    func LLVMCreateMemoryBufferWithMemoryRangeCopy(inputData: string, inputDataLength: usize, bufferName: string) ?*u8
+    func LLVMDisposeMemoryBuffer(memBuf: *u8)
+
+    func LLVMParseIRInContext(contextRef: *u8, memBuf: *u8, outM: *?*u8, outMessage: *?*u8) i32
+    func LLVMLinkModules2(dest: *u8, src: *u8) i32
+    func LLVMDisposeModule(m: *u8)
+
+    func LLVMVerifyModule(m: *u8, action: i32, outMessage: *?*u8) i32
+
+    func LLVMGetTargetFromTriple(triple: string, t: *?*u8, errorMessage: *?*u8) i32
+    func LLVMGetHostCPUName() ?*u8
+    func LLVMGetHostCPUFeatures() ?*u8
+    func LLVMCreateTargetMachine(t: *u8, triple: string, cpu: string, features: string, level: i32, reloc: i32, codeModel: i32) ?*u8
+    func LLVMDisposeTargetMachine(tm: *u8)
+
+    func LLVMCreatePassBuilderOptions() ?*u8
+    func LLVMDisposePassBuilderOptions(options: *u8)
+    func LLVMRunPasses(m: *u8, passes: string, tm: *u8, options: *u8) ?*u8
+
+    func LLVMGetErrorMessage(err: *u8) ?*u8
+    func LLVMDisposeErrorMessage(errMsg: *u8)
+    func LLVMDisposeMessage(message: *u8)
+
+    func LLVMTargetMachineEmitToFile(t: *u8, m: *u8, filename: string, codegen: i32, errorMessage: *?*u8) i32
+}
+
+pub {
+    const LLVM_RETURN_STATUS_ACTION: i32 = 2
+    const LLVM_OBJECT_FILE: i32 = 1
+    const LLVM_RELOC_DEFAULT: i32 = 0
+    const LLVM_RELOC_PIC: i32 = 2
+    const LLVM_CODE_MODEL_DEFAULT: i32 = 0
+
+    func initTargets() {
+        LLVMInitializeX86TargetInfo()
+        LLVMInitializeX86Target()
+        LLVMInitializeX86TargetMC()
+        LLVMInitializeX86AsmPrinter()
+        LLVMInitializeX86AsmParser()
+        LLVMInitializeAArch64TargetInfo()
+        LLVMInitializeAArch64Target()
+        LLVMInitializeAArch64TargetMC()
+        LLVMInitializeAArch64AsmPrinter()
+        LLVMInitializeAArch64AsmParser()
+    }
+}

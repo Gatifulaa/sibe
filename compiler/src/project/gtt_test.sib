@@ -1,0 +1,45 @@
+import {
+    std/bytes
+    std/mem
+    project/gtt
+    project/resolve
+    project/semver
+}
+
+@test
+func test_project_native_deps_and_manifest_roundtrip() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    src := "/* project manifest test */\n@app//attached\nname: sibe-demo\nversion: 0.3.0\nsyntax: 2026\nentry: main.sib\nauthors: Aaron, Noa\nhomepage: https://sibe.build//comment\n\n@deps\nLLVM: static\nzlib: system\nmy-pkg: ^2.1.0\nutils: ../utils\n\n@release\nopt: 3\nlto: true\n"
+    m := gtt.parseGtt(a, src, "sibe.gtt")
+    assert(m.ok, "manifest should parse cleanly")
+    assertEq(m.deps.len(), usize(4))
+    d0 := m.deps.get(0) as *gtt.DepSpec
+    d1 := m.deps.get(1) as *gtt.DepSpec
+    d2 := m.deps.get(2) as *gtt.DepSpec
+    d3 := m.deps.get(3) as *gtt.DepSpec
+    assert(d0.isNative && d0.name == "LLVM" && d0.spec == "static", "LLVM: static should be native")
+    assert(d1.isNative && !d1.isLocal && d1.name == "zlib", "zlib: system should be native")
+    assert(!d2.isNative && !d2.isLocal && d2.name == "my-pkg", "my-pkg should be semver dep")
+    assert(!d3.isNative && d3.isLocal && d3.spec == "../utils", "utils should be local dep")
+
+    badLibs := gtt.parseGtt(a, "@app\nname: old\nlibs: LLVM-C\n", "old.gtt")
+    assert(!badLibs.ok, "removed libs: key must fail manifest parsing")
+
+    rt := resolve.resolveTarget(a, ".", "")
+    assert(rt.ok, "self-hosted project target resolution must succeed")
+    assert(bytes.strEndsWith(rt.entryFile, "main.sib"), "expected main.sib entry")
+    a.destroy()
+}
+
+@test
+func test_project_semver_edge_ranges() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    cZero := semver.parseConstraint(a, "^0.2.3")
+    let pz: *semver.Constraint = &cZero
+    assert(pz.ok, "^0.2.3 valid")
+    assert(semver.matchesConstraint(pz, semver.parseSemVer(a, "0.2.5").ver), "^0.2.3 matches 0.2.5")
+    assert(!semver.matchesConstraint(pz, semver.parseSemVer(a, "0.3.0").ver), "^0.2.3 rejects 0.3.0")
+    a.destroy()
+}

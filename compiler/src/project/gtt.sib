@@ -1,0 +1,628 @@
+import {
+    std/bytes
+    std/io
+    std/mem
+    support/arena_list
+    project/semver
+}
+
+const SEC_NONE: i32 = 0
+const SEC_APP: i32 = 1
+const SEC_LIB: i32 = 2
+const SEC_DEPS: i32 = 3
+const SEC_RELEASE: i32 = 4
+const SEC_DEV: i32 = 5
+const SEC_NO_OPT: i32 = 6
+
+pub {
+    struct PackageInfo {
+        pub kind: string,
+        pub name: string,
+        pub description: string,
+        pub version: string,
+        pub syntax: string,
+        pub entry: string,
+        pub authors: *arena_list.ArenaList,
+        pub license: string,
+        pub homepage: string
+    }
+
+    struct BuildProfile {
+        pub opt: i64,
+        pub lto: bool,
+        pub verifyIr: bool,
+        pub debug: bool
+    }
+
+    struct DepSpec {
+        pub name: string,
+        pub spec: string,
+        pub isLocal: bool,
+        pub isNative: bool
+    }
+
+    struct Manifest {
+        pub ok: bool,
+        pub err: string,
+        pub pkg: PackageInfo,
+        pub deps: *arena_list.ArenaList,
+        pub dev: BuildProfile,
+        pub rel: BuildProfile,
+        pub noOpt: BuildProfile,
+        pub hasDev: bool,
+        pub hasRel: bool,
+        pub hasNoOpt: bool
+    }
+
+    func defaultProfile(name: string) BuildProfile {
+        if name == "release" {
+            return BuildProfile{opt: 3, lto: true, verifyIr: false, debug: false}
+        }
+        if name == "no-opt" {
+            return BuildProfile{opt: 0, lto: false, verifyIr: false, debug: true}
+        }
+        BuildProfile{opt: 1, lto: false, verifyIr: false, debug: true}
+    }
+
+    func newDefaultManifest(a: *mem.Arena, kind: string, name: string, desc: string, author: string) *Manifest {
+        m := arena_list.arenaAllocZeroed(a, sizeof(Manifest)) as *Manifest
+        k := if kind == "lib" : "lib" ?: "app"
+        ent := if k == "lib" : "src/lib.sib" ?: "src/main.sib"
+        authors := arena_list.newArenaList(a, 4)
+        at := arena_list.arenaTrim(a, author)
+        if bytes.strLen(at) > 0 {
+            authors.push(arena_list.arenaDupStr(a, at) as *u8)
+        }
+        m.ok = true
+        m.err = ""
+        m.pkg = PackageInfo{
+            kind: k,
+            name: arena_list.arenaDupStr(a, name),
+            description: arena_list.arenaDupStr(a, desc),
+            version: "0.1.0",
+            syntax: "2026",
+            entry: ent,
+            authors: authors,
+            license: "MIT",
+            homepage: ""
+        }
+        m.deps = arena_list.newArenaList(a, 8)
+        m.dev = defaultProfile("dev")
+        m.rel = defaultProfile("release")
+        m.noOpt = defaultProfile("no-opt")
+        m
+    }
+
+    func isLocalDepSpec(spec: string) bool {
+        n := bytes.strLen(spec)
+        if n == 0 { return false }
+        b0 := bytes.strByteAt(spec, 0)
+        if b0 == '.' || b0 == '/' || b0 == '\\' {
+            return true
+        }
+        if bytes.strContains(spec, "/") || bytes.strContains(spec, "\\") {
+            return true
+        }
+        if n >= 2 && bytes.strByteAt(spec, 1) == ':' {
+            return true
+        }
+        false
+    }
+
+    func toLowerAsciiStr(a: *mem.Arena, s: string) string {
+        n := bytes.strLen(s)
+        b := arena_list.newArenaBuf(a, n + 1)
+        let i: usize = 0
+        while i < n {
+            ch := bytes.strByteAt(s, i)
+            if ch >= 'A' && ch <= 'Z' {
+                b.push(ch + 32)
+            } else {
+                b.push(ch)
+            }
+            i = i + 1
+        }
+        b.toString()
+    }
+
+    func isNativeDepSpec(spec: string) bool {
+        n := bytes.strLen(spec)
+        if n == 0 { return false }
+        if spec == "static" || spec == "STATIC" || spec == "Static" ||
+           spec == "system" || spec == "SYSTEM" || spec == "System" ||
+           spec == "dynamic" || spec == "DYNAMIC" || spec == "Dynamic" ||
+           spec == "shared" || spec == "SHARED" || spec == "Shared" {
+            return true
+        }
+        bytes.strEndsWith(spec, ".lib") || bytes.strEndsWith(spec, ".LIB") ||
+        bytes.strEndsWith(spec, ".a") || bytes.strEndsWith(spec, ".so") ||
+        bytes.strEndsWith(spec, ".dylib") || bytes.strEndsWith(spec, ".dll") || bytes.strEndsWith(spec, ".DLL")
+    }
+}
+
+func makeErrManifest(a: *mem.Arena, filename: string, line: i64, msg: string) *Manifest {
+    m := arena_list.arenaAllocZeroed(a, sizeof(Manifest)) as *Manifest
+    b := arena_list.newArenaBuf(a, 96)
+    b.appendStr(filename)
+    if line > 0 {
+        b.push(':')
+        b.appendI64(line)
+    }
+    b.appendStr(": ")
+    b.appendStr(msg)
+    m.ok = false
+    m.err = b.toString()
+    m.deps = arena_list.newArenaList(a, 2)
+    m.pkg.authors = arena_list.newArenaList(a, 2)
+    m
+}
+
+func stripBlockComments(a: *mem.Arena, src: string, errOut: *string, errLineOut: *i64) string {
+    n := bytes.strLen(src)
+    buf := arena_list.newArenaBuf(a, n + 16)
+    let line: i64 = 1
+    let inBlock: bool = false
+    let startLine: i64 = 1
+    let i: usize = 0
+    while i < n {
+        ch := bytes.strByteAt(src, i)
+        if inBlock {
+            if ch == '\n' {
+                line = line + 1
+                buf.push('\n')
+                i = i + 1
+                continue
+            }
+            if ch == '*' && i + 1 < n && bytes.strByteAt(src, i + 1) == '/' {
+                inBlock = false
+                buf.push(' ')
+                buf.push(' ')
+                i = i + 2
+                continue
+            }
+            buf.push(' ')
+            i = i + 1
+            continue
+        }
+        if ch == '/' && i + 1 < n && bytes.strByteAt(src, i + 1) == '*' {
+            inBlock = true
+            startLine = line
+            buf.push(' ')
+            buf.push(' ')
+            i = i + 2
+            continue
+        }
+        if ch == '\n' {
+            line = line + 1
+        }
+        buf.push(ch)
+        i = i + 1
+    }
+    if inBlock {
+        *errOut = "unterminated block comment '/*'"
+        *errLineOut = startLine
+        return ""
+    }
+    buf.toString()
+}
+
+func stripLineComment(a: *mem.Arena, line: string) string {
+    n := bytes.strLen(line)
+    let i: usize = 0
+    while i + 1 < n {
+        if bytes.strByteAt(line, i) == '/' && bytes.strByteAt(line, i + 1) == '/' {
+            if i > 0 && bytes.strByteAt(line, i - 1) == ':' {
+                i = i + 2
+                continue
+            }
+            return arena_list.arenaSlice(a, line, 0, i)
+        }
+        i = i + 1
+    }
+    line
+}
+
+func parseAuthorsInto(a: *mem.Arena, list: *arena_list.ArenaList, val: string) {
+    list.clear()
+    n := bytes.strLen(val)
+    let pos: usize = 0
+    while pos <= n {
+        let end: usize = pos
+        while end < n && bytes.strByteAt(val, end) != ',' {
+            end = end + 1
+        }
+        seg := arena_list.arenaTrim(a, arena_list.arenaSlice(a, val, pos, end))
+        if bytes.strLen(seg) > 0 {
+            list.push(seg as *u8)
+        }
+        pos = end + 1
+        if end >= n { break }
+    }
+}
+
+func applyPkgField(a: *mem.Arena, pkg: *PackageInfo, key: string, val: string) string {
+    if key == "name" {
+        pkg.name = val
+        return ""
+    }
+    if key == "description" {
+        pkg.description = val
+        return ""
+    }
+    if key == "version" {
+        pkg.version = val
+        return ""
+    }
+    if key == "syntax" {
+        pkg.syntax = val
+        return ""
+    }
+    if key == "entry" {
+        pkg.entry = val
+        return ""
+    }
+    if key == "author" {
+        return "unsupported key 'author'; use 'authors' instead"
+    }
+    if key == "authors" {
+        parseAuthorsInto(a, pkg.authors, val)
+        return ""
+    }
+    if key == "license" {
+        pkg.license = val
+        return ""
+    }
+    if key == "homepage" {
+        pkg.homepage = val
+        return ""
+    }
+    arena_list.arenaConcat(a, "unknown package field: ", key)
+}
+
+func applyProfField(a: *mem.Arena, prof: *BuildProfile, key: string, val: string) string {
+    if key == "opt" {
+        nOpt := bytes.parseI64(val)
+        if nOpt == null {
+            return "invalid opt level (expected 0..3)"
+        }
+        let n: i64 = nOpt
+        if n < 0 || n > 3 {
+            return "invalid opt level (expected 0..3)"
+        }
+        prof.opt = n
+        return ""
+    }
+    if key == "lto" {
+        if val == "true" {
+            prof.lto = true
+            return ""
+        }
+        if val == "false" {
+            prof.lto = false
+            return ""
+        }
+        return "invalid boolean for lto"
+    }
+    if key == "verify-ir" {
+        if val == "true" {
+            prof.verifyIr = true
+            return ""
+        }
+        if val == "false" {
+            prof.verifyIr = false
+            return ""
+        }
+        return "invalid boolean for verify-ir"
+    }
+    if key == "debug" {
+        if val == "true" {
+            prof.debug = true
+            return ""
+        }
+        if val == "false" {
+            prof.debug = false
+            return ""
+        }
+        return "invalid boolean for debug"
+    }
+    arena_list.arenaConcat(a, "unknown profile option: ", key)
+}
+
+pub {
+    func parseGtt(a: *mem.Arena, src: string, filename: string) *Manifest {
+        let blockErr: string = ""
+        let blockLine: i64 = 0
+        cleaned := stripBlockComments(a, src, &blockErr, &blockLine)
+        if bytes.strLen(blockErr) > 0 {
+            return makeErrManifest(a, filename, blockLine, blockErr)
+        }
+
+        m := arena_list.arenaAllocZeroed(a, sizeof(Manifest)) as *Manifest
+        m.ok = true
+        m.err = ""
+        m.pkg.authors = arena_list.newArenaList(a, 4)
+        m.deps = arena_list.newArenaList(a, 8)
+        m.dev = defaultProfile("dev")
+        m.rel = defaultProfile("release")
+        m.noOpt = defaultProfile("no-opt")
+
+        let sec: i32 = SEC_NONE
+        let seenPkg: bool = false
+        let lineNum: i64 = 1
+        let n: usize = bytes.strLen(cleaned)
+        let pos: usize = 0
+
+        while pos <= n {
+            let lineEnd: usize = pos
+            while lineEnd < n && bytes.strByteAt(cleaned, lineEnd) != '\n' {
+                lineEnd = lineEnd + 1
+            }
+            rawLine := arena_list.arenaSlice(a, cleaned, pos, lineEnd)
+            noComment := stripLineComment(a, rawLine)
+            line := arena_list.arenaTrim(a, noComment)
+
+            if bytes.strLen(line) > 0 {
+                if (bytes.strContains(line, "{") || bytes.strContains(line, "}")) && !bytes.strContains(line, "://") {
+                    return makeErrManifest(a, filename, lineNum, "unexpected brace in .gtt manifest")
+                }
+                if bytes.strByteAt(line, 0) == '@' {
+                    hdr := arena_list.arenaTrim(a, arena_list.arenaSlice(a, line, 1, bytes.strLen(line)))
+                    if hdr == "app" {
+                        if seenPkg && m.pkg.kind != "app" {
+                            return makeErrManifest(a, filename, lineNum, "manifest cannot declare both @app and @lib")
+                        }
+                        seenPkg = true
+                        m.pkg.kind = "app"
+                        sec = SEC_APP
+                    } else if hdr == "lib" {
+                        if seenPkg && m.pkg.kind != "lib" {
+                            return makeErrManifest(a, filename, lineNum, "manifest cannot declare both @app and @lib")
+                        }
+                        seenPkg = true
+                        m.pkg.kind = "lib"
+                        sec = SEC_LIB
+                    } else if hdr == "deps" {
+                        sec = SEC_DEPS
+                    } else if hdr == "release" {
+                        m.hasRel = true
+                        sec = SEC_RELEASE
+                    } else if hdr == "dev" {
+                        m.hasDev = true
+                        sec = SEC_DEV
+                    } else if hdr == "no-opt" {
+                        m.hasNoOpt = true
+                        sec = SEC_NO_OPT
+                    } else {
+                        return makeErrManifest(a, filename, lineNum, arena_list.arenaConcat(a, "unknown section @", hdr))
+                    }
+                } else {
+                    if sec == SEC_NONE {
+                        return makeErrManifest(a, filename, lineNum, "key-value entry outside any @section")
+                    }
+                    let colon: usize = 0
+                    llen := bytes.strLen(line)
+                    while colon < llen && bytes.strByteAt(line, colon) != ':' {
+                        colon = colon + 1
+                    }
+                    if colon >= llen {
+                        return makeErrManifest(a, filename, lineNum, "expected 'key: value' syntax")
+                    }
+                    key := arena_list.arenaTrim(a, arena_list.arenaSlice(a, line, 0, colon))
+                    val := arena_list.arenaTrim(a, arena_list.arenaSlice(a, line, colon + 1, llen))
+                    if bytes.strLen(key) == 0 {
+                        return makeErrManifest(a, filename, lineNum, "empty key before ':'")
+                    }
+
+                    if sec == SEC_APP || sec == SEC_LIB {
+                        fErr := applyPkgField(a, &m.pkg, key, val)
+                        if bytes.strLen(fErr) > 0 {
+                            return makeErrManifest(a, filename, lineNum, fErr)
+                        }
+                    } else if sec == SEC_DEPS {
+                        if bytes.strLen(val) == 0 {
+                            return makeErrManifest(a, filename, lineNum, "dependency missing version constraint or local path")
+                        }
+                        loc := isLocalDepSpec(val)
+                        nat := isNativeDepSpec(val)
+                        if !loc && !nat {
+                            c := semver.parseConstraint(a, val)
+                            if !c.ok {
+                                return makeErrManifest(a, filename, lineNum, arena_list.arenaConcat(a, "invalid version constraint: ", c.err))
+                            }
+                        }
+                        dep := arena_list.arenaAllocZeroed(a, sizeof(DepSpec)) as *DepSpec
+                        dep.name = key
+                        dep.spec = val
+                        dep.isLocal = loc && !nat
+                        dep.isNative = nat
+                        m.deps.push(dep as *u8)
+                    } else if sec == SEC_RELEASE {
+                        pErr := applyProfField(a, &m.rel, key, val)
+                        if bytes.strLen(pErr) > 0 { return makeErrManifest(a, filename, lineNum, pErr) }
+                    } else if sec == SEC_DEV {
+                        pErr := applyProfField(a, &m.dev, key, val)
+                        if bytes.strLen(pErr) > 0 { return makeErrManifest(a, filename, lineNum, pErr) }
+                    } else if sec == SEC_NO_OPT {
+                        pErr := applyProfField(a, &m.noOpt, key, val)
+                        if bytes.strLen(pErr) > 0 { return makeErrManifest(a, filename, lineNum, pErr) }
+                    }
+                }
+            }
+
+            lineNum = lineNum + 1
+            pos = lineEnd + 1
+            if lineEnd >= n { break }
+        }
+
+        if !seenPkg {
+            return makeErrManifest(a, filename, 0, "missing @app or @lib header")
+        }
+        if bytes.strLen(m.pkg.version) > 0 {
+            sv := semver.parseSemVer(a, m.pkg.version)
+            if !sv.ok {
+                return makeErrManifest(a, filename, 0, arena_list.arenaConcat(a, "invalid package version: ", sv.err))
+            }
+        }
+        m
+    }
+
+    func loadManifest(a: *mem.Arena, path: string) *Manifest {
+        res := io.readFile(path)
+        if !res.ok {
+            return makeErrManifest(a, path, 0, "failed to read manifest file")
+        }
+        parseGtt(a, res.text, path)
+    }
+
+    func setDependency(a: *mem.Arena, m: *Manifest, name: string, spec: string) string {
+        nt := arena_list.arenaTrim(a, name)
+        st := arena_list.arenaTrim(a, spec)
+        if bytes.strLen(nt) == 0 { return "dependency name cannot be empty" }
+        if bytes.strLen(st) == 0 { return "dependency requires version constraint or local path" }
+        loc := isLocalDepSpec(st)
+        nat := isNativeDepSpec(st)
+        if !loc && !nat {
+            c := semver.parseConstraint(a, st)
+            if !c.ok {
+                return arena_list.arenaConcat(a, "invalid version constraint: ", c.err)
+            }
+        }
+        let i: usize = 0
+        while i < m.deps.len() {
+            d := m.deps.get(i) as *DepSpec
+            if d.name == nt {
+                d.spec = st
+                d.isLocal = loc && !nat
+                d.isNative = nat
+                return ""
+            }
+            i = i + 1
+        }
+        nd := arena_list.arenaAllocZeroed(a, sizeof(DepSpec)) as *DepSpec
+        nd.name = nt
+        nd.spec = st
+        nd.isLocal = loc && !nat
+        nd.isNative = nat
+        m.deps.push(nd as *u8)
+        ""
+    }
+
+    func formatManifest(a: *mem.Arena, m: *Manifest) string {
+        buf := arena_list.newArenaBuf(a, 512)
+        k := if m.pkg.kind == "lib" : "@lib" ?: "@app"
+        buf.appendLine(k)
+        if bytes.strLen(m.pkg.name) > 0 {
+            buf.appendStr("name: ")
+            buf.appendLine(m.pkg.name)
+        }
+        if bytes.strLen(m.pkg.description) > 0 {
+            buf.appendStr("description: ")
+            buf.appendLine(m.pkg.description)
+        }
+        if bytes.strLen(m.pkg.version) > 0 {
+            buf.appendStr("version: ")
+            buf.appendLine(m.pkg.version)
+        }
+        if bytes.strLen(m.pkg.syntax) > 0 {
+            buf.appendStr("syntax: ")
+            buf.appendLine(m.pkg.syntax)
+        }
+        if bytes.strLen(m.pkg.entry) > 0 {
+            buf.appendStr("entry: ")
+            buf.appendLine(m.pkg.entry)
+        }
+        if m.pkg.authors.len() > 0 {
+            buf.appendStr("authors: ")
+            let ai: usize = 0
+            while ai < m.pkg.authors.len() {
+                if ai > 0 { buf.appendStr(", ") }
+                buf.appendStr(__ptr_to_str(m.pkg.authors.get(ai)))
+                ai = ai + 1
+            }
+            buf.push('\n')
+        }
+        if bytes.strLen(m.pkg.license) > 0 {
+            buf.appendStr("license: ")
+            buf.appendLine(m.pkg.license)
+        }
+        if bytes.strLen(m.pkg.homepage) > 0 {
+            buf.appendStr("homepage: ")
+            buf.appendLine(m.pkg.homepage)
+        }
+
+        if m.deps.len() > 0 {
+            buf.appendStr("\n@deps\n")
+            let di: usize = 0
+            while di < m.deps.len() {
+                d := m.deps.get(di) as *DepSpec
+                buf.appendStr(d.name)
+                buf.appendStr(": ")
+                buf.appendLine(d.spec)
+                di = di + 1
+            }
+        }
+        buf.toString()
+    }
+}
+
+@test
+func test_gtt_parse_and_format() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    src := "/* Multi-line\n   manifest header */\n@app//attached comment\nname: demo\nversion: 0.2.0\nsyntax: 2026\nauthors: Aaron, Matias\nhomepage: https://sibe.build//after-url\n\n@deps\npkg-a: ^1.2.0\nlocal-mod: ../mod\nLLVM: static\n\n@release\nopt: 3\nlto: true\n"
+    m := parseGtt(a, src, "sibe.gtt")
+    assert(m.ok, "expected valid gtt manifest")
+    assertEq(m.pkg.kind, "app")
+    assertEq(m.pkg.name, "demo")
+    assertEq(m.pkg.version, "0.2.0")
+    assertEq(m.pkg.homepage, "https://sibe.build")
+    assertEq(m.pkg.authors.len(), usize(2))
+    assertEq(__ptr_to_str(m.pkg.authors.get(0)), "Aaron")
+    assertEq(__ptr_to_str(m.pkg.authors.get(1)), "Matias")
+    assertEq(m.deps.len(), usize(3))
+    d0 := m.deps.get(0) as *DepSpec
+    d1 := m.deps.get(1) as *DepSpec
+    d2 := m.deps.get(2) as *DepSpec
+    assertEq(d0.name, "pkg-a")
+    assertEq(d0.spec, "^1.2.0")
+    assert(!d0.isLocal, "pkg-a should be remote")
+    assertEq(d1.name, "local-mod")
+    assert(d1.isLocal, "local-mod should be local path")
+    assertEq(d2.name, "LLVM")
+    assert(d2.isNative, "LLVM should be native dep")
+    assert(m.hasRel, "expected @release profile")
+    assertEq(m.rel.opt, 3)
+    assert(m.rel.lto, "expected lto=true")
+
+    rendered := formatManifest(a, m)
+    m2 := parseGtt(a, rendered, "roundtrip.gtt")
+    assert(m2.ok, "expected formatted manifest to re-parse cleanly")
+    assertEq(m2.pkg.name, "demo")
+    assertEq(m2.deps.len(), usize(3))
+    a.destroy()
+}
+
+@test
+func test_gtt_unterminated_block_comment() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    m := parseGtt(a, "/* unterminated\n@app\nname: x\n", "bad.gtt")
+    assert(!m.ok, "expected parse error on unterminated block comment")
+    a.destroy()
+}
+
+@test
+func test_gtt_debug_option() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    src := "@app\nname: dbg_app\n\n@dev\ndebug: false\n\n@release\ndebug: true\n"
+    m := parseGtt(a, src, "sibe.gtt")
+    assert(m.ok, "expected valid debug option in gtt manifest")
+    assert(!m.dev.debug, "expected @dev debug=false")
+    assert(m.rel.debug, "expected @release debug=true")
+    assert(m.noOpt.debug, "expected default @no-opt debug=true")
+
+    bad := parseGtt(a, "@app\nname: bad_dbg\n\n@dev\ndebug: maybe\n", "bad.gtt")
+    assert(!bad.ok, "expected parse error on invalid debug boolean")
+    a.destroy()
+}

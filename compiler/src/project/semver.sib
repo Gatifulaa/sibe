@@ -1,0 +1,431 @@
+import {
+    std/bytes
+    std/mem
+    support/arena_list
+}
+
+pub {
+    const CMP_EQ: i32 = 1
+    const CMP_GT: i32 = 2
+    const CMP_GTE: i32 = 3
+    const CMP_LT: i32 = 4
+    const CMP_LTE: i32 = 5
+
+    struct SemVer {
+        pub major: i64,
+        pub minor: i64,
+        pub patch: i64,
+        pub pre: string
+    }
+
+    struct Comparator {
+        pub op: i32,
+        pub ver: SemVer
+    }
+
+    struct SemVerParseResult {
+        pub ok: bool,
+        pub ver: SemVer,
+        pub err: string
+    }
+
+    struct Constraint {
+        pub ok: bool,
+        pub raw: string,
+        pub items: *arena_list.ArenaList,
+        pub err: string
+    }
+}
+
+func parseNonNegPart(a: *mem.Arena, s: string) ?i64 {
+    n := bytes.strLen(s)
+    if n == 0 {
+        return null
+    }
+    if n > 1 && bytes.strByteAt(s, 0) == '0' {
+        return null
+    }
+    let i: usize = 0
+    while i < n {
+        ch := bytes.strByteAt(s, i)
+        if ch < '0' || ch > '9' {
+            return null
+        }
+        i = i + 1
+    }
+    bytes.parseI64(s)
+}
+
+func findByte(s: string, ch: u8, start: usize) usize {
+    n := bytes.strLen(s)
+    let i: usize = start
+    while i < n {
+        if bytes.strByteAt(s, i) == ch {
+            return i
+        }
+        i = i + 1
+    }
+    n
+}
+
+func addComp(a: *mem.Arena, list: *arena_list.ArenaList, op: i32, v: SemVer) {
+    c := arena_list.arenaAllocZeroed(a, sizeof(Comparator)) as *Comparator
+    c.op = op
+    c.ver = v
+    list.push(c as *u8)
+}
+
+func isWildcardStr(s: string) bool {
+    s == "*" || s == "x" || s == "X"
+}
+
+func parseWildcardInto(a: *mem.Arena, tok: string, list: *arena_list.ArenaList) string {
+    let s: string = tok
+    if bytes.strStartsWith(s, "v") {
+        s = arena_list.arenaSlice(a, s, 1, bytes.strLen(s))
+    }
+    if isWildcardStr(s) {
+        addComp(a, list, CMP_GTE, SemVer{major: 0, minor: 0, patch: 0, pre: ""})
+        return ""
+    }
+    n := bytes.strLen(s)
+    d1 := findByte(s, '.', 0)
+    if d1 >= n {
+        return "invalid wildcard version constraint"
+    }
+    p1 := arena_list.arenaSlice(a, s, 0, d1)
+    d2 := findByte(s, '.', d1 + 1)
+    let p2: string = ""
+    let p3: string = ""
+    let parts: i32 = 2
+    if d2 < n {
+        p2 = arena_list.arenaSlice(a, s, d1 + 1, d2)
+        p3 = arena_list.arenaSlice(a, s, d2 + 1, n)
+        d3 := findByte(s, '.', d2 + 1)
+        if d3 < n {
+            return "invalid wildcard version constraint"
+        }
+        parts = 3
+    } else {
+        p2 = arena_list.arenaSlice(a, s, d1 + 1, n)
+    }
+
+    if isWildcardStr(p1) {
+        if !isWildcardStr(p2) || (parts == 3 && !isWildcardStr(p3)) {
+            return "invalid wildcard constraint: concrete segment after '*'"
+        }
+        addComp(a, list, CMP_GTE, SemVer{major: 0, minor: 0, patch: 0, pre: ""})
+        return ""
+    }
+
+    majOpt := parseNonNegPart(a, p1)
+    if majOpt == null {
+        return "invalid wildcard major version"
+    }
+    let maj: i64 = majOpt
+    if isWildcardStr(p2) {
+        if parts == 3 && !isWildcardStr(p3) {
+            return "invalid wildcard constraint: concrete patch after '*'"
+        }
+        addComp(a, list, CMP_GTE, SemVer{major: maj, minor: 0, patch: 0, pre: ""})
+        addComp(a, list, CMP_LT, SemVer{major: maj + 1, minor: 0, patch: 0, pre: ""})
+        return ""
+    }
+
+    minOpt := parseNonNegPart(a, p2)
+    if minOpt == null {
+        return "invalid wildcard minor version"
+    }
+    let min: i64 = minOpt
+    if parts == 2 || isWildcardStr(p3) {
+        addComp(a, list, CMP_GTE, SemVer{major: maj, minor: min, patch: 0, pre: ""})
+        addComp(a, list, CMP_LT, SemVer{major: maj, minor: min + 1, patch: 0, pre: ""})
+        return ""
+    }
+
+    patOpt := parseNonNegPart(a, p3)
+    if patOpt == null {
+        return "invalid wildcard patch version"
+    }
+    let pat: i64 = patOpt
+    addComp(a, list, CMP_EQ, SemVer{major: maj, minor: min, patch: pat, pre: ""})
+    ""
+}
+
+func hasWildcardChar(s: string) bool {
+    n := bytes.strLen(s)
+    let i: usize = 0
+    while i < n {
+        ch := bytes.strByteAt(s, i)
+        if ch == '*' || ch == 'x' || ch == 'X' {
+            return true
+        }
+        i = i + 1
+    }
+    false
+}
+
+func parseConstraintToken(a: *mem.Arena, tok: string, list: *arena_list.ArenaList) string {
+    tlen := bytes.strLen(tok)
+    if bytes.strStartsWith(tok, ">=") {
+        r := parseSemVer(a, arena_list.arenaSlice(a, tok, 2, tlen))
+        if !r.ok { return r.err }
+        addComp(a, list, CMP_GTE, r.ver)
+        return ""
+    }
+    if bytes.strStartsWith(tok, "<=") {
+        r := parseSemVer(a, arena_list.arenaSlice(a, tok, 2, tlen))
+        if !r.ok { return r.err }
+        addComp(a, list, CMP_LTE, r.ver)
+        return ""
+    }
+    if bytes.strStartsWith(tok, ">") {
+        r := parseSemVer(a, arena_list.arenaSlice(a, tok, 1, tlen))
+        if !r.ok { return r.err }
+        addComp(a, list, CMP_GT, r.ver)
+        return ""
+    }
+    if bytes.strStartsWith(tok, "<") {
+        r := parseSemVer(a, arena_list.arenaSlice(a, tok, 1, tlen))
+        if !r.ok { return r.err }
+        addComp(a, list, CMP_LT, r.ver)
+        return ""
+    }
+    if bytes.strStartsWith(tok, "=") {
+        r := parseSemVer(a, arena_list.arenaSlice(a, tok, 1, tlen))
+        if !r.ok { return r.err }
+        addComp(a, list, CMP_EQ, r.ver)
+        return ""
+    }
+    if bytes.strStartsWith(tok, "^") {
+        r := parseSemVer(a, arena_list.arenaSlice(a, tok, 1, tlen))
+        if !r.ok { return r.err }
+        addComp(a, list, CMP_GTE, r.ver)
+        if r.ver.major > 0 {
+            addComp(a, list, CMP_LT, SemVer{major: r.ver.major + 1, minor: 0, patch: 0, pre: ""})
+        } else if r.ver.minor > 0 {
+            addComp(a, list, CMP_LT, SemVer{major: 0, minor: r.ver.minor + 1, patch: 0, pre: ""})
+        } else {
+            addComp(a, list, CMP_LT, SemVer{major: 0, minor: 0, patch: r.ver.patch + 1, pre: ""})
+        }
+        return ""
+    }
+    if bytes.strStartsWith(tok, "~") {
+        r := parseSemVer(a, arena_list.arenaSlice(a, tok, 1, tlen))
+        if !r.ok { return r.err }
+        addComp(a, list, CMP_GTE, r.ver)
+        addComp(a, list, CMP_LT, SemVer{major: r.ver.major, minor: r.ver.minor + 1, patch: 0, pre: ""})
+        return ""
+    }
+    if hasWildcardChar(tok) {
+        return parseWildcardInto(a, tok, list)
+    }
+    r := parseSemVer(a, tok)
+    if !r.ok { return r.err }
+    addComp(a, list, CMP_EQ, r.ver)
+    ""
+}
+
+pub {
+    func compareSemVer(lhs: *SemVer, rhs: *SemVer) i32 {
+        if lhs.major < rhs.major { return -1 }
+        if lhs.major > rhs.major { return 1 }
+        if lhs.minor < rhs.minor { return -1 }
+        if lhs.minor > rhs.minor { return 1 }
+        if lhs.patch < rhs.patch { return -1 }
+        if lhs.patch > rhs.patch { return 1 }
+        la := bytes.strLen(lhs.pre)
+        lb := bytes.strLen(rhs.pre)
+        if la == 0 && lb == 0 { return 0 }
+        if la == 0 { return 1 }
+        if lb == 0 { return -1 }
+        minN := if la < lb : la ?: lb
+        let i: usize = 0
+        while i < minN {
+            ca := bytes.strByteAt(lhs.pre, i)
+            cb := bytes.strByteAt(rhs.pre, i)
+            if ca < cb { return -1 }
+            if ca > cb { return 1 }
+            i = i + 1
+        }
+        if la < lb { return -1 }
+        if la > lb { return 1 }
+        0
+    }
+
+    func parseSemVer(a: *mem.Arena, raw: string) SemVerParseResult {
+        let s: string = arena_list.arenaTrim(a, raw)
+        if bytes.strStartsWith(s, "v") {
+            s = arena_list.arenaSlice(a, s, 1, bytes.strLen(s))
+        }
+        if bytes.strLen(s) == 0 {
+            return SemVerParseResult{ok: false, ver: SemVer{major: 0, minor: 0, patch: 0, pre: ""}, err: "empty semantic version"}
+        }
+        plusPos := findByte(s, '+', 0)
+        if plusPos < bytes.strLen(s) {
+            s = arena_list.arenaSlice(a, s, 0, plusPos)
+        }
+        let pre: string = ""
+        dashPos := findByte(s, '-', 0)
+        if dashPos < bytes.strLen(s) {
+            pre = arena_list.arenaSlice(a, s, dashPos + 1, bytes.strLen(s))
+            if bytes.strLen(pre) == 0 {
+                return SemVerParseResult{ok: false, ver: SemVer{major: 0, minor: 0, patch: 0, pre: ""}, err: "invalid empty pre-release suffix"}
+            }
+            s = arena_list.arenaSlice(a, s, 0, dashPos)
+        }
+        n := bytes.strLen(s)
+        d1 := findByte(s, '.', 0)
+        d2 := if d1 < n : findByte(s, '.', d1 + 1) ?: n
+        if d1 >= n || d2 >= n || findByte(s, '.', d2 + 1) < n {
+            return SemVerParseResult{ok: false, ver: SemVer{major: 0, minor: 0, patch: 0, pre: ""}, err: "expected MAJOR.MINOR.PATCH"}
+        }
+        majOpt := parseNonNegPart(a, arena_list.arenaSlice(a, s, 0, d1))
+        minOpt := parseNonNegPart(a, arena_list.arenaSlice(a, s, d1 + 1, d2))
+        patOpt := parseNonNegPart(a, arena_list.arenaSlice(a, s, d2 + 1, n))
+        if majOpt == null || minOpt == null || patOpt == null {
+            return SemVerParseResult{ok: false, ver: SemVer{major: 0, minor: 0, patch: 0, pre: ""}, err: "invalid numeric SemVer component"}
+        }
+        let maj: i64 = majOpt
+        let min: i64 = minOpt
+        let pat: i64 = patOpt
+        SemVerParseResult{
+            ok: true,
+            ver: SemVer{major: maj, minor: min, patch: pat, pre: pre},
+            err: ""
+        }
+    }
+
+    func parseConstraint(a: *mem.Arena, raw: string) Constraint {
+        s := arena_list.arenaTrim(a, raw)
+        items := arena_list.newArenaList(a, 4)
+        n := bytes.strLen(s)
+        if n == 0 {
+            return Constraint{ok: false, raw: raw, items: items, err: "empty version constraint"}
+        }
+        let i: usize = 0
+        while i < n {
+            while i < n {
+                ch := bytes.strByteAt(s, i)
+                if ch == ' ' || ch == '\t' || ch == ',' {
+                    i = i + 1
+                } else {
+                    break
+                }
+            }
+            if i >= n { break }
+            start := i
+            // Keep standalone operator joined with following version token (e.g. '>= 1.2.0')
+            if bytes.strByteAt(s, i) == '>' || bytes.strByteAt(s, i) == '<' || bytes.strByteAt(s, i) == '=' || bytes.strByteAt(s, i) == '^' || bytes.strByteAt(s, i) == '~' {
+                i = i + 1
+                if i < n && bytes.strByteAt(s, i) == '=' {
+                    i = i + 1
+                }
+                while i < n && (bytes.strByteAt(s, i) == ' ' || bytes.strByteAt(s, i) == '\t') {
+                    i = i + 1
+                }
+            }
+            while i < n {
+                ch := bytes.strByteAt(s, i)
+                if ch == ' ' || ch == '\t' || ch == ',' {
+                    break
+                }
+                i = i + 1
+            }
+            rawTok := arena_list.arenaSlice(a, s, start, i)
+            // Compact any internal spaces between operator and version
+            buf := arena_list.newArenaBuf(a, bytes.strLen(rawTok))
+            let j: usize = 0
+            while j < bytes.strLen(rawTok) {
+                ch := bytes.strByteAt(rawTok, j)
+                if ch != ' ' && ch != '\t' {
+                    buf.push(ch)
+                }
+                j = j + 1
+            }
+            tok := buf.toString()
+            errMsg := parseConstraintToken(a, tok, items)
+            if bytes.strLen(errMsg) > 0 {
+                return Constraint{ok: false, raw: s, items: items, err: errMsg}
+            }
+        }
+        if items.len() == 0 {
+            return Constraint{ok: false, raw: s, items: items, err: "empty version constraint"}
+        }
+        Constraint{ok: true, raw: s, items: items, err: ""}
+    }
+
+    func matchesConstraint(c: *Constraint, v: SemVer) bool {
+        if !c.ok || c.items.len() == 0 {
+            return false
+        }
+        let i: usize = 0
+        while i < c.items.len() {
+            comp := c.items.get(i) as *Comparator
+            cmp := compareSemVer(&v, &comp.ver)
+            if comp.op == CMP_EQ && cmp != 0 { return false }
+            if comp.op == CMP_GT && cmp <= 0 { return false }
+            if comp.op == CMP_GTE && cmp < 0 { return false }
+            if comp.op == CMP_LT && cmp >= 0 { return false }
+            if comp.op == CMP_LTE && cmp > 0 { return false }
+            i = i + 1
+        }
+        true
+    }
+}
+
+@test
+func test_semver_parse_and_compare() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    r1 := parseSemVer(a, "1.2.3")
+    r2 := parseSemVer(a, "1.2.4")
+    rPre := parseSemVer(a, "1.2.3-alpha.1")
+    rBad := parseSemVer(a, "1.02.3")
+    assert(r1.ok && r2.ok && rPre.ok, "valid semver parse")
+    assert(!rBad.ok, "leading zero must fail semver parse")
+    assertEq(r1.ver.major, 1)
+    assertEq(r1.ver.minor, 2)
+    assertEq(r1.ver.patch, 3)
+
+    let p1: *SemVer = &r1.ver
+    let p2: *SemVer = &r2.ver
+    let pPre: *SemVer = &rPre.ver
+    assertEq(i64(compareSemVer(p1, p2)), -1)
+    assertEq(i64(compareSemVer(p2, p1)), 1)
+    assertEq(i64(compareSemVer(pPre, p1)), -1)
+    assertEq(i64(compareSemVer(p1, p1)), 0)
+    a.destroy()
+}
+
+@test
+func test_semver_constraints() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    cCaret := parseConstraint(a, "^1.2.3")
+    let pCaret: *Constraint = &cCaret
+    assert(pCaret.ok, "caret constraint ok")
+    assert(matchesConstraint(pCaret, parseSemVer(a, "1.2.3").ver), "^1.2.3 matches 1.2.3")
+    assert(matchesConstraint(pCaret, parseSemVer(a, "1.9.0").ver), "^1.2.3 matches 1.9.0")
+    assert(!matchesConstraint(pCaret, parseSemVer(a, "2.0.0").ver), "^1.2.3 rejects 2.0.0")
+
+    cTilde := parseConstraint(a, "~1.2.3")
+    let pTilde: *Constraint = &cTilde
+    assert(pTilde.ok, "tilde constraint ok")
+    assert(matchesConstraint(pTilde, parseSemVer(a, "1.2.5").ver), "~1.2.3 matches 1.2.5")
+    assert(!matchesConstraint(pTilde, parseSemVer(a, "1.3.0").ver), "~1.2.3 rejects 1.3.0")
+
+    cWild := parseConstraint(a, "1.*.*")
+    let pWild: *Constraint = &cWild
+    assert(pWild.ok, "wildcard constraint ok")
+    assert(matchesConstraint(pWild, parseSemVer(a, "1.9.0").ver), "1.*.* matches 1.9.0")
+    assert(!matchesConstraint(pWild, parseSemVer(a, "2.0.0").ver), "1.*.* rejects 2.0.0")
+
+    cRange := parseConstraint(a, ">= 1.2.3 < 2.0.0")
+    let pRange: *Constraint = &cRange
+    assert(pRange.ok, "compound range constraint ok")
+    assert(matchesConstraint(pRange, parseSemVer(a, "1.2.3").ver), ">=1.2.3 <2.0.0 matches 1.2.3")
+    assert(!matchesConstraint(pRange, parseSemVer(a, "2.0.0").ver), ">=1.2.3 <2.0.0 rejects 2.0.0")
+    a.destroy()
+}

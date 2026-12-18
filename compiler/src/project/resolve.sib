@@ -1,0 +1,396 @@
+import {
+    std/bytes
+    std/io
+    std/json
+    std/list
+    std/mem
+    std/os
+    support/arena_list
+    project/gtt
+    project/semver
+}
+
+pub {
+    struct DepRoot {
+        pub name: string,
+        pub dir: string
+    }
+
+    struct ResolvedTarget {
+        pub ok: bool,
+        pub err: string,
+        pub entryFile: string,
+        pub projectDir: string,
+        pub manifestPath: string,
+        pub manifest: ?*gtt.Manifest,
+        pub depRoots: *arena_list.ArenaList
+    }
+}
+
+func isAbsPath(p: string) bool {
+    n := bytes.strLen(p)
+    if n == 0 { return false }
+    b0 := bytes.strByteAt(p, 0)
+    if b0 == '/' || b0 == '\\' { return true }
+    if n >= 2 && bytes.strByteAt(p, 1) == ':' { return true }
+    false
+}
+
+func resolveFromBase(a: *mem.Arena, base: string, p: string) string {
+    if isAbsPath(p) {
+        return arena_list.arenaDupStr(a, os.cleanPath(p))
+    }
+    arena_list.arenaDupStr(a, os.cleanPath(os.joinPath(base, p)))
+}
+
+func isRegularFile(p: string) bool {
+    io.fileExists(p) && !os.isDir(p)
+}
+
+func getSibeCacheDir(a: *mem.Arena) string {
+    homeOpt := if os.isWindows() : os.getenv("USERPROFILE") ?: os.getenv("HOME")
+    if homeOpt == null {
+        return os.joinPath(".", ".sibe-cache")
+    }
+    let homeDir: string = homeOpt
+    os.joinPath(os.joinPath(homeDir, ".sibe"), "cache")
+}
+
+func resolveGithubDep(a: *mem.Arena, d: *gtt.DepSpec, roots: *arena_list.ArenaList, errOut: *string) bool {
+    parts := bytes.strSplit(d.name, "/")
+    if parts.len() != 3 || parts.get(0) != "github" || bytes.strLen(parts.get(1)) == 0 || bytes.strLen(parts.get(2)) == 0 {
+        *errOut = arena_list.arenaConcat(a, "invalid GitHub dependency name (expected github/owner/repo): ", d.name)
+        return false
+    }
+    owner := parts.get(1)
+    repo := parts.get(2)
+
+    c := semver.parseConstraint(a, d.spec)
+    if !c.ok {
+        *errOut = arena_list.arenaConcat(a, arena_list.arenaConcat(a, "invalid SemVer constraint for ", d.name), arena_list.arenaConcat(a, ": ", c.err))
+        return false
+    }
+
+    cacheBase := os.joinPath(os.joinPath(getSibeCacheDir(a), owner), repo)
+    let bestDir: string = ""
+    let hasBest: bool = false
+    let bestVer: semver.SemVer = semver.SemVer{major: 0, minor: 0, patch: 0, pre: ""}
+
+    if os.isDir(cacheBase) {
+        entries := os.readDir(cacheBase)
+        let ei: usize = 0
+        while ei < entries.len() {
+            verName := entries.get(ei)
+            candDir := os.joinPath(cacheBase, verName)
+            if os.isDir(candDir) {
+                svp := semver.parseSemVer(a, verName)
+                if svp.ok && semver.matchesConstraint(&c, svp.ver) {
+                    let take: bool = !hasBest
+                    if !take {
+                        if semver.compareSemVer(&svp.ver, &bestVer) > 0 { take = true }
+                    }
+                    if take {
+                        hasBest = true
+                        bestVer = svp.ver
+                        bestDir = candDir
+                    }
+                }
+            }
+            ei = ei + 1
+        }
+    }
+
+    if !hasBest {
+        curlCmd := if os.isWindows() : "curl.exe" ?: "curl"
+        apiUrl := arena_list.arenaConcat(a, arena_list.arenaConcat(a, "https://api.github.com/repos/", owner), arena_list.arenaConcat(a, arena_list.arenaConcat(a, "/", repo), "/tags?per_page=100"))
+        apiArgs := list.newStrList()
+        apiArgs.push("-sSL")
+        apiArgs.push("-H")
+        apiArgs.push("User-Agent: sibe-cli")
+        apiArgs.push(apiUrl)
+        apiRes := os.exec(curlCmd, apiArgs)
+        if apiRes.exitCode != 0 || bytes.strLen(apiRes.stdout) == 0 {
+            *errOut = arena_list.arenaConcat(a, "failed to fetch tags for ", d.name)
+            return false
+        }
+        jp := json.parse(apiRes.stdout)
+        if !jp.ok || !jp.value.isArray() {
+            *errOut = arena_list.arenaConcat(a, "invalid GitHub tags response for ", d.name)
+            return false
+        }
+
+        let bestTag: string = ""
+        let ti: usize = 0
+        tlen := jp.value.arrLen()
+        while ti < tlen {
+            itemOpt := jp.value.arrGet(ti)
+            if itemOpt != null {
+                let item: *json.JsonValue = itemOpt
+                nameOpt := item.getStr("name")
+                if nameOpt != null {
+                    let tagName: string = nameOpt
+                    svp := semver.parseSemVer(a, tagName)
+                    if svp.ok && semver.matchesConstraint(&c, svp.ver) {
+                        let take2: bool = !hasBest
+                        if !take2 {
+                            if semver.compareSemVer(&svp.ver, &bestVer) > 0 { take2 = true }
+                        }
+                        if take2 {
+                            hasBest = true
+                            bestVer = svp.ver
+                            bestTag = tagName
+                        }
+                    }
+                }
+            }
+            ti = ti + 1
+        }
+
+        if !hasBest {
+            *errOut = arena_list.arenaConcat(a, arena_list.arenaConcat(a, "no matching SemVer tag found for ", d.name), arena_list.arenaConcat(a, " ", d.spec))
+            return false
+        }
+
+        destDir := os.joinPath(cacheBase, bestTag)
+        if !os.isDir(destDir) {
+            tmpDir := os.makeTempDir("sibe-dep-")
+            if bytes.strLen(tmpDir) == 0 {
+                *errOut = "failed to create temp directory for dependency download"
+                return false
+            }
+            tarPath := os.joinPath(tmpDir, "pkg.tar.gz")
+            tarUrl := arena_list.arenaConcat(a, arena_list.arenaConcat(a, "https://github.com/", owner), arena_list.arenaConcat(a, arena_list.arenaConcat(a, "/", repo), arena_list.arenaConcat(a, "/archive/refs/tags/", arena_list.arenaConcat(a, bestTag, ".tar.gz"))))
+            dlArgs := list.newStrList()
+            dlArgs.push("-fSL")
+            dlArgs.push("-o")
+            dlArgs.push(tarPath)
+            dlArgs.push(tarUrl)
+            dlRes := os.exec(curlCmd, dlArgs)
+            if dlRes.exitCode != 0 || !io.fileExists(tarPath) {
+                _ := os.removeDirAll(tmpDir)
+                *errOut = arena_list.arenaConcat(a, "failed to download ", tarUrl)
+                return false
+            }
+            _ := os.makeDirAll(destDir)
+            tarCmd := if os.isWindows() : "tar.exe" ?: "tar"
+            tarArgs := list.newStrList()
+            tarArgs.push("-xf")
+            tarArgs.push(tarPath)
+            tarArgs.push("--strip-components=1")
+            tarArgs.push("-C")
+            tarArgs.push(destDir)
+            tarRes := os.exec(tarCmd, tarArgs)
+            _ := os.removeDirAll(tmpDir)
+            if tarRes.exitCode != 0 {
+                _ := os.removeDirAll(destDir)
+                *errOut = arena_list.arenaConcat(a, "failed to extract ", d.name)
+                return false
+            }
+        }
+        bestDir = destDir
+    }
+
+    depManifest := os.joinPath(bestDir, "sibe.gtt")
+    let pkgSrcRoot: string = bestDir
+    if isRegularFile(depManifest) {
+        dm := gtt.loadManifest(a, depManifest)
+        if !dm.ok {
+            *errOut = dm.err
+            return false
+        }
+        if bytes.strLen(dm.pkg.entry) > 0 {
+            entDir := os.dirName(resolveFromBase(a, bestDir, dm.pkg.entry))
+            if os.isDir(entDir) {
+                pkgSrcRoot = entDir
+            }
+        }
+    }
+
+    dr := arena_list.arenaAllocZeroed(a, sizeof(DepRoot)) as *DepRoot
+    dr.name = repo
+    dr.dir = pkgSrcRoot
+    roots.push(dr as *u8)
+
+    drFull := arena_list.arenaAllocZeroed(a, sizeof(DepRoot)) as *DepRoot
+    drFull.name = d.name
+    drFull.dir = pkgSrcRoot
+    roots.push(drFull as *u8)
+    true
+}
+
+func resolveDepRoots(a: *mem.Arena, m: *gtt.Manifest, projDir: string, errOut: *string) *arena_list.ArenaList {
+    roots := arena_list.newArenaList(a, 8)
+    let i: usize = 0
+    while i < m.deps.len() {
+        d := m.deps.get(i) as *gtt.DepSpec
+        if d.isLocal && !d.isNative {
+            depDir := resolveFromBase(a, projDir, d.spec)
+            if !os.isDir(depDir) {
+                *errOut = arena_list.arenaConcat(a, "local dependency path not found: ", depDir)
+                return roots
+            }
+            dr := arena_list.arenaAllocZeroed(a, sizeof(DepRoot)) as *DepRoot
+            dr.name = d.name
+            dr.dir = depDir
+            roots.push(dr as *u8)
+        } else if !d.isNative && bytes.strStartsWith(d.name, "github/") {
+            if !resolveGithubDep(a, d, roots, errOut) {
+                return roots
+            }
+        }
+        i = i + 1
+    }
+    roots
+}
+
+pub {
+    func findManifestUp(a: *mem.Arena, startDir: string) ?string {
+        let cur: string = arena_list.arenaDupStr(a, os.cleanPath(startDir))
+        let steps: i32 = 0
+        while steps < 64 {
+            cand := os.joinPath(cur, "sibe.gtt")
+            if isRegularFile(cand) {
+                return arena_list.arenaDupStr(a, cand)
+            }
+            parent := os.dirName(cur)
+            if bytes.strLen(parent) == 0 || parent == cur {
+                return null
+            }
+            cur = arena_list.arenaDupStr(a, parent)
+            steps = steps + 1
+        }
+        null
+    }
+
+    func resolveTarget(a: *mem.Arena, targetArg: string, cwdArg: string) *ResolvedTarget {
+        res := arena_list.arenaAllocZeroed(a, sizeof(ResolvedTarget)) as *ResolvedTarget
+        res.depRoots = arena_list.newArenaList(a, 4)
+
+        let cwd: string = cwdArg
+        if bytes.strLen(cwd) == 0 {
+            wdOpt := os.workDir()
+            cwd = if wdOpt != null : arena_list.arenaDupStr(a, wdOpt) ?: "."
+        }
+        tgt := arena_list.arenaTrim(a, targetArg)
+
+        // 1. Explicit .sib file path (at root or any subfolder)
+        let isExplicitFile: bool = false
+        if bytes.strLen(tgt) > 0 {
+            candFile := resolveFromBase(a, cwd, tgt)
+            if bytes.strEndsWith(tgt, ".sib") || isRegularFile(candFile) {
+                isExplicitFile = true
+                if !isRegularFile(candFile) {
+                    res.ok = false
+                    res.err = arena_list.arenaConcat(a, "input file not found: ", tgt)
+                    return res
+                }
+                res.entryFile = candFile
+                let mOpt: ?string = findManifestUp(a, os.dirName(candFile))
+                if mOpt == null {
+                    mOpt = findManifestUp(a, cwd)
+                }
+                if mOpt != null {
+                    let mPath: string = mOpt
+                    m := gtt.loadManifest(a, mPath)
+                    if !m.ok {
+                        res.ok = false
+                        res.err = m.err
+                        return res
+                    }
+                    let depErr: string = ""
+                    res.manifestPath = mPath
+                    res.projectDir = arena_list.arenaDupStr(a, os.dirName(mPath))
+                    res.manifest = m
+                    res.depRoots = resolveDepRoots(a, m, res.projectDir, &depErr)
+                    if bytes.strLen(depErr) > 0 {
+                        res.ok = false
+                        res.err = depErr
+                        return res
+                    }
+                }
+                res.ok = true
+                return res
+            }
+        }
+
+        // 2. Directory path or omitted target
+        let projDir: string = arena_list.arenaDupStr(a, cwd)
+        if bytes.strLen(tgt) > 0 && !isExplicitFile {
+            projDir = resolveFromBase(a, cwd, tgt)
+            if !os.isDir(projDir) {
+                res.ok = false
+                res.err = arena_list.arenaConcat(a, "target path not found: ", tgt)
+                return res
+            }
+        }
+        res.projectDir = projDir
+
+        mPath := os.joinPath(projDir, "sibe.gtt")
+        let isLib: bool = false
+        if isRegularFile(mPath) {
+            m := gtt.loadManifest(a, mPath)
+            if !m.ok {
+                res.ok = false
+                res.err = m.err
+                return res
+            }
+            if m.pkg.kind == "lib" {
+                isLib = true
+            }
+            let depErr: string = ""
+            res.manifestPath = arena_list.arenaDupStr(a, mPath)
+            res.manifest = m
+            res.depRoots = resolveDepRoots(a, m, projDir, &depErr)
+            if bytes.strLen(depErr) > 0 {
+                res.ok = false
+                res.err = depErr
+                return res
+            }
+            ent := arena_list.arenaTrim(a, m.pkg.entry)
+            if bytes.strLen(ent) > 0 {
+                entPath := resolveFromBase(a, projDir, ent)
+                if !isRegularFile(entPath) {
+                    res.ok = false
+                    res.err = arena_list.arenaConcat(a, "entry file in sibe.gtt not found: ", ent)
+                    return res
+                }
+                res.entryFile = entPath
+                res.ok = true
+                return res
+            }
+        }
+
+        // 3. Auto-discovery: src/main.sib then main.sib (or src/lib.sib / lib.sib for @lib)
+        if isLib {
+            c1 := os.joinPath(os.joinPath(projDir, "src"), "lib.sib")
+            if isRegularFile(c1) {
+                res.entryFile = arena_list.arenaDupStr(a, c1)
+                res.ok = true
+                return res
+            }
+            c2 := os.joinPath(projDir, "lib.sib")
+            if isRegularFile(c2) {
+                res.entryFile = arena_list.arenaDupStr(a, c2)
+                res.ok = true
+                return res
+            }
+        } else {
+            c1 := os.joinPath(os.joinPath(projDir, "src"), "main.sib")
+            if isRegularFile(c1) {
+                res.entryFile = arena_list.arenaDupStr(a, c1)
+                res.ok = true
+                return res
+            }
+            c2 := os.joinPath(projDir, "main.sib")
+            if isRegularFile(c2) {
+                res.entryFile = arena_list.arenaDupStr(a, c2)
+                res.ok = true
+                return res
+            }
+        }
+
+        res.ok = false
+        res.err = "no entry file found (checked CLI target, 'entry' in sibe.gtt, src/main.sib, and main.sib)"
+        res
+    }
+}

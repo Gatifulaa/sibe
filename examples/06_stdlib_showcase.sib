@@ -1,0 +1,72 @@
+import {
+    std/bytes
+    std/list
+    std/map
+    std/io
+    std/os
+}
+
+func countWord(counts: *map.StrMap, word: string) {
+    cur := counts.getU64(word)
+    if cur == null {
+        counts.setU64(word, u64(1))
+    } else {
+        counts.setU64(word, cur + u64(1))
+    }
+}
+
+func main() {
+    println("=== Sibe stdlib showcase ===")
+    println("Target: {}/{}", os.targetOS(), os.targetArch())
+
+    cli := os.args()
+    println("CLI args: {}", cli.len())
+    for i in (0..i32(cli.len())) {
+        println("  arg[{}] = {}", i, cli.get(usize(i)))
+    }
+
+    // 1. Build a buffer with std/bytes
+    let doc: bytes.Bytes = bytes.newBytes()
+    doc.appendStr("sibe rust llvm sibe lld sibe ")
+    doc.appendI64(2026)
+
+    // 2. Write & read back using std/os + std/io
+    tmpDir := os.makeTempDir("sibe-demo-")
+    filePath := os.joinPath(tmpDir, "sample.txt")
+
+    if !io.writeBytes(filePath, &doc) : panic("failed to write sample file")
+    res := io.readFile(filePath)
+    if !res.ok : panic("failed to read sample file: err={}", res.errCode)
+    println("Read {} bytes: {}", bytes.strLen(res.text), res.text)
+
+    // 3. Tokenize words with std/bytes -> std/list + std/map
+    let words: list.StrList = list.newStrList()
+    let counts: map.StrMap = map.newStrMap()
+
+    textLen := bytes.strLen(res.text)
+    let start: usize = usize(0)
+    let idx: usize = usize(0)
+    while idx <= textLen {
+        atEnd := idx == textLen
+        isSpace := if !atEnd : bytes.isWhitespace(bytes.strByteAt(res.text, idx)) ?: false
+        if atEnd || isSpace {
+            if idx > start {
+                w := bytes.strSlice(res.text, start, idx)
+                words.push(w)
+                countWord(&counts, w)
+            }
+            start = idx + usize(1)
+        }
+        idx = idx + usize(1)
+    }
+
+    println("Total tokens: {}", words.len())
+    sibeCount := counts.getU64("sibe")
+    if sibeCount != null {
+        println("Occurrences of 'sibe': {}", sibeCount)
+    }
+
+    if !os.removeFile(filePath) : println("warning: failed to remove temp file")
+    if !os.removeDir(tmpDir) : println("warning: failed to remove temp dir")
+    println("Done.")
+}

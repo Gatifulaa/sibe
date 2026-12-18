@@ -1,0 +1,128 @@
+import std/http
+import std/net
+import std/bytes
+import std/map
+
+func testStatusHandler(req: http.Request) http.Response {
+    http.json(201, bytes.strConcat("{\"method\":\"", bytes.strConcat(req.method, "\"}")))
+}
+
+@test
+func test_std_http_client_validation_and_refused_conn() {
+    r1 := http.get("")
+    assert(!r1.isOk() && r1.isErr(), "empty url must fail cleanly")
+    assert(bytes.strLen(r1.error()) > 0, "expected error message on empty url")
+
+    r2 := http.get("https://127.0.0.1/secure", timeoutMs: 500)
+    assert(r2.isErr(), "https must fail cleanly until std/net TLS")
+
+    r3 := http.request("BAD\r\n", "http://127.0.0.1:1/x")
+    assert(r3.isErr(), "CRLF in method must be rejected")
+
+    let hm: map.StrMap = map.newStrMap()
+    hm.setStr("X-Bad", "ok\r\nInjected: 1")
+    {
+        r4 := http.request("GET", "http://127.0.0.1:1/x", headers: &hm, timeoutMs: 300)
+        assert(r4.isErr(), "CRLF in header value must be rejected")
+    }
+
+    // Unbound port or invalid addr on server listen never panics
+    badSrv := http.listen("not_an_addr")
+    assert(!badSrv.isOk(), "invalid bind addr must return !isOk()")
+    assert(bytes.strLen(badSrv.error()) > 0, "expected listen error message")
+
+    // Connect to closed ephemeral port fails cleanly without panic
+    tmpSrv := http.listen("127.0.0.1:0")
+    assert(tmpSrv.isOk(), "ephemeral server bind failed")
+    closedPort := tmpSrv.port()
+    tmpSrv.close()
+    let ubuf: bytes.Bytes = bytes.fromString("http://127.0.0.1:")
+    ubuf.appendU64(u64(closedPort))
+    ubuf.appendStr("/health")
+    res :== http.get(ubuf.toString(), timeoutMs: 500)
+    assert(res.isErr(), "closed port request should return clean error")
+}
+
+@test
+func test_std_http_server_loopback_and_closures() {
+    srv :== http.listen("127.0.0.1:0")
+    assert(srv.isOk(), "expected loopback HTTP server to bind")
+    port := srv.port()
+    assert(port > 0, "expected assigned ephemeral port")
+
+    tag :== "sibe-v1"
+    srv.handle("GET", "/ping", func(req: http.Request) http.Response {
+        _ :== req.query
+        http.text(200, bytes.strConcat("pong:", tag))
+    })
+    srv.handle("POST", "/echo", func(req: http.Request) http.Response {
+        ctOpt := req.header("Content-Type")
+        ct := if ctOpt != null : ctOpt ?: "none"
+        http.response(200, bytes.strConcat(ct, bytes.strConcat("|", req.body)), contentType: "text/plain")
+    })
+    srv.handle("GET", "/fnref", testStatusHandler)
+
+    // 1. Live TCP HTTP/1.1 GET /ping -> closure capturing `tag`
+    c1Opt := net.connect("127.0.0.1", port)
+    assert(c1Opt != null, "client1 connect failed")
+    if c1Opt != null {
+        let c1: net.TcpStream = c1Opt
+        _ :== c1.setTimeout(2000)
+        _ :== c1.write("GET /ping?ok=1 HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        assert(srv.acceptOnce(), "server acceptOnce GET /ping failed")
+        resp1 := c1.read(4096)
+        c1.close()
+        assert(resp1.ok, "client1 read failed")
+        assert(bytes.strContains(resp1.data, "HTTP/1.1 200 OK"), "expected 200 OK")
+        assert(bytes.strContains(resp1.data, "pong:sibe-v1"), "expected captured tag in closure response")
+    }
+
+    // 2. Live TCP HTTP/1.1 POST /echo with body + header lookup
+    c2Opt := net.connect("127.0.0.1", port)
+    assert(c2Opt != null, "client2 connect failed")
+    if c2Opt != null {
+        let c2: net.TcpStream = c2Opt
+        _ :== c2.setTimeout(2000)
+        _ :== c2.write("POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 9\r\n\r\n{\"a\":123}")
+        assert(srv.acceptOnce(), "server acceptOnce POST /echo failed")
+        resp2 := c2.read(4096)
+        c2.close()
+        assert(resp2.ok && bytes.strContains(resp2.data, "application/json|{\"a\":123}"), "expected POST echo body")
+    }
+
+    // 3. Function-pointer reference handler + 404 + 405
+    c3Opt := net.connect("127.0.0.1", port)
+    assert(c3Opt != null, "client3 connect failed")
+    if c3Opt != null {
+        let c3: net.TcpStream = c3Opt
+        _ :== c3.write("GET /fnref HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        assert(srv.acceptOnce(), "server acceptOnce /fnref failed")
+        resp3 := c3.read(4096)
+        c3.close()
+        assert(resp3.ok && bytes.strContains(resp3.data, "201 Created") && bytes.strContains(resp3.data, "\"method\":\"GET\""), "expected 201 JSON from named fn handler")
+    }
+
+    c4Opt := net.connect("127.0.0.1", port)
+    assert(c4Opt != null, "client4 connect failed")
+    if c4Opt != null {
+        let c4: net.TcpStream = c4Opt
+        _ :== c4.write("DELETE /ping HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        assert(srv.acceptOnce(), "server acceptOnce 405 failed")
+        resp4 := c4.read(4096)
+        c4.close()
+        assert(resp4.ok && bytes.strContains(resp4.data, "405 Method Not Allowed"), "expected 405")
+    }
+
+    c5Opt := net.connect("127.0.0.1", port)
+    assert(c5Opt != null, "client5 connect failed")
+    if c5Opt != null {
+        let c5: net.TcpStream = c5Opt
+        _ :== c5.write("GET /missing HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        assert(srv.acceptOnce(), "server acceptOnce 404 failed")
+        resp5 := c5.read(4096)
+        c5.close()
+        assert(resp5.ok && bytes.strContains(resp5.data, "404 Not Found"), "expected 404")
+    }
+
+    srv.close()
+}

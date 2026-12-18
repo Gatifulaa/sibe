@@ -1,0 +1,146 @@
+import {
+    std/bytes
+    std/mem
+}
+
+const MAX_ARENA_ELEMS: usize = 576460752303423487
+
+pub {
+    struct ArenaList {
+        arena: *mem.Arena,
+        items: *usize,
+        len: usize,
+        cap: usize
+    }
+
+    func arenaAllocZeroed(a: *mem.Arena, sz: usize) *u8 {
+        p := a.allocZeroed(sz)
+        if p == null : panic("arena out of memory ({} bytes)", sz)
+        let raw: *u8 = p
+        raw
+    }
+
+    func arenaDupStr(a: *mem.Arena, s: string) string {
+        res := a.dupStr(s)
+        if res == null : panic("arena dupStr out of memory")
+        let out: string = res
+        out
+    }
+
+    func arenaSlicePtr(a: *mem.Arena, srcPtr: *u8, slen: usize, start: usize, end: usize) string {
+        s0 := if start > slen : slen ?: start
+        e0 := if end > slen : slen ?: end
+        if e0 <= s0 {
+            return ""
+        }
+        n := e0 - s0
+        p := a.alloc(n + 1)
+        if p == null : panic("arenaSlicePtr out of memory")
+        let buf: *u8 = p
+        __memcpy(buf, __ptr_add(srcPtr, s0), n)
+        buf[n] = '\0'
+        __ptr_to_str(buf)
+    }
+
+    func arenaSlice(a: *mem.Arena, s: string, start: usize, end: usize) string {
+        slen := bytes.strLen(s)
+        arenaSlicePtr(a, __str_to_ptr(s), slen, start, end)
+    }
+
+    func arenaConcat(a: *mem.Arena, s1: string, s2: string) string {
+        l1 := bytes.strLen(s1)
+        l2 := bytes.strLen(s2)
+        p := a.alloc(l1 + l2 + 1)
+        if p == null : panic("arenaConcat out of memory")
+        let buf: *u8 = p
+        if l1 > 0 {
+            __memcpy(buf, __str_to_ptr(s1), l1)
+        }
+        if l2 > 0 {
+            __memcpy(__ptr_add(buf, l1), __str_to_ptr(s2), l2)
+        }
+        buf[l1 + l2] = '\0'
+        __ptr_to_str(buf)
+    }
+
+    func arenaTrim(a: *mem.Arena, s: string) string {
+        n := bytes.strLen(s)
+        let lo: usize = 0
+        while lo < n {
+            c := bytes.strByteAt(s, lo)
+            if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+                lo = lo + 1
+            } else {
+                break
+            }
+        }
+        let hi: usize = n
+        while hi > lo {
+            c := bytes.strByteAt(s, hi - 1)
+            if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+                hi = hi - 1
+            } else {
+                break
+            }
+        }
+        arenaSlice(a, s, lo, hi)
+    }
+
+    func newArenaBuf(a: *mem.Arena, initCap: usize) *mem.ArenaBuf {
+        b := arenaAllocZeroed(a, sizeof(mem.ArenaBuf)) as *mem.ArenaBuf
+        *b = mem.newArenaBuf(a, initCap)
+        b
+    }
+
+    func newArenaList(a: *mem.Arena, initCap: usize) *ArenaList {
+        c := if initCap < 8 : usize(8) ?: initCap
+        if c > MAX_ARENA_ELEMS : panic("ArenaList: capacity overflow")
+        raw := arenaAllocZeroed(a, c * 8)
+        hdr := arenaAllocZeroed(a, sizeof(ArenaList)) as *ArenaList
+        hdr.arena = a
+        hdr.items = raw as *usize
+        hdr.len = 0
+        hdr.cap = c
+        hdr
+    }
+}
+
+pub impl ArenaList {
+    func len(l: *ArenaList) usize {
+        l.len
+    }
+
+    func clear(l: *ArenaList) {
+        l.len = 0
+    }
+
+    func pop(l: *ArenaList) {
+        if l.len > 0 {
+            l.len = l.len - 1
+        }
+    }
+
+    func get(l: *ArenaList, idx: usize) *u8 {
+        if idx >= l.len : panic("ArenaList.get: index {} out of bounds (len={})", idx, l.len)
+        l.items[idx] as *u8
+    }
+
+    func set(l: *ArenaList, idx: usize, item: *u8) {
+        if idx >= l.len : panic("ArenaList.set: index {} out of bounds (len={})", idx, l.len)
+        l.items[idx] = item as usize
+    }
+
+    func push(l: *ArenaList, item: *u8) {
+        if l.len >= l.cap {
+            nc := if l.cap == 0 : usize(8) ?: (if l.cap > MAX_ARENA_ELEMS / 2 : MAX_ARENA_ELEMS ?: l.cap * 2)
+            nr := arenaAllocZeroed(l.arena, nc * 8)
+            if l.len > 0 {
+                __memcpy(nr, l.items as *u8, l.len * 8)
+            }
+            l.items = nr as *usize
+            l.cap = nc
+        }
+        l.items[l.len] = item as usize
+        l.len = l.len + 1
+    }
+}

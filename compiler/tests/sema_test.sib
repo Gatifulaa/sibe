@@ -1,0 +1,34 @@
+import {
+    std/bytes
+    std/mem
+    frontend/parser
+    sema/sema
+}
+
+@test
+func test_sema_while_null_narrowing_valid() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    src := "struct Node { pub next: ?*Node, pub val: i32 }\nfunc walk(head: ?*Node) i32 {\n    let curOpt: ?*Node = head\n    let sum: i32 = 0\n    while curOpt != null {\n        let cur: *Node = curOpt\n        sum = sum + cur.val\n        curOpt = cur.next\n    }\n    sum\n}\n"
+    prog := parser.parseProgram(a, src, "while_null.sib")
+    assertEq(prog.errors.len(), usize(0))
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assertEq(an.errors.len(), usize(0))
+    a.destroy()
+}
+
+@test
+func test_sema_move_and_borrow_checks() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    src := "struct Box { pub v: i32 }\nfunc take(b: Box) i32 { b.v }\nfunc main() {\n    let b: Box = Box{v: 1}\n    x := take(b)\n    y := take(b)\n}\n"
+    prog := parser.parseProgram(a, src, "move_err.sib")
+    assertEq(prog.errors.len(), usize(0))
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assert(an.errors.len() >= 1, "expected use-after-move error")
+    msg := __ptr_to_str(an.errors.get(0))
+    assert(bytes.strContains(msg, "E0602"), "expected E0602 use-after-move code")
+    a.destroy()
+}

@@ -1,0 +1,933 @@
+import {
+    std/bytes
+    std/mem
+    support/arena_list
+    backend/target
+}
+
+pub {
+    func appendIR(b: *mem.ArenaBuf, s: string) {
+        b.appendStr(s)
+    }
+
+    func appendLineIR(b: *mem.ArenaBuf, s: string) {
+        b.appendLine(s)
+    }
+
+    func matchAt(s: string, pos: usize, pat: string) bool {
+        slen := bytes.strLen(s)
+        plen := bytes.strLen(pat)
+        if pos + plen > slen { return false }
+        let i: usize = 0
+        while i < plen {
+            if bytes.strByteAt(s, pos + i) != bytes.strByteAt(pat, i) { return false }
+            i = i + 1
+        }
+        true
+    }
+
+    func appendSubstEx(b: *mem.ArenaBuf, s: string, p: string, p32: string, p64: string, pp: string, ppp: string, ap: string, wcc: string) {
+        slen := bytes.strLen(s)
+        let i: usize = 0
+        let segStart: usize = 0
+        while i < slen {
+            if bytes.strByteAt(s, i) == '{' {
+                let rep: ?string = null
+                let skip: usize = 0
+                if matchAt(s, i, "{P}") {
+                    rep = p
+                    skip = 3
+                } else if matchAt(s, i, "{P32}") {
+                    rep = p32
+                    skip = 5
+                } else if matchAt(s, i, "{P64}") {
+                    rep = p64
+                    skip = 5
+                } else if matchAt(s, i, "{PP}") {
+                    rep = pp
+                    skip = 4
+                } else if matchAt(s, i, "{PPP}") {
+                    rep = ppp
+                    skip = 5
+                } else if matchAt(s, i, "{AP}") {
+                    rep = ap
+                    skip = 4
+                } else if matchAt(s, i, "{WCC}") {
+                    rep = wcc
+                    skip = 5
+                }
+                if rep != null {
+                    if i > segStart {
+                        b.appendSlice(s, segStart, i)
+                    }
+                    let rs: string = rep
+                    b.appendStr(rs)
+                    i = i + skip
+                    segStart = i
+                    continue
+                }
+            }
+            i = i + 1
+        }
+        if slen > segStart {
+            b.appendSlice(s, segStart, slen)
+        }
+    }
+
+    func appendSubst(b: *mem.ArenaBuf, s: string, p: string, p32: string, p64: string, pp: string, ppp: string, ap: string) {
+        appendSubstEx(b, s, p, p32, p64, pp, ppp, ap, "")
+    }
+
+    func pushWinDecl(a: *mem.Arena, raw: *arena_list.ArenaList, isWinX86: bool, decl: string) {
+        if !isWinX86 {
+            raw.push(decl as *u8)
+            return
+        }
+        if bytes.strStartsWith(decl, "declare ") {
+            rest := arena_list.arenaSlice(a, decl, 8, bytes.strLen(decl))
+            raw.push(arena_list.arenaConcat(a, "declare x86_stdcallcc ", rest) as *u8)
+            return
+        }
+        raw.push(decl as *u8)
+    }
+
+    func emitSysExec(arena: *mem.Arena, tgt: target.Target, opaque: bool, p: string, pp: string, ppp: string, p32: string, p64: string) string {
+        b := arena_list.newArenaBuf(arena, 4096)
+        if tgt.os == "windows" {
+            wcc := if tgt.arch == "x86" : "x86_stdcallcc " ?: ""
+            siSize := if tgt.arch == "x86" : "68" ?: "104"
+            hThrOff := if tgt.arch == "x86" : "4" ?: "8"
+            t := arena_list.newArenaBuf(arena, 4096)
+            t.appendLine("define internal i32 @__sibe_sys_exec({P} %exe, {P64} %argv, {P64} %envp) nounwind {")
+            t.appendLine("entry:")
+            t.appendLine("  %tot = alloca i64, align 8")
+            t.appendLine("  store i64 2, {P64} %tot, align 8")
+            t.appendLine("  br label %len_loop")
+            t.appendLine("len_loop:")
+            t.appendLine("  %li = phi i64 [ 0, %entry ], [ %lni, %len_step ]")
+            t.appendLine("  %lap = getelementptr inbounds i64, {P64} %argv, i64 %li")
+            t.appendLine("  %la_raw = load i64, {P64} %lap, align 8")
+            t.appendLine("  %ldone = icmp eq i64 %la_raw, 0")
+            t.appendLine("  br i1 %ldone, label %build_cmd, label %len_step")
+            t.appendLine("len_step:")
+            t.appendLine("  %ls = inttoptr i64 %la_raw to {P}")
+            t.appendLine("  %lslen = call i64 @__sibe_strlen({P} %ls)")
+            t.appendLine("  %cur_tot = load i64, {P64} %tot, align 8")
+            t.appendLine("  %add3 = add i64 %lslen, 4")
+            t.appendLine("  %new_tot = add i64 %cur_tot, %add3")
+            t.appendLine("  store i64 %new_tot, {P64} %tot, align 8")
+            t.appendLine("  %lni = add i64 %li, 1")
+            t.appendLine("  br label %len_loop")
+            t.appendLine("build_cmd:")
+            t.appendLine("  %cmd_sz = load i64, {P64} %tot, align 8")
+            t.appendLine("  %cmd = call {P} @__sibe_alloc(i64 %cmd_sz)")
+            t.appendLine("  br label %copy_loop")
+            t.appendLine("copy_loop:")
+            t.appendLine("  %ci = phi i64 [ 0, %build_cmd ], [ %cni, %copy_done_arg ]")
+            t.appendLine("  %pos = phi i64 [ 0, %build_cmd ], [ %next_pos, %copy_done_arg ]")
+            t.appendLine("  %cap_p = getelementptr inbounds i64, {P64} %argv, i64 %ci")
+            t.appendLine("  %ca_raw = load i64, {P64} %cap_p, align 8")
+            t.appendLine("  %cdone = icmp eq i64 %ca_raw, 0")
+            t.appendLine("  br i1 %cdone, label %finish_cmd, label %copy_arg")
+            t.appendLine("copy_arg:")
+            t.appendLine("  %need_sp = icmp ugt i64 %ci, 0")
+            t.appendLine("  br i1 %need_sp, label %put_sp, label %put_q1")
+            t.appendLine("put_sp:")
+            t.appendLine("  %sp_p = getelementptr inbounds i8, {P} %cmd, i64 %pos")
+            t.appendLine("  store i8 32, {P} %sp_p, align 1")
+            t.appendLine("  %pos_sp = add i64 %pos, 1")
+            t.appendLine("  br label %put_q1")
+            t.appendLine("put_q1:")
+            t.appendLine("  %p1 = phi i64 [ %pos, %copy_arg ], [ %pos_sp, %put_sp ]")
+            t.appendLine("  %q1p = getelementptr inbounds i8, {P} %cmd, i64 %p1")
+            t.appendLine("  store i8 34, {P} %q1p, align 1")
+            t.appendLine("  %p2 = add i64 %p1, 1")
+            t.appendLine("  %cs = inttoptr i64 %ca_raw to {P}")
+            t.appendLine("  %cslen = call i64 @__sibe_strlen({P} %cs)")
+            t.appendLine("  %dst_arg = getelementptr inbounds i8, {P} %cmd, i64 %p2")
+            t.appendLine("  call void @__sibe_memcpy({P} %dst_arg, {P} %cs, i64 %cslen)")
+            t.appendLine("  %p3 = add i64 %p2, %cslen")
+            t.appendLine("  %q2p = getelementptr inbounds i8, {P} %cmd, i64 %p3")
+            t.appendLine("  store i8 34, {P} %q2p, align 1")
+            t.appendLine("  %next_pos = add i64 %p3, 1")
+            t.appendLine("  br label %copy_done_arg")
+            t.appendLine("copy_done_arg:")
+            t.appendLine("  %cni = add i64 %ci, 1")
+            t.appendLine("  br label %copy_loop")
+            t.appendLine("finish_cmd:")
+            t.appendLine("  %nul_p = getelementptr inbounds i8, {P} %cmd, i64 %pos")
+            t.appendLine("  store i8 0, {P} %nul_p, align 1")
+            t.appendStr("  %si = call {P} @__sibe_alloc(i64 ")
+            t.appendStr(siSize)
+            t.appendLine(")")
+            t.appendLine("  br label %zero_si")
+            t.appendLine("zero_si:")
+            t.appendLine("  %zi = phi i64 [ 0, %finish_cmd ], [ %zni, %zero_si ]")
+            t.appendLine("  %zp = getelementptr inbounds i8, {P} %si, i64 %zi")
+            t.appendLine("  store i8 0, {P} %zp, align 1")
+            t.appendLine("  %zni = add i64 %zi, 1")
+            t.appendStr("  %zmore = icmp ult i64 %zni, ")
+            t.appendLine(siSize)
+            t.appendLine("  br i1 %zmore, label %zero_si, label %launch")
+            t.appendLine("launch:")
+            if opaque {
+                t.appendStr("  store i32 ")
+                t.appendStr(siSize)
+                t.appendLine(", {P32} %si, align 4")
+            } else {
+                t.appendLine("  %si32 = bitcast {P} %si to {P32}")
+                t.appendStr("  store i32 ")
+                t.appendStr(siSize)
+                t.appendLine(", {P32} %si32, align 4")
+            }
+            t.appendLine("  %pi = call {P} @__sibe_alloc(i64 24)")
+            t.appendLine("  %ok = call {WCC}i32 @CreateProcessA({P} null, {P} %cmd, {P} null, {P} null, i32 1, i32 0, {P} null, {P} null, {P} %si, {P} %pi)")
+            t.appendLine("  %created = icmp ne i32 %ok, 0")
+            t.appendLine("  br i1 %created, label %wait_bb, label %fail_bb")
+            t.appendLine("wait_bb:")
+            if opaque {
+                t.appendLine("  %hproc = load {P}, {PP} %pi, align 4")
+                t.appendStr("  %hthr_p = getelementptr inbounds i8, {P} %pi, i64 ")
+                t.appendLine(hThrOff)
+                t.appendLine("  %hthr = load {P}, {PP} %hthr_p, align 4")
+            } else {
+                t.appendLine("  %pi_ptr = bitcast {P} %pi to {PP}")
+                t.appendLine("  %hproc = load {P}, {PP} %pi_ptr, align 4")
+                t.appendStr("  %hthr_p = getelementptr inbounds i8, {P} %pi, i64 ")
+                t.appendLine(hThrOff)
+                t.appendLine("  %hthr_pp = bitcast {P} %hthr_p to {PP}")
+                t.appendLine("  %hthr = load {P}, {PP} %hthr_pp, align 4")
+            }
+            t.appendLine("  %ig1 = call {WCC}i32 @WaitForSingleObject({P} %hproc, i32 -1)")
+            t.appendLine("  %code = alloca i32, align 4")
+            t.appendLine("  store i32 -1, {P32} %code, align 4")
+            t.appendLine("  %ig2 = call {WCC}i32 @GetExitCodeProcess({P} %hproc, {P32} %code)")
+            t.appendLine("  %ig3 = call {WCC}i32 @CloseHandle({P} %hproc)")
+            t.appendLine("  %ig4 = call {WCC}i32 @CloseHandle({P} %hthr)")
+            t.appendLine("  %rc = load i32, {P32} %code, align 4")
+            t.appendLine("  ret i32 %rc")
+            t.appendLine("fail_bb:")
+            t.appendLine("  ret i32 -1")
+            t.appendLine("}")
+            t.appendLine("")
+            appendSubstEx(b, t.toString(), p, p32, p64, pp, ppp, "", wcc)
+            return b.toString()
+        }
+
+        let forkAsm: string = ""
+        let execAsm: string = ""
+        let waitAsm: string = ""
+        if tgt.os == "darwin" {
+            if tgt.arch == "arm64" {
+                forkAsm = "%pid = call i64 asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0Ab 2f\\0A1:\\0Acbz x1, 2f\\0Amov x0, #0\\0A2:\", \"={x0},{x16},~{x1},~{memory}\"(i64 2)"
+                execAsm = "%ig_ex = call i64 asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0A1:\", \"={x0},{x16},{x0},{x1},{x2},~{memory}\"(i64 59, {P} %exe, {P64} %argv, {P} %use_env)"
+                waitAsm = "%wr_pair = call { i64, i64 } asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0A1:\", \"={x0},={x1},{x16},{x0},{x1},{x2},{x3},~{memory}\"(i64 7, i64 %pid, {P32} %status, i64 0, i64 0)\n  %wr = extractvalue { i64, i64 } %wr_pair, 0"
+            } else {
+                forkAsm = "%pid = call i64 asm sideeffect \"syscall\\0Ajnc 1f\\0Aneg %rax\\0Ajmp 2f\\0A1:\\0Atest %rdx, %rdx\\0Ajz 2f\\0Axor %rax, %rax\\0A2:\", \"={rax},{rax},~{rcx},~{rdx},~{r11},~{memory}\"(i64 33554434)"
+                execAsm = "%ig_ex = call i64 asm sideeffect \"syscall\\0Ajnc 1f\\0Aneg %rax\\0A1:\", \"={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}\"(i64 33554491, {P} %exe, {P64} %argv, {P} %use_env)"
+                waitAsm = "%wr = call i64 asm sideeffect \"syscall\\0Ajnc 1f\\0Aneg %rax\\0A1:\", \"={rax},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{memory}\"(i64 33554439, i64 %pid, {P32} %status, i64 0, i64 0)"
+            }
+        } else if tgt.arch == "arm64" {
+            forkAsm = "%pid = call i64 asm sideeffect \"svc #0\", \"={x0},{x8},{x0},{x1},{x2},{x3},{x4},~{memory}\"(i64 220, i64 17, i64 0, i64 0, i64 0, i64 0)"
+            execAsm = "%ig_ex = call i64 asm sideeffect \"svc #0\", \"={x0},{x8},{x0},{x1},{x2},~{memory}\"(i64 221, {P} %exe, {P64} %argv, {P} %use_env)"
+            waitAsm = "%wr = call i64 asm sideeffect \"svc #0\", \"={x0},{x8},{x0},{x1},{x2},{x3},~{memory}\"(i64 260, i64 %pid, {P32} %status, i64 0, i64 0)"
+        } else if tgt.arch == "x86" {
+            forkAsm = "%pid32 = call i32 asm sideeffect \"int $$0x80\", \"={eax},{eax},~{memory}\"(i32 2)\n  %pid = sext i32 %pid32 to i64"
+            execAsm = "%argv32 = call {P} @__sibe_pack_argv32({P64} %argv)\n  %ig_ex = call i32 asm sideeffect \"int $$0x80\", \"={eax},{eax},{ebx},{ecx},{edx},~{memory}\"(i32 11, {P} %exe, {P} %argv32, {P} %use_env)"
+            waitAsm = "%pid32_w = trunc i64 %pid to i32\n  %wr32 = call i32 asm sideeffect \"int $$0x80\", \"={eax},{eax},{ebx},{ecx},{edx},{esi},~{memory}\"(i32 114, i32 %pid32_w, {P32} %status, i32 0, i32 0)\n  %wr = sext i32 %wr32 to i64"
+        } else {
+            forkAsm = "%pid = call i64 asm sideeffect \"syscall\", \"={rax},{rax},~{rcx},~{r11},~{memory}\"(i64 57)"
+            execAsm = "%ig_ex = call i64 asm sideeffect \"syscall\", \"={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}\"(i64 59, {P} %exe, {P64} %argv, {P} %use_env)"
+            waitAsm = "%wr = call i64 asm sideeffect \"syscall\", \"={rax},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{memory}\"(i64 61, i64 %pid, {P32} %status, i64 0, i64 0)"
+        }
+        t := arena_list.newArenaBuf(arena, 2048)
+        if tgt.arch == "x86" {
+            t.appendLine("define internal {P} @__sibe_pack_argv32({P64} %argv) nounwind {")
+            t.appendLine("entry:")
+            t.appendLine("  %isnull = icmp eq {P64} %argv, null")
+            t.appendLine("  br i1 %isnull, label %ret_null, label %count_loop")
+            t.appendLine("ret_null:")
+            t.appendLine("  ret {P} null")
+            t.appendLine("count_loop:")
+            t.appendLine("  %ci = phi i64 [ 0, %entry ], [ %ci_next, %count_step ]")
+            t.appendLine("  %cp = getelementptr inbounds i64, {P64} %argv, i64 %ci")
+            t.appendLine("  %cv = load i64, {P64} %cp, align 8")
+            t.appendLine("  %cdone = icmp eq i64 %cv, 0")
+            t.appendLine("  br i1 %cdone, label %alloc_arr, label %count_step")
+            t.appendLine("count_step:")
+            t.appendLine("  %ci_next = add i64 %ci, 1")
+            t.appendLine("  br label %count_loop")
+            t.appendLine("alloc_arr:")
+            t.appendLine("  %n1 = add i64 %ci, 1")
+            t.appendLine("  %nbytes = mul i64 %n1, 4")
+            t.appendLine("  %raw = call {P} @__sibe_alloc(i64 %nbytes)")
+            t.appendLine("  %arr = bitcast {P} %raw to {P32}")
+            t.appendLine("  br label %copy_loop")
+            t.appendLine("copy_loop:")
+            t.appendLine("  %ki = phi i64 [ 0, %alloc_arr ], [ %ki_next, %copy_loop ]")
+            t.appendLine("  %sp = getelementptr inbounds i64, {P64} %argv, i64 %ki")
+            t.appendLine("  %sv = load i64, {P64} %sp, align 8")
+            t.appendLine("  %sv32 = trunc i64 %sv to i32")
+            t.appendLine("  %ki32 = trunc i64 %ki to i32")
+            t.appendLine("  %dp = getelementptr inbounds i32, {P32} %arr, i32 %ki32")
+            t.appendLine("  store i32 %sv32, {P32} %dp, align 4")
+            t.appendLine("  %ki_next = add i64 %ki, 1")
+            t.appendLine("  %kdone = icmp ugt i64 %ki_next, %ci")
+            t.appendLine("  br i1 %kdone, label %done, label %copy_loop")
+            t.appendLine("done:")
+            t.appendLine("  ret {P} %raw")
+            t.appendLine("}")
+            t.appendLine("")
+        }
+        t.appendLine("define internal i32 @__sibe_sys_exec({P} %exe, {P64} %argv, {P64} %envp) nounwind {")
+        t.appendLine("entry:")
+        t.appendLine("  %env_null = icmp eq {P64} %envp, null")
+        t.appendLine("  %def_env = load {PP}, {PPP} @__sibe_g_envp, align 8")
+        if opaque {
+            t.appendLine("  %use_env = select i1 %env_null, ptr %def_env, ptr %envp")
+        } else {
+            t.appendLine("  %def_raw = bitcast {PP} %def_env to {P}")
+            t.appendLine("  %arg_raw = bitcast {P64} %envp to {P}")
+            t.appendLine("  %use_env = select i1 %env_null, {P} %def_raw, {P} %arg_raw")
+        }
+        t.appendStr("  ")
+        t.appendLine(forkAsm)
+        t.appendLine("  %is_err = icmp slt i64 %pid, 0")
+        t.appendLine("  br i1 %is_err, label %fail_bb, label %check_child")
+        t.appendLine("check_child:")
+        t.appendLine("  %is_child = icmp eq i64 %pid, 0")
+        t.appendLine("  br i1 %is_child, label %child_bb, label %parent_bb")
+        t.appendLine("child_bb:")
+        t.appendStr("  ")
+        t.appendLine(execAsm)
+        t.appendLine("  call void @__sibe_sys_exit(i32 127)")
+        t.appendLine("  unreachable")
+        t.appendLine("parent_bb:")
+        t.appendLine("  %status = alloca i32, align 4")
+        t.appendLine("  store i32 0, {P32} %status, align 4")
+        t.appendStr("  ")
+        t.appendLine(waitAsm)
+        t.appendLine("  %wbad = icmp slt i64 %wr, 0")
+        t.appendLine("  br i1 %wbad, label %fail_bb, label %decode_bb")
+        t.appendLine("decode_bb:")
+        t.appendLine("  %st = load i32, {P32} %status, align 4")
+        t.appendLine("  %sig = and i32 %st, 127")
+        t.appendLine("  %normal = icmp eq i32 %sig, 0")
+        t.appendLine("  %sh = lshr i32 %st, 8")
+        t.appendLine("  %ex = and i32 %sh, 255")
+        t.appendLine("  %sig_rc = add i32 %sig, 128")
+        t.appendLine("  %rc = select i1 %normal, i32 %ex, i32 %sig_rc")
+        t.appendLine("  ret i32 %rc")
+        t.appendLine("fail_bb:")
+        t.appendLine("  ret i32 -1")
+        t.appendLine("}")
+        t.appendLine("")
+        appendSubst(b, t.toString(), p, p32, p64, pp, ppp, "")
+        b.toString()
+    }
+
+    func emitSysExecIO(arena: *mem.Arena, tgt: target.Target, opaque: bool, p: string, pp: string, ppp: string, p32: string, p64: string) string {
+        b := arena_list.newArenaBuf(arena, 8192)
+        if tgt.os == "windows" {
+            wcc := if tgt.arch == "x86" : "x86_stdcallcc " ?: ""
+            saSize := if tgt.arch == "x86" : "12" ?: "24"
+            saInhOff := if tgt.arch == "x86" : "8" ?: "16"
+            siSize := if tgt.arch == "x86" : "68" ?: "104"
+            siFlagsOff := if tgt.arch == "x86" : "44" ?: "60"
+            siInOff := if tgt.arch == "x86" : "56" ?: "80"
+            siOutOff := if tgt.arch == "x86" : "60" ?: "88"
+            siErrOff := if tgt.arch == "x86" : "64" ?: "96"
+            hThrOff := if tgt.arch == "x86" : "4" ?: "8"
+            t := arena_list.newArenaBuf(arena, 8192)
+            t.appendLine("define internal i64 @__sibe_win_read_all({P} %h) nounwind {")
+            t.appendLine("entry:")
+            t.appendLine("  %cap = alloca i64, align 8")
+            t.appendLine("  %len = alloca i64, align 8")
+            t.appendLine("  %buf = alloca {P}, align 8")
+            t.appendLine("  store i64 4096, {P64} %cap, align 8")
+            t.appendLine("  store i64 0, {P64} %len, align 8")
+            t.appendLine("  %init = call {P} @__sibe_alloc(i64 4096)")
+            t.appendLine("  store {P} %init, {PP} %buf, align 8")
+            t.appendLine("  %got = alloca i32, align 4")
+            t.appendLine("  br label %loop")
+            t.appendLine("loop:")
+            t.appendLine("  %cur_len = load i64, {P64} %len, align 8")
+            t.appendLine("  %cur_cap = load i64, {P64} %cap, align 8")
+            t.appendLine("  %need = add i64 %cur_len, 256")
+            t.appendLine("  %grow = icmp uge i64 %need, %cur_cap")
+            t.appendLine("  br i1 %grow, label %do_grow, label %do_read")
+            t.appendLine("do_grow:")
+            t.appendLine("  %cap_over = icmp ugt i64 %cur_cap, 4611686018427387903")
+            t.appendLine("  br i1 %cap_over, label %done, label %grow_alloc")
+            t.appendLine("grow_alloc:")
+            t.appendLine("  %ncap = mul i64 %cur_cap, 2")
+            t.appendLine("  %nbuf = call {P} @__sibe_alloc(i64 %ncap)")
+            t.appendLine("  %nb_null = icmp eq {P} %nbuf, null")
+            t.appendLine("  br i1 %nb_null, label %done, label %grow_ok")
+            t.appendLine("grow_ok:")
+            t.appendLine("  %obuf = load {P}, {PP} %buf, align 8")
+            t.appendLine("  %has_d = icmp ugt i64 %cur_len, 0")
+            t.appendLine("  br i1 %has_d, label %cp_old, label %set_new")
+            t.appendLine("cp_old:")
+            t.appendLine("  call void @__sibe_memcpy({P} %nbuf, {P} %obuf, i64 %cur_len)")
+            t.appendLine("  br label %set_new")
+            t.appendLine("set_new:")
+            t.appendLine("  store {P} %nbuf, {PP} %buf, align 8")
+            t.appendLine("  store i64 %ncap, {P64} %cap, align 8")
+            t.appendLine("  br label %do_read")
+            t.appendLine("do_read:")
+            t.appendLine("  %l2 = load i64, {P64} %len, align 8")
+            t.appendLine("  %c2 = load i64, {P64} %cap, align 8")
+            t.appendLine("  %b2 = load {P}, {PP} %buf, align 8")
+            t.appendLine("  %avail = sub i64 %c2, %l2")
+            t.appendLine("  %avail1 = sub i64 %avail, 1")
+            t.appendLine("  %a32 = trunc i64 %avail1 to i32")
+            t.appendLine("  %dst = getelementptr inbounds i8, {P} %b2, i64 %l2")
+            t.appendLine("  store i32 0, {P32} %got, align 4")
+            t.appendLine("  %ok = call {WCC}i32 @ReadFile({P} %h, {P} %dst, i32 %a32, {P32} %got, {P} null)")
+            t.appendLine("  %g32 = load i32, {P32} %got, align 4")
+            t.appendLine("  %is_ok = icmp ne i32 %ok, 0")
+            t.appendLine("  %has_bytes = icmp ugt i32 %g32, 0")
+            t.appendLine("  %cont = and i1 %is_ok, %has_bytes")
+            t.appendLine("  br i1 %cont, label %adv, label %done")
+            t.appendLine("adv:")
+            t.appendLine("  %g64 = zext i32 %g32 to i64")
+            t.appendLine("  %nl = add i64 %l2, %g64")
+            t.appendLine("  store i64 %nl, {P64} %len, align 8")
+            t.appendLine("  br label %loop")
+            t.appendLine("done:")
+            t.appendLine("  %fl = load i64, {P64} %len, align 8")
+            t.appendLine("  %fb = load {P}, {PP} %buf, align 8")
+            t.appendLine("  %nul = getelementptr inbounds i8, {P} %fb, i64 %fl")
+            t.appendLine("  store i8 0, {P} %nul, align 1")
+            t.appendLine("  %ret_u = ptrtoint {P} %fb to i64")
+            t.appendLine("  ret i64 %ret_u")
+            t.appendLine("}")
+            t.appendLine("")
+            t.appendLine("define internal i32 @__sibe_sys_exec_io({P} %exe, {P64} %argv, {P64} %envp, {P} %in_data, i64 %in_len, {P64} %out_stdout, {P64} %out_stderr) nounwind {")
+            t.appendLine("entry:")
+            t.appendLine("  store i64 0, {P64} %out_stdout, align 8")
+            t.appendLine("  store i64 0, {P64} %out_stderr, align 8")
+            t.appendLine("  %tot = alloca i64, align 8")
+            t.appendLine("  store i64 2, {P64} %tot, align 8")
+            t.appendLine("  br label %len_loop")
+            t.appendLine("len_loop:")
+            t.appendLine("  %li = phi i64 [ 0, %entry ], [ %lni, %len_step ]")
+            t.appendLine("  %lap = getelementptr inbounds i64, {P64} %argv, i64 %li")
+            t.appendLine("  %la_raw = load i64, {P64} %lap, align 8")
+            t.appendLine("  %ldone = icmp eq i64 %la_raw, 0")
+            t.appendLine("  br i1 %ldone, label %build_cmd, label %len_step")
+            t.appendLine("len_step:")
+            t.appendLine("  %ls = inttoptr i64 %la_raw to {P}")
+            t.appendLine("  %lslen = call i64 @__sibe_strlen({P} %ls)")
+            t.appendLine("  %cur_tot = load i64, {P64} %tot, align 8")
+            t.appendLine("  %add3 = add i64 %lslen, 4")
+            t.appendLine("  %new_tot = add i64 %cur_tot, %add3")
+            t.appendLine("  store i64 %new_tot, {P64} %tot, align 8")
+            t.appendLine("  %lni = add i64 %li, 1")
+            t.appendLine("  br label %len_loop")
+            t.appendLine("build_cmd:")
+            t.appendLine("  %cmd_sz = load i64, {P64} %tot, align 8")
+            t.appendLine("  %cmd = call {P} @__sibe_alloc(i64 %cmd_sz)")
+            t.appendLine("  br label %copy_loop")
+            t.appendLine("copy_loop:")
+            t.appendLine("  %ci = phi i64 [ 0, %build_cmd ], [ %cni, %copy_done_arg ]")
+            t.appendLine("  %pos = phi i64 [ 0, %build_cmd ], [ %next_pos, %copy_done_arg ]")
+            t.appendLine("  %cap_p = getelementptr inbounds i64, {P64} %argv, i64 %ci")
+            t.appendLine("  %ca_raw = load i64, {P64} %cap_p, align 8")
+            t.appendLine("  %cdone = icmp eq i64 %ca_raw, 0")
+            t.appendLine("  br i1 %cdone, label %finish_cmd, label %copy_arg")
+            t.appendLine("copy_arg:")
+            t.appendLine("  %need_sp = icmp ugt i64 %ci, 0")
+            t.appendLine("  br i1 %need_sp, label %put_sp, label %put_q1")
+            t.appendLine("put_sp:")
+            t.appendLine("  %sp_p = getelementptr inbounds i8, {P} %cmd, i64 %pos")
+            t.appendLine("  store i8 32, {P} %sp_p, align 1")
+            t.appendLine("  %pos_sp = add i64 %pos, 1")
+            t.appendLine("  br label %put_q1")
+            t.appendLine("put_q1:")
+            t.appendLine("  %p1 = phi i64 [ %pos, %copy_arg ], [ %pos_sp, %put_sp ]")
+            t.appendLine("  %q1p = getelementptr inbounds i8, {P} %cmd, i64 %p1")
+            t.appendLine("  store i8 34, {P} %q1p, align 1")
+            t.appendLine("  %p2 = add i64 %p1, 1")
+            t.appendLine("  %cs = inttoptr i64 %ca_raw to {P}")
+            t.appendLine("  %cslen = call i64 @__sibe_strlen({P} %cs)")
+            t.appendLine("  %dst_arg = getelementptr inbounds i8, {P} %cmd, i64 %p2")
+            t.appendLine("  call void @__sibe_memcpy({P} %dst_arg, {P} %cs, i64 %cslen)")
+            t.appendLine("  %p3 = add i64 %p2, %cslen")
+            t.appendLine("  %q2p = getelementptr inbounds i8, {P} %cmd, i64 %p3")
+            t.appendLine("  store i8 34, {P} %q2p, align 1")
+            t.appendLine("  %next_pos = add i64 %p3, 1")
+            t.appendLine("  br label %copy_done_arg")
+            t.appendLine("copy_done_arg:")
+            t.appendLine("  %cni = add i64 %ci, 1")
+            t.appendLine("  br label %copy_loop")
+            t.appendLine("finish_cmd:")
+            t.appendLine("  %nul_p = getelementptr inbounds i8, {P} %cmd, i64 %pos")
+            t.appendLine("  store i8 0, {P} %nul_p, align 1")
+            t.appendStr("  %sa = call {P} @__sibe_alloc(i64 ")
+            t.appendStr(saSize)
+            t.appendLine(")")
+            t.appendLine("  br label %zero_sa")
+            t.appendLine("zero_sa:")
+            t.appendLine("  %sai = phi i64 [ 0, %finish_cmd ], [ %sani, %zero_sa ]")
+            t.appendLine("  %sap = getelementptr inbounds i8, {P} %sa, i64 %sai")
+            t.appendLine("  store i8 0, {P} %sap, align 1")
+            t.appendLine("  %sani = add i64 %sai, 1")
+            t.appendStr("  %samore = icmp ult i64 %sani, ")
+            t.appendLine(saSize)
+            t.appendLine("  br i1 %samore, label %zero_sa, label %init_pipes")
+            t.appendLine("init_pipes:")
+            t.appendStr("  %sa_inh_p = getelementptr inbounds i8, {P} %sa, i64 ")
+            t.appendLine(saInhOff)
+            if opaque {
+                t.appendStr("  store i32 ")
+                t.appendStr(saSize)
+                t.appendLine(", ptr %sa, align 4")
+                t.appendLine("  store i32 1, ptr %sa_inh_p, align 4")
+            } else {
+                t.appendLine("  %sa_c0 = bitcast {P} %sa to {P32}")
+                t.appendStr("  store i32 ")
+                t.appendStr(saSize)
+                t.appendLine(", {P32} %sa_c0, align 4")
+                t.appendLine("  %sa_c1 = bitcast {P} %sa_inh_p to {P32}")
+                t.appendLine("  store i32 1, {P32} %sa_c1, align 4")
+            }
+            t.appendLine("  %in_r_slot = alloca {P}, align 8")
+            t.appendLine("  %in_w_slot = alloca {P}, align 8")
+            t.appendLine("  %out_r_slot = alloca {P}, align 8")
+            t.appendLine("  %out_w_slot = alloca {P}, align 8")
+            t.appendLine("  %err_r_slot = alloca {P}, align 8")
+            t.appendLine("  %err_w_slot = alloca {P}, align 8")
+            t.appendLine("  %cp1 = call {WCC}i32 @CreatePipe({PP} %in_r_slot, {PP} %in_w_slot, {P} %sa, i32 0)")
+            t.appendLine("  %cp2 = call {WCC}i32 @CreatePipe({PP} %out_r_slot, {PP} %out_w_slot, {P} %sa, i32 0)")
+            t.appendLine("  %cp3 = call {WCC}i32 @CreatePipe({PP} %err_r_slot, {PP} %err_w_slot, {P} %sa, i32 0)")
+            t.appendLine("  %in_r = load {P}, {PP} %in_r_slot, align 4")
+            t.appendLine("  %in_w = load {P}, {PP} %in_w_slot, align 4")
+            t.appendLine("  %out_r = load {P}, {PP} %out_r_slot, align 4")
+            t.appendLine("  %out_w = load {P}, {PP} %out_w_slot, align 4")
+            t.appendLine("  %err_r = load {P}, {PP} %err_r_slot, align 4")
+            t.appendLine("  %err_w = load {P}, {PP} %err_w_slot, align 4")
+            t.appendLine("  %ig_s1 = call {WCC}i32 @SetHandleInformation({P} %in_w, i32 1, i32 0)")
+            t.appendLine("  %ig_s2 = call {WCC}i32 @SetHandleInformation({P} %out_r, i32 1, i32 0)")
+            t.appendLine("  %ig_s3 = call {WCC}i32 @SetHandleInformation({P} %err_r, i32 1, i32 0)")
+            t.appendStr("  %si = call {P} @__sibe_alloc(i64 ")
+            t.appendStr(siSize)
+            t.appendLine(")")
+            t.appendLine("  br label %zero_si")
+            t.appendLine("zero_si:")
+            t.appendLine("  %zi = phi i64 [ 0, %init_pipes ], [ %zni, %zero_si ]")
+            t.appendLine("  %zp = getelementptr inbounds i8, {P} %si, i64 %zi")
+            t.appendLine("  store i8 0, {P} %zp, align 1")
+            t.appendLine("  %zni = add i64 %zi, 1")
+            t.appendStr("  %zmore = icmp ult i64 %zni, ")
+            t.appendLine(siSize)
+            t.appendLine("  br i1 %zmore, label %zero_si, label %launch")
+            t.appendLine("launch:")
+            t.appendStr("  %si_flags_p = getelementptr inbounds i8, {P} %si, i64 ")
+            t.appendLine(siFlagsOff)
+            t.appendStr("  %si_in_p = getelementptr inbounds i8, {P} %si, i64 ")
+            t.appendLine(siInOff)
+            t.appendStr("  %si_out_p = getelementptr inbounds i8, {P} %si, i64 ")
+            t.appendLine(siOutOff)
+            t.appendStr("  %si_err_p = getelementptr inbounds i8, {P} %si, i64 ")
+            t.appendLine(siErrOff)
+            if opaque {
+                t.appendStr("  store i32 ")
+                t.appendStr(siSize)
+                t.appendLine(", ptr %si, align 4")
+                t.appendLine("  store i32 256, ptr %si_flags_p, align 4")
+                t.appendLine("  store ptr %in_r, ptr %si_in_p, align 4")
+                t.appendLine("  store ptr %out_w, ptr %si_out_p, align 4")
+                t.appendLine("  store ptr %err_w, ptr %si_err_p, align 4")
+            } else {
+                t.appendLine("  %si32 = bitcast {P} %si to {P32}")
+                t.appendStr("  store i32 ")
+                t.appendStr(siSize)
+                t.appendLine(", {P32} %si32, align 4")
+                t.appendLine("  %sf32 = bitcast {P} %si_flags_p to {P32}")
+                t.appendLine("  store i32 256, {P32} %sf32, align 4")
+                t.appendLine("  %si_in_pp = bitcast {P} %si_in_p to {PP}")
+                t.appendLine("  store {P} %in_r, {PP} %si_in_pp, align 4")
+                t.appendLine("  %si_out_pp = bitcast {P} %si_out_p to {PP}")
+                t.appendLine("  store {P} %out_w, {PP} %si_out_pp, align 4")
+                t.appendLine("  %si_err_pp = bitcast {P} %si_err_p to {PP}")
+                t.appendLine("  store {P} %err_w, {PP} %si_err_pp, align 4")
+            }
+            t.appendLine("  %pi = call {P} @__sibe_alloc(i64 24)")
+            t.appendLine("  %ok = call {WCC}i32 @CreateProcessA({P} null, {P} %cmd, {P} null, {P} null, i32 1, i32 0, {P} null, {P} null, {P} %si, {P} %pi)")
+            t.appendLine("  %ig_c1 = call {WCC}i32 @CloseHandle({P} %in_r)")
+            t.appendLine("  %ig_c2 = call {WCC}i32 @CloseHandle({P} %out_w)")
+            t.appendLine("  %ig_c3 = call {WCC}i32 @CloseHandle({P} %err_w)")
+            t.appendLine("  %created = icmp ne i32 %ok, 0")
+            t.appendLine("  br i1 %created, label %write_in_loop, label %fail_close")
+            t.appendLine("write_in_loop:")
+            t.appendLine("  %wo = phi i64 [ 0, %launch ], [ %nwo, %write_step ]")
+            t.appendLine("  %wmore = icmp ult i64 %wo, %in_len")
+            t.appendLine("  br i1 %wmore, label %write_step, label %close_in")
+            t.appendLine("write_step:")
+            t.appendLine("  %wrem = sub i64 %in_len, %wo")
+            t.appendLine("  %w32 = trunc i64 %wrem to i32")
+            t.appendLine("  %wsrc = getelementptr inbounds i8, {P} %in_data, i64 %wo")
+            t.appendLine("  %wwr = alloca i32, align 4")
+            t.appendLine("  store i32 0, {P32} %wwr, align 4")
+            t.appendLine("  %wok = call {WCC}i32 @WriteFile({P} %in_w, {P} %wsrc, i32 %w32, {P32} %wwr, {P} null)")
+            t.appendLine("  %wg = load i32, {P32} %wwr, align 4")
+            t.appendLine("  %wok_b = icmp ne i32 %wok, 0")
+            t.appendLine("  %wg_b = icmp ugt i32 %wg, 0")
+            t.appendLine("  %wcont = and i1 %wok_b, %wg_b")
+            t.appendLine("  %wg64 = zext i32 %wg to i64")
+            t.appendLine("  %nwo = add i64 %wo, %wg64")
+            t.appendLine("  br i1 %wcont, label %write_in_loop, label %close_in")
+            t.appendLine("close_in:")
+            t.appendLine("  %ig_cin = call {WCC}i32 @CloseHandle({P} %in_w)")
+            t.appendLine("  %out_u = call i64 @__sibe_win_read_all({P} %out_r)")
+            t.appendLine("  store i64 %out_u, {P64} %out_stdout, align 8")
+            t.appendLine("  %ig_cout = call {WCC}i32 @CloseHandle({P} %out_r)")
+            t.appendLine("  %err_u = call i64 @__sibe_win_read_all({P} %err_r)")
+            t.appendLine("  store i64 %err_u, {P64} %out_stderr, align 8")
+            t.appendLine("  %ig_cerr = call {WCC}i32 @CloseHandle({P} %err_r)")
+            if opaque {
+                t.appendLine("  %hproc = load {P}, {PP} %pi, align 4")
+                t.appendStr("  %hthr_p = getelementptr inbounds i8, {P} %pi, i64 ")
+                t.appendLine(hThrOff)
+                t.appendLine("  %hthr = load {P}, {PP} %hthr_p, align 4")
+            } else {
+                t.appendLine("  %pi_ptr = bitcast {P} %pi to {PP}")
+                t.appendLine("  %hproc = load {P}, {PP} %pi_ptr, align 4")
+                t.appendStr("  %hthr_p = getelementptr inbounds i8, {P} %pi, i64 ")
+                t.appendLine(hThrOff)
+                t.appendLine("  %hthr_pp = bitcast {P} %hthr_p to {PP}")
+                t.appendLine("  %hthr = load {P}, {PP} %hthr_pp, align 4")
+            }
+            t.appendLine("  %ig1 = call {WCC}i32 @WaitForSingleObject({P} %hproc, i32 -1)")
+            t.appendLine("  %code = alloca i32, align 4")
+            t.appendLine("  store i32 -1, {P32} %code, align 4")
+            t.appendLine("  %ig2 = call {WCC}i32 @GetExitCodeProcess({P} %hproc, {P32} %code)")
+            t.appendLine("  %ig3 = call {WCC}i32 @CloseHandle({P} %hproc)")
+            t.appendLine("  %ig4 = call {WCC}i32 @CloseHandle({P} %hthr)")
+            t.appendLine("  %rc = load i32, {P32} %code, align 4")
+            t.appendLine("  ret i32 %rc")
+            t.appendLine("fail_close:")
+            t.appendLine("  %ig_f1 = call {WCC}i32 @CloseHandle({P} %in_w)")
+            t.appendLine("  %ig_f2 = call {WCC}i32 @CloseHandle({P} %out_r)")
+            t.appendLine("  %ig_f3 = call {WCC}i32 @CloseHandle({P} %err_r)")
+            t.appendLine("  ret i32 -1")
+            t.appendLine("}")
+            t.appendLine("")
+            appendSubstEx(b, t.toString(), p, p32, p64, pp, ppp, "", wcc)
+            return b.toString()
+        }
+
+        p32Arr := if opaque : "ptr" ?: "[2 x i32]*"
+        let pipeCode: string = ""
+        let dupFn: string = ""
+        let writeFdAsm: string = ""
+        let readFdAsm: string = ""
+        let closeFdAsm: string = ""
+        let forkAsm: string = ""
+        let execAsm: string = ""
+        let waitAsm: string = ""
+
+        if tgt.os == "darwin" {
+            if tgt.arch == "arm64" {
+                pipeCode = "%pr_in = call { i64, i64 } asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Amov x0, #-1\\0Amov x1, #-1\\0A1:\", \"={x0},={x1},{x16},~{memory}\"(i64 42)\n  %in_r = extractvalue { i64, i64 } %pr_in, 0\n  %in_w = extractvalue { i64, i64 } %pr_in, 1\n  %pr_out = call { i64, i64 } asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Amov x0, #-1\\0Amov x1, #-1\\0A1:\", \"={x0},={x1},{x16},~{memory}\"(i64 42)\n  %out_r = extractvalue { i64, i64 } %pr_out, 0\n  %out_w = extractvalue { i64, i64 } %pr_out, 1\n  %pr_err = call { i64, i64 } asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Amov x0, #-1\\0Amov x1, #-1\\0A1:\", \"={x0},={x1},{x16},~{memory}\"(i64 42)\n  %err_r = extractvalue { i64, i64 } %pr_err, 0\n  %err_w = extractvalue { i64, i64 } %pr_err, 1"
+                dupFn = "define internal void @__sibe_posix_dup2(i64 %oldfd, i64 %newfd) nounwind {\nentry:\n  %same = icmp eq i64 %oldfd, %newfd\n  br i1 %same, label %done, label %do_dup\ndo_dup:\n  %ig = call i64 asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0A1:\", \"={x0},{x16},{x0},{x1},~{memory}\"(i64 90, i64 %oldfd, i64 %newfd)\n  br label %done\ndone:\n  ret void\n}"
+                writeFdAsm = "call i64 asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0A1:\", \"={x0},{x16},{x0},{x1},{x2},~{memory}\"(i64 4, i64 %wfd, {P} %wsrc, i64 %wrem)"
+                readFdAsm = "call i64 asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0A1:\", \"={x0},{x16},{x0},{x1},{x2},~{memory}\"(i64 3, i64 %fd, {P} %dst, i64 %avail1)"
+                closeFdAsm = "call i64 asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0A1:\", \"={x0},{x16},{x0},~{memory}\"(i64 6, i64 %cfd)"
+                forkAsm = "%pid = call i64 asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0Ab 2f\\0A1:\\0Acbz x1, 2f\\0Amov x0, #0\\0A2:\", \"={x0},{x16},~{x1},~{memory}\"(i64 2)"
+                execAsm = "%ig_ex = call i64 asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0A1:\", \"={x0},{x16},{x0},{x1},{x2},~{memory}\"(i64 59, {P} %exe, {P64} %argv, {P} %use_env)"
+                waitAsm = "%wr_pair = call { i64, i64 } asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0A1:\", \"={x0},={x1},{x16},{x0},{x1},{x2},{x3},~{memory}\"(i64 7, i64 %pid, {P32} %status, i64 0, i64 0)\n  %wr = extractvalue { i64, i64 } %wr_pair, 0"
+            } else {
+                pipeCode = "%pr_in = call { i64, i64 } asm sideeffect \"syscall\\0Ajnc 1f\\0Amov $$-1, %rax\\0Amov $$-1, %rdx\\0A1:\", \"={rax},={rdx},{rax},~{rcx},~{r11},~{memory}\"(i64 33554474)\n  %in_r = extractvalue { i64, i64 } %pr_in, 0\n  %in_w = extractvalue { i64, i64 } %pr_in, 1\n  %pr_out = call { i64, i64 } asm sideeffect \"syscall\\0Ajnc 1f\\0Amov $$-1, %rax\\0Amov $$-1, %rdx\\0A1:\", \"={rax},={rdx},{rax},~{rcx},~{r11},~{memory}\"(i64 33554474)\n  %out_r = extractvalue { i64, i64 } %pr_out, 0\n  %out_w = extractvalue { i64, i64 } %pr_out, 1\n  %pr_err = call { i64, i64 } asm sideeffect \"syscall\\0Ajnc 1f\\0Amov $$-1, %rax\\0Amov $$-1, %rdx\\0A1:\", \"={rax},={rdx},{rax},~{rcx},~{r11},~{memory}\"(i64 33554474)\n  %err_r = extractvalue { i64, i64 } %pr_err, 0\n  %err_w = extractvalue { i64, i64 } %pr_err, 1"
+                dupFn = "define internal void @__sibe_posix_dup2(i64 %oldfd, i64 %newfd) nounwind {\nentry:\n  %same = icmp eq i64 %oldfd, %newfd\n  br i1 %same, label %done, label %do_dup\ndo_dup:\n  %ig = call i64 asm sideeffect \"syscall\\0Ajnc 1f\\0Aneg %rax\\0A1:\", \"={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{memory}\"(i64 33554522, i64 %oldfd, i64 %newfd)\n  br label %done\ndone:\n  ret void\n}"
+                writeFdAsm = "call i64 asm sideeffect \"syscall\\0Ajnc 1f\\0Aneg %rax\\0A1:\", \"={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}\"(i64 33554436, i64 %wfd, {P} %wsrc, i64 %wrem)"
+                readFdAsm = "call i64 asm sideeffect \"syscall\\0Ajnc 1f\\0Aneg %rax\\0A1:\", \"={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}\"(i64 33554435, i64 %fd, {P} %dst, i64 %avail1)"
+                closeFdAsm = "call i64 asm sideeffect \"syscall\\0Ajnc 1f\\0Aneg %rax\\0A1:\", \"={rax},{rax},{rdi},~{rcx},~{r11},~{memory}\"(i64 33554438, i64 %cfd)"
+                forkAsm = "%pid = call i64 asm sideeffect \"syscall\\0Ajnc 1f\\0Aneg %rax\\0Ajmp 2f\\0A1:\\0Atest %rdx, %rdx\\0Ajz 2f\\0Axor %rax, %rax\\0A2:\", \"={rax},{rax},~{rcx},~{rdx},~{r11},~{memory}\"(i64 33554434)"
+                execAsm = "%ig_ex = call i64 asm sideeffect \"syscall\\0Ajnc 1f\\0Aneg %rax\\0A1:\", \"={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}\"(i64 33554491, {P} %exe, {P64} %argv, {P} %use_env)"
+                waitAsm = "%wr = call i64 asm sideeffect \"syscall\\0Ajnc 1f\\0Aneg %rax\\0A1:\", \"={rax},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{memory}\"(i64 33554439, i64 %pid, {P32} %status, i64 0, i64 0)"
+            }
+        } else {
+            pb := arena_list.newArenaBuf(arena, 1024)
+            pb.appendLine("%fds_in = alloca [2 x i32], align 4")
+            pb.appendLine("  %fds_out = alloca [2 x i32], align 4")
+            pb.appendLine("  %fds_err = alloca [2 x i32], align 4")
+            if tgt.arch == "arm64" {
+                pb.appendStr("  %pr1 = call i64 asm sideeffect \"svc #0\", \"={x0},{x8},{x0},{x1},~{memory}\"(i64 59, ")
+                pb.appendStr(p32Arr)
+                pb.appendLine(" %fds_in, i64 0)")
+                pb.appendStr("  %pr2 = call i64 asm sideeffect \"svc #0\", \"={x0},{x8},{x0},{x1},~{memory}\"(i64 59, ")
+                pb.appendStr(p32Arr)
+                pb.appendLine(" %fds_out, i64 0)")
+                pb.appendStr("  %pr3 = call i64 asm sideeffect \"svc #0\", \"={x0},{x8},{x0},{x1},~{memory}\"(i64 59, ")
+                pb.appendStr(p32Arr)
+                pb.appendLine(" %fds_err, i64 0)")
+            } else if tgt.arch == "x86" {
+                pb.appendStr("  %pr1 = call i32 asm sideeffect \"int $$0x80\", \"={eax},{eax},{ebx},~{memory}\"(i32 42, ")
+                pb.appendStr(p32Arr)
+                pb.appendLine(" %fds_in)")
+                pb.appendStr("  %pr2 = call i32 asm sideeffect \"int $$0x80\", \"={eax},{eax},{ebx},~{memory}\"(i32 42, ")
+                pb.appendStr(p32Arr)
+                pb.appendLine(" %fds_out)")
+                pb.appendStr("  %pr3 = call i32 asm sideeffect \"int $$0x80\", \"={eax},{eax},{ebx},~{memory}\"(i32 42, ")
+                pb.appendStr(p32Arr)
+                pb.appendLine(" %fds_err)")
+            } else {
+                pb.appendStr("  %pr1 = call i64 asm sideeffect \"syscall\", \"={rax},{rax},{rdi},~{rcx},~{r11},~{memory}\"(i64 22, ")
+                pb.appendStr(p32Arr)
+                pb.appendLine(" %fds_in)")
+                pb.appendStr("  %pr2 = call i64 asm sideeffect \"syscall\", \"={rax},{rax},{rdi},~{rcx},~{r11},~{memory}\"(i64 22, ")
+                pb.appendStr(p32Arr)
+                pb.appendLine(" %fds_out)")
+                pb.appendStr("  %pr3 = call i64 asm sideeffect \"syscall\", \"={rax},{rax},{rdi},~{rcx},~{r11},~{memory}\"(i64 22, ")
+                pb.appendStr(p32Arr)
+                pb.appendLine(" %fds_err)")
+            }
+            pb.appendStr("  %in_r32p = getelementptr inbounds [2 x i32], ")
+            pb.appendStr(p32Arr)
+            pb.appendLine(" %fds_in, i32 0, i32 0")
+            pb.appendStr("  %in_w32p = getelementptr inbounds [2 x i32], ")
+            pb.appendStr(p32Arr)
+            pb.appendLine(" %fds_in, i32 0, i32 1")
+            pb.appendStr("  %out_r32p = getelementptr inbounds [2 x i32], ")
+            pb.appendStr(p32Arr)
+            pb.appendLine(" %fds_out, i32 0, i32 0")
+            pb.appendStr("  %out_w32p = getelementptr inbounds [2 x i32], ")
+            pb.appendStr(p32Arr)
+            pb.appendLine(" %fds_out, i32 0, i32 1")
+            pb.appendStr("  %err_r32p = getelementptr inbounds [2 x i32], ")
+            pb.appendStr(p32Arr)
+            pb.appendLine(" %fds_err, i32 0, i32 0")
+            pb.appendStr("  %err_w32p = getelementptr inbounds [2 x i32], ")
+            pb.appendStr(p32Arr)
+            pb.appendLine(" %fds_err, i32 0, i32 1")
+            pb.appendLine("  %in_r32 = load i32, {P32} %in_r32p, align 4")
+            pb.appendLine("  %in_w32 = load i32, {P32} %in_w32p, align 4")
+            pb.appendLine("  %out_r32 = load i32, {P32} %out_r32p, align 4")
+            pb.appendLine("  %out_w32 = load i32, {P32} %out_w32p, align 4")
+            pb.appendLine("  %err_r32 = load i32, {P32} %err_r32p, align 4")
+            pb.appendLine("  %err_w32 = load i32, {P32} %err_w32p, align 4")
+            pb.appendLine("  %in_r = sext i32 %in_r32 to i64")
+            pb.appendLine("  %in_w = sext i32 %in_w32 to i64")
+            pb.appendLine("  %out_r = sext i32 %out_r32 to i64")
+            pb.appendLine("  %out_w = sext i32 %out_w32 to i64")
+            pb.appendLine("  %err_r = sext i32 %err_r32 to i64")
+            pb.appendStr("  %err_w = sext i32 %err_w32 to i64")
+            pipeCode = pb.toString()
+
+            if tgt.arch == "arm64" {
+                dupFn = "define internal void @__sibe_posix_dup2(i64 %oldfd, i64 %newfd) nounwind {\nentry:\n  %same = icmp eq i64 %oldfd, %newfd\n  br i1 %same, label %done, label %do_dup\ndo_dup:\n  %ig = call i64 asm sideeffect \"svc #0\", \"={x0},{x8},{x0},{x1},{x2},~{memory}\"(i64 24, i64 %oldfd, i64 %newfd, i64 0)\n  br label %done\ndone:\n  ret void\n}"
+                writeFdAsm = "call i64 asm sideeffect \"svc #0\", \"={x0},{x8},{x0},{x1},{x2},~{memory}\"(i64 64, i64 %wfd, {P} %wsrc, i64 %wrem)"
+                readFdAsm = "call i64 asm sideeffect \"svc #0\", \"={x0},{x8},{x0},{x1},{x2},~{memory}\"(i64 63, i64 %fd, {P} %dst, i64 %avail1)"
+                closeFdAsm = "call i64 asm sideeffect \"svc #0\", \"={x0},{x8},{x0},~{memory}\"(i64 57, i64 %cfd)"
+                forkAsm = "%pid = call i64 asm sideeffect \"svc #0\", \"={x0},{x8},{x0},{x1},{x2},{x3},{x4},~{memory}\"(i64 220, i64 17, i64 0, i64 0, i64 0, i64 0)"
+                execAsm = "%ig_ex = call i64 asm sideeffect \"svc #0\", \"={x0},{x8},{x0},{x1},{x2},~{memory}\"(i64 221, {P} %exe, {P64} %argv, {P} %use_env)"
+                waitAsm = "%wr = call i64 asm sideeffect \"svc #0\", \"={x0},{x8},{x0},{x1},{x2},{x3},~{memory}\"(i64 260, i64 %pid, {P32} %status, i64 0, i64 0)"
+            } else if tgt.arch == "x86" {
+                dupFn = "define internal void @__sibe_posix_dup2(i64 %oldfd, i64 %newfd) nounwind {\nentry:\n  %same = icmp eq i64 %oldfd, %newfd\n  br i1 %same, label %done, label %do_dup\ndo_dup:\n  %o32 = trunc i64 %oldfd to i32\n  %n32 = trunc i64 %newfd to i32\n  %ig = call i32 asm sideeffect \"int $$0x80\", \"={eax},{eax},{ebx},{ecx},~{memory}\"(i32 63, i32 %o32, i32 %n32)\n  br label %done\ndone:\n  ret void\n}"
+                writeFdAsm = "call i32 asm sideeffect \"int $$0x80\", \"={eax},{eax},{ebx},{ecx},{edx},~{memory}\"(i32 4, i32 %wfd32, {P} %wsrc, i32 %wrem32)"
+                readFdAsm = "call i32 asm sideeffect \"int $$0x80\", \"={eax},{eax},{ebx},{ecx},{edx},~{memory}\"(i32 3, i32 %fd32, {P} %dst, i32 %avail32)"
+                closeFdAsm = "call i32 asm sideeffect \"int $$0x80\", \"={eax},{eax},{ebx},~{memory}\"(i32 6, i32 %cfd32)"
+                forkAsm = "%pid32 = call i32 asm sideeffect \"int $$0x80\", \"={eax},{eax},~{memory}\"(i32 2)\n  %pid = sext i32 %pid32 to i64"
+                execAsm = "%argv32 = call {P} @__sibe_pack_argv32({P64} %argv)\n  %ig_ex = call i32 asm sideeffect \"int $$0x80\", \"={eax},{eax},{ebx},{ecx},{edx},~{memory}\"(i32 11, {P} %exe, {P} %argv32, {P} %use_env)"
+                waitAsm = "%pid32_w = trunc i64 %pid to i32\n  %wr32 = call i32 asm sideeffect \"int $$0x80\", \"={eax},{eax},{ebx},{ecx},{edx},{esi},~{memory}\"(i32 114, i32 %pid32_w, {P32} %status, i32 0, i32 0)\n  %wr = sext i32 %wr32 to i64"
+            } else {
+                dupFn = "define internal void @__sibe_posix_dup2(i64 %oldfd, i64 %newfd) nounwind {\nentry:\n  %same = icmp eq i64 %oldfd, %newfd\n  br i1 %same, label %done, label %do_dup\ndo_dup:\n  %ig = call i64 asm sideeffect \"syscall\", \"={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{memory}\"(i64 33, i64 %oldfd, i64 %newfd)\n  br label %done\ndone:\n  ret void\n}"
+                writeFdAsm = "call i64 asm sideeffect \"syscall\", \"={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}\"(i64 1, i64 %wfd, {P} %wsrc, i64 %wrem)"
+                readFdAsm = "call i64 asm sideeffect \"syscall\", \"={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}\"(i64 0, i64 %fd, {P} %dst, i64 %avail1)"
+                closeFdAsm = "call i64 asm sideeffect \"syscall\", \"={rax},{rax},{rdi},~{rcx},~{r11},~{memory}\"(i64 3, i64 %cfd)"
+                forkAsm = "%pid = call i64 asm sideeffect \"syscall\", \"={rax},{rax},~{rcx},~{r11},~{memory}\"(i64 57)"
+                execAsm = "%ig_ex = call i64 asm sideeffect \"syscall\", \"={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}\"(i64 59, {P} %exe, {P64} %argv, {P} %use_env)"
+                waitAsm = "%wr = call i64 asm sideeffect \"syscall\", \"={rax},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{memory}\"(i64 61, i64 %pid, {P32} %status, i64 0, i64 0)"
+            }
+        }
+
+        t := arena_list.newArenaBuf(arena, 4096)
+        t.appendLine(dupFn)
+        t.appendLine("")
+        t.appendLine("define internal void @__sibe_posix_close(i64 %cfd) nounwind {")
+        t.appendLine("entry:")
+        if tgt.arch == "x86" {
+            t.appendLine("  %cfd32 = trunc i64 %cfd to i32")
+            t.appendStr("  %ig = ")
+            t.appendLine(closeFdAsm)
+        } else {
+            t.appendStr("  %ig = ")
+            t.appendLine(closeFdAsm)
+        }
+        t.appendLine("  ret void")
+        t.appendLine("}")
+        t.appendLine("")
+        t.appendLine("define internal void @__sibe_posix_close_gt2(i64 %cfd) nounwind {")
+        t.appendLine("entry:")
+        t.appendLine("  %gt = icmp sgt i64 %cfd, 2")
+        t.appendLine("  br i1 %gt, label %do_c, label %done")
+        t.appendLine("do_c:")
+        t.appendLine("  call void @__sibe_posix_close(i64 %cfd)")
+        t.appendLine("  br label %done")
+        t.appendLine("done:")
+        t.appendLine("  ret void")
+        t.appendLine("}")
+        t.appendLine("")
+        t.appendLine("define internal i64 @__sibe_posix_read_all(i64 %fd) nounwind {")
+        t.appendLine("entry:")
+        t.appendLine("  %cap = alloca i64, align 8")
+        t.appendLine("  %len = alloca i64, align 8")
+        t.appendLine("  %buf = alloca {P}, align 8")
+        t.appendLine("  store i64 4096, {P64} %cap, align 8")
+        t.appendLine("  store i64 0, {P64} %len, align 8")
+        t.appendLine("  %init = call {P} @__sibe_alloc(i64 4096)")
+        t.appendLine("  store {P} %init, {PP} %buf, align 8")
+        t.appendLine("  br label %loop")
+        t.appendLine("loop:")
+        t.appendLine("  %cur_len = load i64, {P64} %len, align 8")
+        t.appendLine("  %cur_cap = load i64, {P64} %cap, align 8")
+        t.appendLine("  %need = add i64 %cur_len, 256")
+        t.appendLine("  %grow = icmp uge i64 %need, %cur_cap")
+        t.appendLine("  br i1 %grow, label %do_grow, label %do_read")
+        t.appendLine("do_grow:")
+        t.appendLine("  %cap_over = icmp ugt i64 %cur_cap, 4611686018427387903")
+        t.appendLine("  br i1 %cap_over, label %done, label %grow_alloc")
+        t.appendLine("grow_alloc:")
+        t.appendLine("  %ncap = mul i64 %cur_cap, 2")
+        t.appendLine("  %nbuf = call {P} @__sibe_alloc(i64 %ncap)")
+        t.appendLine("  %nb_null = icmp eq {P} %nbuf, null")
+        t.appendLine("  br i1 %nb_null, label %done, label %grow_ok")
+        t.appendLine("grow_ok:")
+        t.appendLine("  %obuf = load {P}, {PP} %buf, align 8")
+        t.appendLine("  %has_d = icmp ugt i64 %cur_len, 0")
+        t.appendLine("  br i1 %has_d, label %cp_old, label %set_new")
+        t.appendLine("cp_old:")
+        t.appendLine("  call void @__sibe_memcpy({P} %nbuf, {P} %obuf, i64 %cur_len)")
+        t.appendLine("  br label %set_new")
+        t.appendLine("set_new:")
+        t.appendLine("  store {P} %nbuf, {PP} %buf, align 8")
+        t.appendLine("  store i64 %ncap, {P64} %cap, align 8")
+        t.appendLine("  br label %do_read")
+        t.appendLine("do_read:")
+        t.appendLine("  %l2 = load i64, {P64} %len, align 8")
+        t.appendLine("  %c2 = load i64, {P64} %cap, align 8")
+        t.appendLine("  %b2 = load {P}, {PP} %buf, align 8")
+        t.appendLine("  %avail = sub i64 %c2, %l2")
+        t.appendLine("  %avail1 = sub i64 %avail, 1")
+        t.appendLine("  %dst = getelementptr inbounds i8, {P} %b2, i64 %l2")
+        if tgt.arch == "x86" {
+            t.appendLine("  %fd32 = trunc i64 %fd to i32")
+            t.appendLine("  %avail32 = trunc i64 %avail1 to i32")
+            t.appendStr("  %nr32 = ")
+            t.appendLine(readFdAsm)
+            t.appendLine("  %nr = sext i32 %nr32 to i64")
+        } else {
+            t.appendStr("  %nr = ")
+            t.appendLine(readFdAsm)
+        }
+        t.appendLine("  %more = icmp sgt i64 %nr, 0")
+        t.appendLine("  br i1 %more, label %adv, label %done")
+        t.appendLine("adv:")
+        t.appendLine("  %nl = add i64 %l2, %nr")
+        t.appendLine("  store i64 %nl, {P64} %len, align 8")
+        t.appendLine("  br label %loop")
+        t.appendLine("done:")
+        t.appendLine("  %fl = load i64, {P64} %len, align 8")
+        t.appendLine("  %fb = load {P}, {PP} %buf, align 8")
+        t.appendLine("  %nul = getelementptr inbounds i8, {P} %fb, i64 %fl")
+        t.appendLine("  store i8 0, {P} %nul, align 1")
+        t.appendLine("  %ret_u = ptrtoint {P} %fb to i64")
+        t.appendLine("  ret i64 %ret_u")
+        t.appendLine("}")
+        t.appendLine("")
+        t.appendLine("define internal i32 @__sibe_sys_exec_io({P} %exe, {P64} %argv, {P64} %envp, {P} %in_data, i64 %in_len, {P64} %out_stdout, {P64} %out_stderr) nounwind {")
+        t.appendLine("entry:")
+        t.appendLine("  store i64 0, {P64} %out_stdout, align 8")
+        t.appendLine("  store i64 0, {P64} %out_stderr, align 8")
+        t.appendLine("  %env_null = icmp eq {P64} %envp, null")
+        t.appendLine("  %def_env = load {PP}, {PPP} @__sibe_g_envp, align 8")
+        if opaque {
+            t.appendLine("  %use_env = select i1 %env_null, ptr %def_env, ptr %envp")
+        } else {
+            t.appendLine("  %def_raw = bitcast {PP} %def_env to {P}")
+            t.appendLine("  %arg_raw = bitcast {P64} %envp to {P}")
+            t.appendLine("  %use_env = select i1 %env_null, {P} %def_raw, {P} %arg_raw")
+        }
+        t.appendStr("  ")
+        t.appendLine(pipeCode)
+        t.appendStr("  ")
+        t.appendLine(forkAsm)
+        t.appendLine("  %is_err = icmp slt i64 %pid, 0")
+        t.appendLine("  br i1 %is_err, label %fail_bb, label %check_child")
+        t.appendLine("check_child:")
+        t.appendLine("  %is_child = icmp eq i64 %pid, 0")
+        t.appendLine("  br i1 %is_child, label %child_bb, label %parent_bb")
+        t.appendLine("child_bb:")
+        t.appendLine("  call void @__sibe_posix_dup2(i64 %in_r, i64 0)")
+        t.appendLine("  call void @__sibe_posix_dup2(i64 %out_w, i64 1)")
+        t.appendLine("  call void @__sibe_posix_dup2(i64 %err_w, i64 2)")
+        t.appendLine("  call void @__sibe_posix_close_gt2(i64 %in_r)")
+        t.appendLine("  call void @__sibe_posix_close_gt2(i64 %in_w)")
+        t.appendLine("  call void @__sibe_posix_close_gt2(i64 %out_r)")
+        t.appendLine("  call void @__sibe_posix_close_gt2(i64 %out_w)")
+        t.appendLine("  call void @__sibe_posix_close_gt2(i64 %err_r)")
+        t.appendLine("  call void @__sibe_posix_close_gt2(i64 %err_w)")
+        t.appendStr("  ")
+        t.appendLine(execAsm)
+        t.appendLine("  call void @__sibe_sys_exit(i32 127)")
+        t.appendLine("  unreachable")
+        t.appendLine("parent_bb:")
+        t.appendLine("  call void @__sibe_posix_close(i64 %in_r)")
+        t.appendLine("  call void @__sibe_posix_close(i64 %out_w)")
+        t.appendLine("  call void @__sibe_posix_close(i64 %err_w)")
+        t.appendLine("  br label %write_loop")
+        t.appendLine("write_loop:")
+        t.appendLine("  %wo = phi i64 [ 0, %parent_bb ], [ %nwo, %write_step ]")
+        t.appendLine("  %wmore = icmp ult i64 %wo, %in_len")
+        t.appendLine("  br i1 %wmore, label %write_step, label %close_in")
+        t.appendLine("write_step:")
+        t.appendLine("  %wfd = add i64 %in_w, 0")
+        t.appendLine("  %wrem = sub i64 %in_len, %wo")
+        t.appendLine("  %wsrc = getelementptr inbounds i8, {P} %in_data, i64 %wo")
+        if tgt.arch == "x86" {
+            t.appendLine("  %wfd32 = trunc i64 %wfd to i32")
+            t.appendLine("  %wrem32 = trunc i64 %wrem to i32")
+            t.appendStr("  %nw32 = ")
+            t.appendLine(writeFdAsm)
+            t.appendLine("  %nw = sext i32 %nw32 to i64")
+        } else {
+            t.appendStr("  %nw = ")
+            t.appendLine(writeFdAsm)
+        }
+        t.appendLine("  %wcont = icmp sgt i64 %nw, 0")
+        t.appendLine("  %nwo = add i64 %wo, %nw")
+        t.appendLine("  br i1 %wcont, label %write_loop, label %close_in")
+        t.appendLine("close_in:")
+        t.appendLine("  call void @__sibe_posix_close(i64 %in_w)")
+        t.appendLine("  %out_u = call i64 @__sibe_posix_read_all(i64 %out_r)")
+        t.appendLine("  store i64 %out_u, {P64} %out_stdout, align 8")
+        t.appendLine("  call void @__sibe_posix_close(i64 %out_r)")
+        t.appendLine("  %err_u = call i64 @__sibe_posix_read_all(i64 %err_r)")
+        t.appendLine("  store i64 %err_u, {P64} %out_stderr, align 8")
+        t.appendLine("  call void @__sibe_posix_close(i64 %err_r)")
+        t.appendLine("  %status = alloca i32, align 4")
+        t.appendLine("  store i32 0, {P32} %status, align 4")
+        t.appendStr("  ")
+        t.appendLine(waitAsm)
+        t.appendLine("  %wbad = icmp slt i64 %wr, 0")
+        t.appendLine("  br i1 %wbad, label %fail_bb, label %decode_bb")
+        t.appendLine("decode_bb:")
+        t.appendLine("  %st = load i32, {P32} %status, align 4")
+        t.appendLine("  %sig = and i32 %st, 127")
+        t.appendLine("  %normal = icmp eq i32 %sig, 0")
+        t.appendLine("  %sh = lshr i32 %st, 8")
+        t.appendLine("  %ex = and i32 %sh, 255")
+        t.appendLine("  %sig_rc = add i32 %sig, 128")
+        t.appendLine("  %rc = select i1 %normal, i32 %ex, i32 %sig_rc")
+        t.appendLine("  ret i32 %rc")
+        t.appendLine("fail_bb:")
+        t.appendLine("  ret i32 -1")
+        t.appendLine("}")
+        t.appendLine("")
+        appendSubst(b, t.toString(), p, p32, p64, pp, ppp, "")
+        b.toString()
+    }
+}

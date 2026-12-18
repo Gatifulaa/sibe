@@ -1,0 +1,33 @@
+import {
+    std/bytes
+    std/mem
+    frontend/ast
+    frontend/diag
+    frontend/lexer
+    frontend/parser
+}
+
+@test
+func test_frontend_comments_and_ternary_parse() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    src := "/* block\n   comment */\nfunc pick(flag: bool) i32 {//attached\n    if flag : 10 ?: 20\n}\n"
+    prog := parser.parseProgram(a, src, "ternary.sib")
+    assertEq(prog.errors.len(), usize(0))
+    assertEq(prog.funcs.len(), usize(1))
+    fn := prog.funcs.get(0) as *ast.FuncDecl
+    assertEq(fn.name, "pick")
+    a.destroy()
+}
+
+@test
+func test_frontend_diag_snippet_formatting() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    src := "func f() {\n    bad_call()\n}\n"
+    out := diag.formatError(a, "sample.sib", "E0109", "resolution", 2, 5, src, "undefined function", "not found", "define bad_call")
+    assert(bytes.strContains(out, "sample.sib:2:5: error[E0109] (resolution): undefined function"), "header mismatch")
+    assert(bytes.strContains(out, "bad_call()"), "source line snippet missing")
+    assert(bytes.strContains(out, "maybe try: define bad_call"), "help hint missing")
+    a.destroy()
+}

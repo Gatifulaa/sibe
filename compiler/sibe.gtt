@@ -1,0 +1,12 @@
+@app
+name: sibe
+description: The Sibe Programming Language Compiler
+version: 0.1.0
+syntax: 2026
+entry: src/main.sib
+authors: Aaron
+license: MIT
+homepage: https://sibe-pages.dev
+
+@deps
+LLVM: static

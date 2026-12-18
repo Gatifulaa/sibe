@@ -1,0 +1,289 @@
+import {
+    std/bytes
+    std/mem
+    support/arena_list
+    frontend/ast
+}
+
+pub {
+    const KIND_UNKNOWN: i32 = 0
+    const KIND_VOID: i32 = 1
+    const KIND_NEVER: i32 = 2
+    const KIND_NULL: i32 = 3
+    const KIND_BOOL: i32 = 4
+    const KIND_INT: i32 = 5
+    const KIND_FLOAT: i32 = 6
+    const KIND_STRING: i32 = 7
+    const KIND_POINTER: i32 = 8
+    const KIND_ARRAY: i32 = 9
+    const KIND_STRUCT: i32 = 10
+    const KIND_ENUM: i32 = 11
+    const KIND_OPTIONAL: i32 = 12
+    const KIND_RANGE: i32 = 13
+    const KIND_PACKAGE: i32 = 14
+    const KIND_FUNC: i32 = 15
+
+    struct Type {
+        pub kind: i32,
+        pub name: string,
+        pub bits: i32,
+        pub signed: bool,
+        pub isSize: bool,
+        pub untyped: bool,
+        pub elem: ?*Type,
+        pub params: ?*arena_list.ArenaList,
+        pub size: i64,
+        pub pkg: string
+    }
+
+    func makePrimType(a: *mem.Arena, kind: i32, name: string, bits: i32, signed: bool, isSize: bool, untyped: bool) *Type {
+        t := arena_list.arenaAllocZeroed(a, sizeof(Type)) as *Type
+        t.kind = kind
+        t.name = name
+        t.bits = bits
+        t.signed = signed
+        t.isSize = isSize
+        t.untyped = untyped
+        t
+    }
+
+    func makeCompositeType(a: *mem.Arena, kind: i32, name: string, pkg: string, elem: ?*Type, size: i64) *Type {
+        t := arena_list.arenaAllocZeroed(a, sizeof(Type)) as *Type
+        t.kind = kind
+        t.name = name
+        t.pkg = pkg
+        t.elem = elem
+        t.size = size
+        t
+    }
+
+    func typeString(a: *mem.Arena, tOpt: ?*Type) string {
+        if tOpt == null {
+            return "unknown"
+        }
+        let t: *Type = tOpt
+        if t.kind == KIND_OPTIONAL {
+            return arena_list.arenaConcat(a, "?", typeString(a, t.elem))
+        }
+        if t.kind == KIND_POINTER {
+            return arena_list.arenaConcat(a, "*", typeString(a, t.elem))
+        }
+        if t.kind == KIND_ARRAY {
+            b := arena_list.newArenaBuf(a, 32)
+            b.push('[')
+            b.appendStr(typeString(a, t.elem))
+            b.appendStr("; ")
+            b.appendI64(t.size)
+            b.push(']')
+            return b.toString()
+        }
+        if t.kind == KIND_RANGE {
+            b := arena_list.newArenaBuf(a, 32)
+            b.appendStr("range<")
+            b.appendStr(typeString(a, t.elem))
+            b.push('>')
+            return b.toString()
+        }
+        if t.kind == KIND_FUNC {
+            b := arena_list.newArenaBuf(a, 64)
+            b.appendStr("func(")
+            if t.params != null {
+                ps := t.params as *arena_list.ArenaList
+                let pi: usize = 0
+                while pi < ps.len() {
+                    if pi > 0 { b.appendStr(", ") }
+                    b.appendStr(typeString(a, ps.get(pi) as *Type))
+                    pi = pi + 1
+                }
+            }
+            b.push(')')
+            if t.elem != null {
+                let ret: *Type = t.elem
+                if ret.kind != KIND_VOID {
+                    b.push(' ')
+                    b.appendStr(typeString(a, ret))
+                }
+            }
+            return b.toString()
+        }
+        if (t.kind == KIND_STRUCT || t.kind == KIND_ENUM) && bytes.strLen(t.pkg) > 0 {
+            b := arena_list.newArenaBuf(a, 32)
+            b.appendStr(t.pkg)
+            b.push('.')
+            b.appendStr(t.name)
+            return b.toString()
+        }
+        t.name
+    }
+
+    func wrapOptional(a: *mem.Arena, tOpt: ?*Type) *Type {
+        if tOpt == null {
+            return makePrimType(a, KIND_UNKNOWN, "unknown", 0, false, false, false)
+        }
+        let t: *Type = tOpt
+        if t.kind == KIND_OPTIONAL {
+            return t
+        }
+        makeCompositeType(a, KIND_OPTIONAL, arena_list.arenaConcat(a, "?", typeString(a, t)), "", t, 0)
+    }
+
+    func unwrapOptional(tOpt: ?*Type) ?*Type {
+        if tOpt == null {
+            return null
+        }
+        let t: *Type = tOpt
+        if t.kind == KIND_OPTIONAL {
+            return t.elem
+        }
+        t
+    }
+
+    func makePtrType(a: *mem.Arena, elem: *Type) *Type {
+        makeCompositeType(a, KIND_POINTER, arena_list.arenaConcat(a, "*", typeString(a, elem)), "", elem, 0)
+    }
+
+    func makeArrayType(a: *mem.Arena, elem: *Type, sz: i64) *Type {
+        t := makeCompositeType(a, KIND_ARRAY, "", "", elem, sz)
+        t.name = typeString(a, t)
+        t
+    }
+
+    func makeFuncType(a: *mem.Arena, params: *arena_list.ArenaList, ret: *Type) *Type {
+        t := makeCompositeType(a, KIND_FUNC, "func", "", ret, 0)
+        t.params = params
+        t.name = typeString(a, t)
+        t
+    }
+
+    func typeByteSize(tOpt: ?*Type) i64 {
+        if tOpt == null { return 0 }
+        let t: *Type = tOpt
+        if t.kind == KIND_VOID || t.kind == KIND_NEVER || t.kind == KIND_UNKNOWN { return 0 }
+        if t.kind == KIND_BOOL { return 1 }
+        if t.kind == KIND_INT || t.kind == KIND_FLOAT {
+            if t.bits > 0 { return i64(t.bits / 8) }
+            return 4
+        }
+        if t.kind == KIND_STRING || t.kind == KIND_POINTER || t.kind == KIND_NULL { return 8 }
+        if t.kind == KIND_FUNC { return 16 }
+        if t.kind == KIND_ARRAY {
+            if t.elem == null || t.size <= 0 { return 0 }
+            esz := typeByteSize(t.elem)
+            return t.size * esz
+        }
+        if t.kind == KIND_OPTIONAL {
+            if t.elem == null { return 0 }
+            let el: *Type = t.elem
+            if el.kind == KIND_STRING || el.kind == KIND_POINTER { return 8 }
+            return 1 + typeByteSize(el)
+        }
+        if t.kind == KIND_RANGE {
+            return 2 * typeByteSize(t.elem)
+        }
+        8
+    }
+
+    func isNumeric(tOpt: ?*Type) bool {
+        if tOpt == null { return false }
+        let t: *Type = tOpt
+        t.kind == KIND_INT || t.kind == KIND_FLOAT
+    }
+
+    func isCopyType(tOpt: ?*Type) bool {
+        if tOpt == null { return true }
+        let t: *Type = tOpt
+        if t.kind == KIND_OPTIONAL { return isCopyType(t.elem) }
+        if t.kind == KIND_STRUCT || t.kind == KIND_ENUM || t.kind == KIND_ARRAY { return false }
+        true
+    }
+
+    func typesEqual(aOpt: ?*Type, bOpt: ?*Type) bool {
+        if aOpt == null || bOpt == null { return false }
+        let a: *Type = aOpt
+        let b: *Type = bOpt
+        if a.kind != b.kind { return false }
+        if a.kind == KIND_INT {
+            return a.bits == b.bits && a.signed == b.signed && a.isSize == b.isSize
+        }
+        if a.kind == KIND_FLOAT {
+            return a.bits == b.bits
+        }
+        if a.kind == KIND_OPTIONAL || a.kind == KIND_POINTER || a.kind == KIND_RANGE {
+            return typesEqual(a.elem, b.elem)
+        }
+        if a.kind == KIND_ARRAY {
+            return a.size == b.size && typesEqual(a.elem, b.elem)
+        }
+        if a.kind == KIND_FUNC {
+            pa := a.params
+            pb := b.params
+            let na: usize = if pa != null : (pa as *arena_list.ArenaList).len() ?: 0
+            let nb: usize = if pb != null : (pb as *arena_list.ArenaList).len() ?: 0
+            if na != nb { return false }
+            if pa != null && pb != null {
+                let la: *arena_list.ArenaList = pa
+                let lb: *arena_list.ArenaList = pb
+                let i: usize = 0
+                while i < na {
+                    if !typesEqual(la.get(i) as *Type, lb.get(i) as *Type) { return false }
+                    i = i + 1
+                }
+            }
+            return typesEqual(a.elem, b.elem)
+        }
+        if a.kind == KIND_STRUCT || a.kind == KIND_ENUM {
+            if bytes.strLen(a.pkg) > 0 && bytes.strLen(b.pkg) > 0 {
+                return a.pkg == b.pkg && a.name == b.name
+            }
+            return a.name == b.name
+        }
+        true
+    }
+
+    func areTypesCompatible(targetOpt: ?*Type, valOpt: ?*Type) bool {
+        if targetOpt == null || valOpt == null { return false }
+        let target: *Type = targetOpt
+        let val: *Type = valOpt
+        if target.kind == KIND_UNKNOWN || val.kind == KIND_UNKNOWN { return true }
+        if val.kind == KIND_NEVER { return true }
+        if typesEqual(target, val) { return true }
+        if val.kind == KIND_INT && val.untyped && target.kind == KIND_INT { return true }
+        if val.kind == KIND_FLOAT && val.untyped && target.kind == KIND_FLOAT { return true }
+        if target.kind == KIND_OPTIONAL {
+            if val.kind == KIND_NULL { return true }
+            if val.kind == KIND_OPTIONAL {
+                return areTypesCompatible(target.elem, val.elem)
+            }
+            return areTypesCompatible(target.elem, val)
+        }
+        if target.kind == KIND_POINTER && val.kind == KIND_POINTER {
+            return areTypesCompatible(target.elem, val.elem)
+        }
+        if target.kind == KIND_ARRAY && val.kind == KIND_ARRAY {
+            return target.size == val.size && areTypesCompatible(target.elem, val.elem)
+        }
+        false
+    }
+
+    func primitiveByName(a: *mem.Arena, name: string) ?*Type {
+        if name == "void" { return makePrimType(a, KIND_VOID, "void", 0, false, false, false) }
+        if name == "null" { return makePrimType(a, KIND_NULL, "null", 0, false, false, false) }
+        if name == "bool" { return makePrimType(a, KIND_BOOL, "bool", 8, false, false, false) }
+        if name == "string" { return makePrimType(a, KIND_STRING, "string", 64, false, false, false) }
+        if name == "i8" { return makePrimType(a, KIND_INT, "i8", 8, true, false, false) }
+        if name == "i16" { return makePrimType(a, KIND_INT, "i16", 16, true, false, false) }
+        if name == "i32" { return makePrimType(a, KIND_INT, "i32", 32, true, false, false) }
+        if name == "i64" { return makePrimType(a, KIND_INT, "i64", 64, true, false, false) }
+        if name == "i128" { return makePrimType(a, KIND_INT, "i128", 128, true, false, false) }
+        if name == "isize" { return makePrimType(a, KIND_INT, "isize", 64, true, true, false) }
+        if name == "u8" { return makePrimType(a, KIND_INT, "u8", 8, false, false, false) }
+        if name == "u16" { return makePrimType(a, KIND_INT, "u16", 16, false, false, false) }
+        if name == "u32" { return makePrimType(a, KIND_INT, "u32", 32, false, false, false) }
+        if name == "u64" { return makePrimType(a, KIND_INT, "u64", 64, false, false, false) }
+        if name == "u128" { return makePrimType(a, KIND_INT, "u128", 128, false, false, false) }
+        if name == "usize" { return makePrimType(a, KIND_INT, "usize", 64, false, true, false) }
+        if name == "f32" { return makePrimType(a, KIND_FLOAT, "f32", 32, false, false, false) }
+        if name == "f64" { return makePrimType(a, KIND_FLOAT, "f64", 64, false, false, false) }
+        null
+    }
+}

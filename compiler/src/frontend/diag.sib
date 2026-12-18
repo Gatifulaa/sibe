@@ -1,0 +1,317 @@
+import {
+    std/bytes
+    std/mem
+    std/os
+    support/arena_list
+}
+
+func isIdentChar(ch: u8) bool {
+    (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_'
+}
+
+pub {
+    func formatLevel(a: *mem.Arena, level: string, filename: string, code: string, category: string, line: usize, col: usize, source: string, msg: string, spanMsg: string, help: string) string {
+        let lvl: string = if bytes.strLen(level) == 0 : "error" ?: level
+        let fn: string = if bytes.strLen(filename) == 0 : "<input>" ?: filename
+        let ln: usize = if line < 1 : usize(1) ?: line
+        let cl: usize = if col < 1 : usize(1) ?: col
+
+        b := arena_list.newArenaBuf(a, 256)
+        b.appendStr(fn)
+        b.push(':')
+        b.appendU64(u64(ln))
+        b.push(':')
+        b.appendU64(u64(cl))
+        b.appendStr(": ")
+        b.appendStr(lvl)
+        if bytes.strLen(code) > 0 {
+            b.push('[')
+            b.appendStr(code)
+            b.push(']')
+            if bytes.strLen(category) > 0 {
+                b.appendStr(" (")
+                b.appendStr(category)
+                b.push(')')
+            }
+        }
+        b.appendStr(": ")
+        b.appendStr(msg)
+
+        slen := bytes.strLen(source)
+        if slen > 0 {
+            // Find the raw line `ln` (1-based)
+            let curLine: usize = 1
+            let pos: usize = 0
+            let lineStart: usize = 0
+            let found: bool = false
+            while pos <= slen {
+                if curLine == ln {
+                    lineStart = pos
+                    found = true
+                    break
+                }
+                if pos == slen { break }
+                if bytes.strByteAt(source, pos) == '\n' {
+                    curLine = curLine + 1
+                }
+                pos = pos + 1
+            }
+
+            if found {
+                let lineEnd: usize = lineStart
+                while lineEnd < slen && bytes.strByteAt(source, lineEnd) != '\n' {
+                    lineEnd = lineEnd + 1
+                }
+                if lineEnd > lineStart && bytes.strByteAt(source, lineEnd - 1) == '\r' {
+                    lineEnd = lineEnd - 1
+                }
+                rawLen := lineEnd - lineStart
+
+                // Format line number and padding
+                numBuf := arena_list.newArenaBuf(a, 16)
+                numBuf.appendU64(u64(ln))
+                numStr := numBuf.toString()
+                numDigits := bytes.strLen(numStr)
+
+                b.push('\n')
+                b.push(' ')
+                b.appendStr(numStr)
+                b.appendStr(" | ")
+                b.appendSlice(source, lineStart, lineEnd)
+                b.push('\n')
+                b.push(' ')
+                let pi: usize = 0
+                while pi < numDigits {
+                    b.push(' ')
+                    pi = pi + 1
+                }
+                b.appendStr(" | ")
+
+                let ci: usize = 0
+                limit := cl - 1
+                while ci < limit && ci < rawLen {
+                    ch := bytes.strByteAt(source, lineStart + ci)
+                    if ch == '\t' {
+                        b.push('\t')
+                    } else {
+                        b.push(' ')
+                    }
+                    ci = ci + 1
+                }
+
+                let tokLen: usize = 1
+                if limit < rawLen && isIdentChar(bytes.strByteAt(source, lineStart + limit)) {
+                    tokLen = 0
+                    let ti: usize = limit
+                    while ti < rawLen && isIdentChar(bytes.strByteAt(source, lineStart + ti)) {
+                        tokLen = tokLen + 1
+                        ti = ti + 1
+                    }
+                }
+                if tokLen < 1 { tokLen = 1 }
+                let ui: usize = 0
+                while ui < tokLen {
+                    b.push('^')
+                    ui = ui + 1
+                }
+                if bytes.strLen(spanMsg) > 0 {
+                    b.push(' ')
+                    b.appendStr(spanMsg)
+                }
+            }
+        }
+
+        if bytes.strLen(help) > 0 {
+            b.appendStr("\n  maybe try: ")
+            b.appendStr(help)
+        }
+
+        b.toString()
+    }
+
+    func shouldUseColor() bool {
+        if os.getenv("NO_COLOR") != null { return false }
+        fc := os.getenv("FORCE_COLOR")
+        if fc != null { return true }
+        sc := os.getenv("SIBE_COLOR")
+        if sc != null {
+            let s: string = sc
+            if s == "1" || s == "true" { return true }
+            if s == "0" || s == "false" { return false }
+        }
+        if os.isWindows() {
+            if os.getenv("WT_SESSION") != null || os.getenv("TERM_PROGRAM") != null || os.getenv("ConEmuANSI") != null || os.getenv("TERM") != null {
+                return true
+            }
+            return false
+        }
+        termOpt := os.getenv("TERM")
+        if termOpt != null {
+            let t: string = termOpt
+            if t == "dumb" { return false }
+        }
+        true
+    }
+
+    func formatLevelStyled(a: *mem.Arena, level: string, filename: string, code: string, category: string, line: usize, col: usize, source: string, msg: string, spanMsg: string, help: string) string {
+        useColor := shouldUseColor()
+        let lvl: string = if bytes.strLen(level) == 0 : "error" ?: level
+        let fn: string = if bytes.strLen(filename) == 0 : "<input>" ?: filename
+        let ln: usize = if line < 1 : usize(1) ?: line
+        let cl: usize = if col < 1 : usize(1) ?: col
+
+        cReset := if useColor : "\x1b[0m" ?: ""
+        cBold := if useColor : "\x1b[1m" ?: ""
+        cLvl := if !useColor : "" ?: (if lvl == "warning" : "\x1b[1;33m" ?: "\x1b[1;31m")
+        cBlue := if useColor : "\x1b[1;34m" ?: ""
+        cCyan := if useColor : "\x1b[1;36m" ?: ""
+
+        b := arena_list.newArenaBuf(a, 320)
+        b.appendStr(cLvl)
+        b.appendStr(lvl)
+        if bytes.strLen(code) > 0 {
+            b.push('[')
+            b.appendStr(code)
+            b.push(']')
+        }
+        b.appendStr(cReset)
+        b.appendStr(cBold)
+        b.appendStr(": ")
+        b.appendStr(msg)
+        b.appendStr(cReset)
+
+        b.push('\n')
+        b.appendStr("  ")
+        b.appendStr(cBlue)
+        b.appendStr("--> ")
+        b.appendStr(cReset)
+        b.appendStr(fn)
+        b.push(':')
+        b.appendU64(u64(ln))
+        b.push(':')
+        b.appendU64(u64(cl))
+
+        slen := bytes.strLen(source)
+        if slen > 0 {
+            let curLine: usize = 1
+            let pos: usize = 0
+            let lineStart: usize = 0
+            let found: bool = false
+            while pos <= slen {
+                if curLine == ln {
+                    lineStart = pos
+                    found = true
+                    break
+                }
+                if pos == slen { break }
+                if bytes.strByteAt(source, pos) == '\n' {
+                    curLine = curLine + 1
+                }
+                pos = pos + 1
+            }
+
+            if found {
+                let lineEnd: usize = lineStart
+                while lineEnd < slen && bytes.strByteAt(source, lineEnd) != '\n' {
+                    lineEnd = lineEnd + 1
+                }
+                if lineEnd > lineStart && bytes.strByteAt(source, lineEnd - 1) == '\r' {
+                    lineEnd = lineEnd - 1
+                }
+                rawLen := lineEnd - lineStart
+
+                numBuf := arena_list.newArenaBuf(a, 16)
+                numBuf.appendU64(u64(ln))
+                numStr := numBuf.toString()
+                numDigits := bytes.strLen(numStr)
+
+                b.push('\n')
+                b.appendStr(cBlue)
+                b.push(' ')
+                let pi0: usize = 0
+                while pi0 < numDigits {
+                    b.push(' ')
+                    pi0 = pi0 + 1
+                }
+                b.appendStr(" |")
+                b.appendStr(cReset)
+
+                b.push('\n')
+                b.appendStr(cBlue)
+                b.push(' ')
+                b.appendStr(numStr)
+                b.appendStr(" | ")
+                b.appendStr(cReset)
+                b.appendSlice(source, lineStart, lineEnd)
+
+                b.push('\n')
+                b.appendStr(cBlue)
+                b.push(' ')
+                let pi: usize = 0
+                while pi < numDigits {
+                    b.push(' ')
+                    pi = pi + 1
+                }
+                b.appendStr(" | ")
+                b.appendStr(cReset)
+
+                let ci: usize = 0
+                limit := cl - 1
+                while ci < limit && ci < rawLen {
+                    ch := bytes.strByteAt(source, lineStart + ci)
+                    if ch == '\t' { b.push('\t') } else { b.push(' ') }
+                    ci = ci + 1
+                }
+
+                let tokLen: usize = 1
+                if limit < rawLen && isIdentChar(bytes.strByteAt(source, lineStart + limit)) {
+                    tokLen = 0
+                    let ti: usize = limit
+                    while ti < rawLen && isIdentChar(bytes.strByteAt(source, lineStart + ti)) {
+                        tokLen = tokLen + 1
+                        ti = ti + 1
+                    }
+                }
+                if tokLen < 1 { tokLen = 1 }
+                b.appendStr(cLvl)
+                let ui: usize = 0
+                while ui < tokLen {
+                    b.push('^')
+                    ui = ui + 1
+                }
+                if bytes.strLen(spanMsg) > 0 {
+                    b.push(' ')
+                    b.appendStr(spanMsg)
+                }
+                b.appendStr(cReset)
+            }
+        }
+
+        if bytes.strLen(help) > 0 {
+            b.push('\n')
+            b.appendStr("   ")
+            b.appendStr(cCyan)
+            b.appendStr("help: ")
+            b.appendStr(cReset)
+            b.appendStr(help)
+        }
+
+        b.toString()
+    }
+
+    func formatStyledError(a: *mem.Arena, filename: string, code: string, category: string, line: usize, col: usize, source: string, msg: string, spanMsg: string, help: string) string {
+        formatLevelStyled(a, "error", filename, code, category, line, col, source, msg, spanMsg, help)
+    }
+
+    func formatStyledWarning(a: *mem.Arena, filename: string, code: string, category: string, line: usize, col: usize, source: string, msg: string, spanMsg: string, help: string) string {
+        formatLevelStyled(a, "warning", filename, code, category, line, col, source, msg, spanMsg, help)
+    }
+
+    func formatError(a: *mem.Arena, filename: string, code: string, category: string, line: usize, col: usize, source: string, msg: string, spanMsg: string, help: string) string {
+        formatLevel(a, "error", filename, code, category, line, col, source, msg, spanMsg, help)
+    }
+
+    func formatWarning(a: *mem.Arena, filename: string, code: string, category: string, line: usize, col: usize, source: string, msg: string, spanMsg: string, help: string) string {
+        formatLevel(a, "warning", filename, code, category, line, col, source, msg, spanMsg, help)
+    }
+}

@@ -1,0 +1,679 @@
+func maxListElems(elemSize: usize) usize {
+    // Cap allocations safely across 32-bit and 64-bit targets without multiply overflow.
+    maxBytes := if sizeof(usize) <= 4 : usize(1073741824) ?: usize(4611686018427387904)
+    if elemSize <= 1 {
+        return maxBytes
+    }
+    maxBytes / elemSize
+}
+
+func allocListBuf(elems: usize, elemSize: usize, ctx: string) *u8 {
+    limit := maxListElems(elemSize)
+    if elems > limit : panic("{}: capacity {} exceeds limit {}", ctx, elems, limit)
+    bytesNeeded := if elems == 0 : elemSize ?: elems * elemSize
+    p := __alloc(bytesNeeded)
+    if __ptr_to_usize(p) == 0 : panic("{}: out of memory", ctx)
+    p
+}
+
+func growListCap(curCap: usize, elemSize: usize, ctx: string) usize {
+    limit := maxListElems(elemSize)
+    if curCap >= limit : panic("{}: capacity overflow", ctx)
+    if curCap == 0 {
+        return 8
+    }
+    if curCap > limit / 2 {
+        return limit
+    }
+    curCap * 2
+}
+
+pub {
+    struct PtrList {
+        items: *usize,
+        len: usize,
+        cap: usize
+    }
+
+    func ptrListWithCap(cap: usize) PtrList {
+        initial := if cap < 8 : usize(8) ?: cap
+        raw := allocListBuf(initial, sizeof(usize), "list.ptrListWithCap")
+        PtrList{items: __cast_ptr_usize(raw), len: 0, cap: initial}
+    }
+
+    func newPtrList() PtrList {
+        ptrListWithCap(8)
+    }
+}
+
+impl PtrList {
+    func grow(l: *PtrList) {
+        newCap := growListCap(l.cap, sizeof(usize), "PtrList.grow")
+        newRaw := allocListBuf(newCap, sizeof(usize), "PtrList.grow")
+        if l.len > 0 {
+            __memcpy(newRaw, l.items as *u8, l.len * sizeof(usize))
+        }
+        l.items = __cast_ptr_usize(newRaw)
+        l.cap = newCap
+    }
+}
+
+pub impl PtrList {
+    func push(l: *PtrList, item: *u8) {
+        if l.len >= l.cap {
+            l.grow()
+        }
+        l.items[l.len] = __ptr_to_usize(item)
+        l.len = l.len + 1
+    }
+
+    func get(l: *PtrList, idx: usize) *u8 {
+        if idx >= l.len : panic("PtrList.get: index {} out of bounds (len={})", idx, l.len)
+        __usize_to_ptr(l.items[idx])
+    }
+
+    func set(l: *PtrList, idx: usize, item: *u8) {
+        if idx >= l.len : panic("PtrList.set: index {} out of bounds (len={})", idx, l.len)
+        l.items[idx] = __ptr_to_usize(item)
+    }
+
+    func pop(l: *PtrList) ?*u8 {
+        if l.len == 0 {
+            return null
+        }
+        l.len = l.len - 1
+        __usize_to_ptr(l.items[l.len])
+    }
+
+    func last(l: *PtrList) ?*u8 {
+        if l.len == 0 {
+            return null
+        }
+        __usize_to_ptr(l.items[l.len - 1])
+    }
+
+    func indexOf(l: *PtrList, item: *u8) isize {
+        target := __ptr_to_usize(item)
+        let i: usize = 0
+        while i < l.len {
+            if l.items[i] == target {
+                return isize(i)
+            }
+            i = i + 1
+        }
+        -1
+    }
+
+    func contains(l: *PtrList, item: *u8) bool {
+        l.indexOf(item) >= 0
+    }
+
+    func insert(l: *PtrList, idx: usize, item: *u8) {
+        if idx > l.len : panic("PtrList.insert: index {} out of bounds (len={})", idx, l.len)
+        if l.len >= l.cap {
+            l.grow()
+        }
+        let i: usize = l.len
+        while i > idx {
+            l.items[i] = l.items[i - 1]
+            i = i - 1
+        }
+        l.items[idx] = __ptr_to_usize(item)
+        l.len = l.len + 1
+    }
+
+    func removeAt(l: *PtrList, idx: usize) *u8 {
+        if idx >= l.len : panic("PtrList.removeAt: index {} out of bounds (len={})", idx, l.len)
+        removed := __usize_to_ptr(l.items[idx])
+        let i: usize = idx
+        while i + 1 < l.len {
+            l.items[i] = l.items[i + 1]
+            i = i + 1
+        }
+        l.len = l.len - 1
+        removed
+    }
+
+    func clone(l: *PtrList) PtrList {
+        c := if l.cap < 8 : usize(8) ?: l.cap
+        raw := allocListBuf(c, sizeof(usize), "PtrList.clone")
+        if l.len > 0 {
+            __memcpy(raw, l.items as *u8, l.len * sizeof(usize))
+        }
+        PtrList{items: __cast_ptr_usize(raw), len: l.len, cap: c}
+    }
+
+    func len(l: *PtrList) usize {
+        l.len
+    }
+
+    func isEmpty(l: *PtrList) bool {
+        l.len == 0
+    }
+
+    func clear(l: *PtrList) {
+        l.len = 0
+    }
+}
+
+pub {
+    struct StrList {
+        inner: PtrList
+    }
+
+    func strListWithCap(cap: usize) StrList {
+        StrList{inner: ptrListWithCap(cap)}
+    }
+
+    func newStrList() StrList {
+        StrList{inner: newPtrList()}
+    }
+}
+
+pub impl StrList {
+    func push(l: *StrList, s: string) {
+        l.inner.push(__str_to_ptr(s))
+    }
+
+    func get(l: *StrList, idx: usize) string {
+        __ptr_to_str(l.inner.get(idx))
+    }
+
+    func set(l: *StrList, idx: usize, s: string) {
+        l.inner.set(idx, __str_to_ptr(s))
+    }
+
+    func pop(l: *StrList) ?string {
+        p := l.inner.pop()
+        if p == null {
+            return null
+        }
+        __ptr_to_str(p)
+    }
+
+    func last(l: *StrList) ?string {
+        p := l.inner.last()
+        if p == null {
+            return null
+        }
+        __ptr_to_str(p)
+    }
+
+    func indexOf(l: *StrList, s: string) isize {
+        let i: usize = 0
+        n := l.inner.len()
+        while i < n {
+            if l.get(i) == s {
+                return isize(i)
+            }
+            i = i + 1
+        }
+        -1
+    }
+
+    func contains(l: *StrList, s: string) bool {
+        l.indexOf(s) >= 0
+    }
+
+    func insert(l: *StrList, idx: usize, s: string) {
+        l.inner.insert(idx, __str_to_ptr(s))
+    }
+
+    func removeAt(l: *StrList, idx: usize) string {
+        __ptr_to_str(l.inner.removeAt(idx))
+    }
+
+    func clone(l: *StrList) StrList {
+        StrList{inner: l.inner.clone()}
+    }
+
+    func len(l: *StrList) usize {
+        l.inner.len()
+    }
+
+    func isEmpty(l: *StrList) bool {
+        l.inner.isEmpty()
+    }
+
+    func clear(l: *StrList) {
+        l.inner.clear()
+    }
+
+    func join(l: *StrList, sep: string) string {
+        n := l.inner.len()
+        if n == 0 {
+            return ""
+        }
+        sepLen := __str_len(sep)
+        let total: usize = 0
+        let i: usize = 0
+        maxCap := maxListElems(1)
+        while i < n {
+            itemLen := __str_len(l.get(i))
+            if itemLen >= maxCap || total > maxCap - itemLen : panic("StrList.join: total length overflow")
+            total = total + itemLen
+            if i > 0 {
+                if sepLen >= maxCap || total > maxCap - sepLen : panic("StrList.join: total length overflow")
+                total = total + sepLen
+            }
+            i = i + 1
+        }
+        if total >= maxCap : panic("StrList.join: length overflow")
+        out := __alloc(total + 1)
+        if __ptr_to_usize(out) == 0 : panic("StrList.join: out of memory")
+        sepPtr := __str_to_ptr(sep)
+        let off: usize = 0
+        i = 0
+        while i < n {
+            if i > 0 && sepLen > 0 {
+                __memcpy(__ptr_add(out, off), sepPtr, sepLen)
+                off = off + sepLen
+            }
+            item := l.get(i)
+            itemLen := __str_len(item)
+            if itemLen > 0 {
+                __memcpy(__ptr_add(out, off), __str_to_ptr(item), itemLen)
+                off = off + itemLen
+            }
+            i = i + 1
+        }
+        out[total] = '\0'
+        __ptr_to_str(out)
+    }
+}
+
+pub {
+    struct I64List {
+        items: *i64,
+        len: usize,
+        cap: usize
+    }
+
+    func i64ListWithCap(cap: usize) I64List {
+        initial := if cap < 8 : usize(8) ?: cap
+        raw := allocListBuf(initial, 8, "list.i64ListWithCap")
+        I64List{items: __cast_ptr_i64(raw), len: 0, cap: initial}
+    }
+
+    func newI64List() I64List {
+        i64ListWithCap(8)
+    }
+}
+
+impl I64List {
+    func grow(l: *I64List) {
+        newCap := growListCap(l.cap, 8, "I64List.grow")
+        newRaw := allocListBuf(newCap, 8, "I64List.grow")
+        if l.len > 0 {
+            __memcpy(newRaw, l.items as *u8, l.len * 8)
+        }
+        l.items = __cast_ptr_i64(newRaw)
+        l.cap = newCap
+    }
+}
+
+pub impl I64List {
+    func push(l: *I64List, v: i64) {
+        if l.len >= l.cap {
+            l.grow()
+        }
+        l.items[l.len] = v
+        l.len = l.len + 1
+    }
+
+    func get(l: *I64List, idx: usize) i64 {
+        if idx >= l.len : panic("I64List.get: index {} out of bounds (len={})", idx, l.len)
+        l.items[idx]
+    }
+
+    func set(l: *I64List, idx: usize, v: i64) {
+        if idx >= l.len : panic("I64List.set: index {} out of bounds (len={})", idx, l.len)
+        l.items[idx] = v
+    }
+
+    func pop(l: *I64List) ?i64 {
+        if l.len == 0 {
+            return null
+        }
+        l.len = l.len - 1
+        l.items[l.len]
+    }
+
+    func last(l: *I64List) ?i64 {
+        if l.len == 0 {
+            return null
+        }
+        l.items[l.len - 1]
+    }
+
+    func indexOf(l: *I64List, v: i64) isize {
+        let i: usize = 0
+        while i < l.len {
+            if l.items[i] == v {
+                return isize(i)
+            }
+            i = i + 1
+        }
+        -1
+    }
+
+    func contains(l: *I64List, v: i64) bool {
+        l.indexOf(v) >= 0
+    }
+
+    func insert(l: *I64List, idx: usize, v: i64) {
+        if idx > l.len : panic("I64List.insert: index {} out of bounds (len={})", idx, l.len)
+        if l.len >= l.cap {
+            l.grow()
+        }
+        let i: usize = l.len
+        while i > idx {
+            l.items[i] = l.items[i - 1]
+            i = i - 1
+        }
+        l.items[idx] = v
+        l.len = l.len + 1
+    }
+
+    func removeAt(l: *I64List, idx: usize) i64 {
+        if idx >= l.len : panic("I64List.removeAt: index {} out of bounds (len={})", idx, l.len)
+        removed := l.items[idx]
+        let i: usize = idx
+        while i + 1 < l.len {
+            l.items[i] = l.items[i + 1]
+            i = i + 1
+        }
+        l.len = l.len - 1
+        removed
+    }
+
+    func clone(l: *I64List) I64List {
+        c := if l.cap < 8 : usize(8) ?: l.cap
+        raw := allocListBuf(c, 8, "I64List.clone")
+        if l.len > 0 {
+            __memcpy(raw, l.items as *u8, l.len * 8)
+        }
+        I64List{items: __cast_ptr_i64(raw), len: l.len, cap: c}
+    }
+
+    func len(l: *I64List) usize {
+        l.len
+    }
+
+    func isEmpty(l: *I64List) bool {
+        l.len == 0
+    }
+
+    func clear(l: *I64List) {
+        l.len = 0
+    }
+}
+
+pub {
+    struct U8List {
+        items: *u8,
+        len: usize,
+        cap: usize
+    }
+
+    func u8ListWithCap(cap: usize) U8List {
+        initial := if cap < 16 : usize(16) ?: cap
+        raw := allocListBuf(initial, 1, "list.u8ListWithCap")
+        U8List{items: raw, len: 0, cap: initial}
+    }
+
+    func newU8List() U8List {
+        u8ListWithCap(16)
+    }
+}
+
+impl U8List {
+    func grow(l: *U8List) {
+        newCap := growListCap(l.cap, 1, "U8List.grow")
+        newRaw := allocListBuf(newCap, 1, "U8List.grow")
+        if l.len > 0 {
+            __memcpy(newRaw, l.items, l.len)
+        }
+        l.items = newRaw
+        l.cap = newCap
+    }
+}
+
+pub impl U8List {
+    func push(l: *U8List, v: u8) {
+        if l.len >= l.cap {
+            l.grow()
+        }
+        l.items[l.len] = v
+        l.len = l.len + 1
+    }
+
+    func get(l: *U8List, idx: usize) u8 {
+        if idx >= l.len : panic("U8List.get: index {} out of bounds (len={})", idx, l.len)
+        l.items[idx]
+    }
+
+    func set(l: *U8List, idx: usize, v: u8) {
+        if idx >= l.len : panic("U8List.set: index {} out of bounds (len={})", idx, l.len)
+        l.items[idx] = v
+    }
+
+    func pop(l: *U8List) ?u8 {
+        if l.len == 0 {
+            return null
+        }
+        l.len = l.len - 1
+        l.items[l.len]
+    }
+
+    func last(l: *U8List) ?u8 {
+        if l.len == 0 {
+            return null
+        }
+        l.items[l.len - 1]
+    }
+
+    func indexOf(l: *U8List, v: u8) isize {
+        let i: usize = 0
+        while i < l.len {
+            if l.items[i] == v {
+                return isize(i)
+            }
+            i = i + 1
+        }
+        -1
+    }
+
+    func contains(l: *U8List, v: u8) bool {
+        l.indexOf(v) >= 0
+    }
+
+    func insert(l: *U8List, idx: usize, v: u8) {
+        if idx > l.len : panic("U8List.insert: index {} out of bounds (len={})", idx, l.len)
+        if l.len >= l.cap {
+            l.grow()
+        }
+        let i: usize = l.len
+        while i > idx {
+            l.items[i] = l.items[i - 1]
+            i = i - 1
+        }
+        l.items[idx] = v
+        l.len = l.len + 1
+    }
+
+    func removeAt(l: *U8List, idx: usize) u8 {
+        if idx >= l.len : panic("U8List.removeAt: index {} out of bounds (len={})", idx, l.len)
+        removed := l.items[idx]
+        let i: usize = idx
+        while i + 1 < l.len {
+            l.items[i] = l.items[i + 1]
+            i = i + 1
+        }
+        l.len = l.len - 1
+        removed
+    }
+
+    func clone(l: *U8List) U8List {
+        c := if l.cap < 16 : usize(16) ?: l.cap
+        raw := allocListBuf(c, 1, "U8List.clone")
+        if l.len > 0 {
+            __memcpy(raw, l.items, l.len)
+        }
+        U8List{items: raw, len: l.len, cap: c}
+    }
+
+    func dataPtr(l: *U8List) *u8 {
+        l.items
+    }
+
+    func toString(l: *U8List) string {
+        limit := maxListElems(1)
+        if l.len >= limit : panic("U8List.toString: length overflow")
+        out := allocListBuf(l.len + 1, 1, "U8List.toString")
+        if l.len > 0 {
+            __memcpy(out, l.items, l.len)
+        }
+        out[l.len] = '\0'
+        __ptr_to_str(out)
+    }
+
+    func len(l: *U8List) usize {
+        l.len
+    }
+
+    func isEmpty(l: *U8List) bool {
+        l.len == 0
+    }
+
+    func clear(l: *U8List) {
+        l.len = 0
+    }
+}
+
+pub {
+    struct UsizeList {
+        items: *usize,
+        len: usize,
+        cap: usize
+    }
+
+    func usizeListWithCap(cap: usize) UsizeList {
+        initial := if cap < 8 : usize(8) ?: cap
+        raw := allocListBuf(initial, sizeof(usize), "list.usizeListWithCap")
+        UsizeList{items: __cast_ptr_usize(raw), len: 0, cap: initial}
+    }
+
+    func newUsizeList() UsizeList {
+        usizeListWithCap(8)
+    }
+}
+
+impl UsizeList {
+    func grow(l: *UsizeList) {
+        newCap := growListCap(l.cap, sizeof(usize), "UsizeList.grow")
+        newRaw := allocListBuf(newCap, sizeof(usize), "UsizeList.grow")
+        if l.len > 0 {
+            __memcpy(newRaw, l.items as *u8, l.len * sizeof(usize))
+        }
+        l.items = __cast_ptr_usize(newRaw)
+        l.cap = newCap
+    }
+}
+
+pub impl UsizeList {
+    func push(l: *UsizeList, v: usize) {
+        if l.len >= l.cap {
+            l.grow()
+        }
+        l.items[l.len] = v
+        l.len = l.len + 1
+    }
+
+    func get(l: *UsizeList, idx: usize) usize {
+        if idx >= l.len : panic("UsizeList.get: index {} out of bounds (len={})", idx, l.len)
+        l.items[idx]
+    }
+
+    func set(l: *UsizeList, idx: usize, v: usize) {
+        if idx >= l.len : panic("UsizeList.set: index {} out of bounds (len={})", idx, l.len)
+        l.items[idx] = v
+    }
+
+    func pop(l: *UsizeList) ?usize {
+        if l.len == 0 {
+            return null
+        }
+        l.len = l.len - 1
+        l.items[l.len]
+    }
+
+    func last(l: *UsizeList) ?usize {
+        if l.len == 0 {
+            return null
+        }
+        l.items[l.len - 1]
+    }
+
+    func indexOf(l: *UsizeList, v: usize) isize {
+        let i: usize = 0
+        while i < l.len {
+            if l.items[i] == v {
+                return isize(i)
+            }
+            i = i + 1
+        }
+        -1
+    }
+
+    func contains(l: *UsizeList, v: usize) bool {
+        l.indexOf(v) >= 0
+    }
+
+    func insert(l: *UsizeList, idx: usize, v: usize) {
+        if idx > l.len : panic("UsizeList.insert: index {} out of bounds (len={})", idx, l.len)
+        if l.len >= l.cap {
+            l.grow()
+        }
+        let i: usize = l.len
+        while i > idx {
+            l.items[i] = l.items[i - 1]
+            i = i - 1
+        }
+        l.items[idx] = v
+        l.len = l.len + 1
+    }
+
+    func removeAt(l: *UsizeList, idx: usize) usize {
+        if idx >= l.len : panic("UsizeList.removeAt: index {} out of bounds (len={})", idx, l.len)
+        removed := l.items[idx]
+        let i: usize = idx
+        while i + 1 < l.len {
+            l.items[i] = l.items[i + 1]
+            i = i + 1
+        }
+        l.len = l.len - 1
+        removed
+    }
+
+    func clone(l: *UsizeList) UsizeList {
+        c := if l.cap < 8 : usize(8) ?: l.cap
+        raw := allocListBuf(c, sizeof(usize), "UsizeList.clone")
+        if l.len > 0 {
+            __memcpy(raw, l.items as *u8, l.len * sizeof(usize))
+        }
+        UsizeList{items: __cast_ptr_usize(raw), len: l.len, cap: c}
+    }
+
+    func len(l: *UsizeList) usize {
+        l.len
+    }
+
+    func isEmpty(l: *UsizeList) bool {
+        l.len == 0
+    }
+
+    func clear(l: *UsizeList) {
+        l.len = 0
+    }
+}

@@ -1,0 +1,234 @@
+import {
+    std/mem
+    support/arena_list
+}
+
+pub {
+    // Type kinds
+    const TY_NAMED: i32 = 1
+    const TY_OPTIONAL: i32 = 2
+    const TY_POINTER: i32 = 3
+    const TY_ARRAY: i32 = 4
+    const TY_FUNC: i32 = 5
+
+    // Expression kinds
+    const EXPR_IDENT: i32 = 1
+    const EXPR_INT: i32 = 2
+    const EXPR_FLOAT: i32 = 3
+    const EXPR_STRING: i32 = 4
+    const EXPR_CHAR: i32 = 5
+    const EXPR_BOOL: i32 = 6
+    const EXPR_NULL: i32 = 7
+    const EXPR_PREFIX: i32 = 8
+    const EXPR_INFIX: i32 = 9
+    const EXPR_RANGE: i32 = 10
+    const EXPR_CALL: i32 = 11
+    const EXPR_FIELD: i32 = 12
+    const EXPR_INDEX: i32 = 13
+    const EXPR_CAST: i32 = 14
+    const EXPR_SIZEOF: i32 = 15
+    const EXPR_ARRAY: i32 = 16
+    const EXPR_STRUCT_LIT: i32 = 17
+    const EXPR_IF: i32 = 18
+    const EXPR_MATCH: i32 = 19
+    const EXPR_PANIC: i32 = 20
+    const EXPR_FUNC: i32 = 21
+
+    // Statement kinds
+    const STMT_BLOCK: i32 = 1
+    const STMT_LET: i32 = 2
+    const STMT_ASSIGN: i32 = 3
+    const STMT_RETURN: i32 = 4
+    const STMT_IF: i32 = 5
+    const STMT_WHILE: i32 = 6
+    const STMT_FOR: i32 = 7
+    const STMT_BREAK: i32 = 8
+    const STMT_CONTINUE: i32 = 9
+    const STMT_EXPR: i32 = 10
+
+    struct TypeNode {
+        pub kind: i32,
+        pub pkg: string,
+        pub name: string,
+        pub elem: ?*TypeNode,
+        pub items: ?*arena_list.ArenaList,
+        pub arrSize: i64,
+        pub line: usize,
+        pub col: usize
+    }
+
+    struct ExprNode {
+        pub kind: i32,
+        pub text: string,
+        pub op: string,
+        pub argName: string,
+        pub line: usize,
+        pub col: usize,
+        pub left: ?*ExprNode,
+        pub right: ?*ExprNode,
+        pub cond: ?*ExprNode,
+        pub ty: ?*TypeNode,
+        pub items: ?*arena_list.ArenaList,
+        pub fnDecl: ?*FuncDecl,
+        pub captures: ?*arena_list.ArenaList,
+        pub isOuterParen: bool,
+        pub condOuterParen: bool,
+        pub condParenLine: usize,
+        pub condParenCol: usize
+    }
+
+    struct FieldInitNode {
+        pub name: string,
+        pub val: ?*ExprNode,
+        pub line: usize,
+        pub col: usize
+    }
+
+    struct MatchArmNode {
+        pub isWildcard: bool,
+        pub enumName: string,
+        pub variantName: string,
+        pub binds: *arena_list.ArenaList,
+        pub fieldBinds: *arena_list.ArenaList,
+        pub patLit: ?*ExprNode,
+        pub body: ?*StmtNode,
+        pub line: usize,
+        pub col: usize
+    }
+
+    struct StmtNode {
+        pub kind: i32,
+        pub name: string,
+        pub isMut: bool,
+        pub isPub: bool,
+        pub isShort: bool,
+        pub hasSemi: bool,
+        pub ty: ?*TypeNode,
+        pub target: ?*ExprNode,
+        pub expr: ?*ExprNode,
+        pub cond: ?*ExprNode,
+        pub body: ?*StmtNode,
+        pub elseBody: ?*StmtNode,
+        pub stmts: ?*arena_list.ArenaList,
+        pub line: usize,
+        pub col: usize,
+        pub semiLine: usize,
+        pub semiCol: usize,
+        pub condOuterParen: bool,
+        pub condParenLine: usize,
+        pub condParenCol: usize
+    }
+
+    struct ImportDecl {
+        pub path: string,
+        pub aliases: *arena_list.ArenaList,
+        pub hasSemi: bool,
+        pub line: usize,
+        pub col: usize,
+        pub semiLine: usize,
+        pub semiCol: usize
+    }
+
+    struct ParamDecl {
+        pub name: string,
+        pub ty: ?*TypeNode,
+        pub defaultVal: ?*ExprNode,
+        pub line: usize,
+        pub col: usize
+    }
+
+    struct FieldDecl {
+        pub name: string,
+        pub isPub: bool,
+        pub ty: ?*TypeNode,
+        pub line: usize,
+        pub col: usize
+    }
+
+    struct StructDecl {
+        pub name: string,
+        pub isPub: bool,
+        pub doc: string,
+        pub fields: *arena_list.ArenaList,
+        pub line: usize,
+        pub col: usize
+    }
+
+    struct VariantDecl {
+        pub name: string,
+        pub tupleTypes: *arena_list.ArenaList,
+        pub fields: *arena_list.ArenaList,
+        pub line: usize,
+        pub col: usize
+    }
+
+    struct EnumDecl {
+        pub name: string,
+        pub isPub: bool,
+        pub doc: string,
+        pub variants: *arena_list.ArenaList,
+        pub line: usize,
+        pub col: usize
+    }
+
+    struct FuncDecl {
+        pub name: string,
+        pub isPub: bool,
+        pub isExtern: bool,
+        pub externAbi: string,
+        pub isTest: bool,
+        pub doc: string,
+        pub params: *arena_list.ArenaList,
+        pub retTy: ?*TypeNode,
+        pub body: ?*StmtNode,
+        pub line: usize,
+        pub col: usize,
+        pub testLine: usize,
+        pub testCol: usize
+    }
+
+    struct ImplBlock {
+        pub typeName: string,
+        pub isPub: bool,
+        pub methods: *arena_list.ArenaList,
+        pub line: usize,
+        pub col: usize
+    }
+
+    struct ParseError {
+        pub filename: string,
+        pub line: usize,
+        pub col: usize,
+        pub code: string,
+        pub msg: string,
+        pub help: string
+    }
+
+    struct Program {
+        pub packageName: string,
+        pub filename: string,
+        pub source: string,
+        pub imports: *arena_list.ArenaList,
+        pub structs: *arena_list.ArenaList,
+        pub enums: *arena_list.ArenaList,
+        pub impls: *arena_list.ArenaList,
+        pub funcs: *arena_list.ArenaList,
+        pub stmts: *arena_list.ArenaList,
+        pub errors: *arena_list.ArenaList
+    }
+
+    func newProgram(a: *mem.Arena, filename: string, src: string) *Program {
+        p := arena_list.arenaAllocZeroed(a, sizeof(Program)) as *Program
+        p.packageName = "Main"
+        p.filename = filename
+        p.source = src
+        p.imports = arena_list.newArenaList(a, 8)
+        p.structs = arena_list.newArenaList(a, 16)
+        p.enums = arena_list.newArenaList(a, 8)
+        p.impls = arena_list.newArenaList(a, 16)
+        p.funcs = arena_list.newArenaList(a, 32)
+        p.stmts = arena_list.newArenaList(a, 16)
+        p.errors = arena_list.newArenaList(a, 8)
+        p
+    }
+}

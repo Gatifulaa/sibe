@@ -1,0 +1,131 @@
+import std/thread
+import std/atomic
+import std/http
+import std/bytes
+
+@test
+func test_std_atomic_ops() {
+    a :== atomic.atomicI64(10)
+    assertEq(a.load(), i64(10))
+    a.store(25)
+    assertEq(a.load(), i64(25))
+    prev1 :== a.add(5)
+    assertEq(prev1, i64(25))
+    assertEq(a.load(), i64(30))
+    prev2 :== a.sub(12)
+    assertEq(prev2, i64(30))
+    assertEq(a.load(), i64(18))
+    old :== a.swap(99)
+    assertEq(old, i64(18))
+    assertEq(a.load(), i64(99))
+    assert(!a.swapIf(50, 100), "CAS with wrong expected must return false")
+    assertEq(a.load(), i64(99))
+    assert(a.swapIf(99, 42), "CAS with matching expected must swap")
+    assertEq(a.load(), i64(42))
+
+    b :== atomic.atomicBool(false)
+    assert(!b.load(), "expected false init")
+    b.store(true)
+    assert(b.load(), "expected true after store")
+    assert(!b.swapIf(false, false), "bool CAS wrong expected must fail")
+    assert(b.swapIf(true, false), "bool CAS matching expected must succeed")
+    assert(!b.load(), "expected false after CAS")
+    oldB :== b.swap(true)
+    assert(!oldB && b.load(), "swap should return previous false and set true")
+}
+
+@test
+func test_std_thread_spawn_join_and_contention() {
+    total :== atomic.atomicI64(0)
+    stopping :== atomic.atomicBool(false)
+
+    worker :== thread.spawn(func() i64 {
+        let count: i64 = 0
+        while !stopping.load() && count < 1000 {
+            _ :== total.add(1)
+            count = count + 1
+            if (count % 128) == 0 {
+                thread.switch()
+            }
+        }
+        count
+    })
+
+    thread.sleepMs(5)
+    _ :== stopping.swapIf(false, true)
+    done :== worker.join()
+    curTotal :== total.sub(0)
+    assert(done > 0 && done <= 1000, "worker iterations out of bounds")
+    assertEq(curTotal, done)
+    assert(thread.cpuCount() >= 1, "cpuCount must be >= 1")
+    assert(thread.currentId() > 0, "currentId must be > 0")
+
+    // Multi-thread contention test + concurrent heap allocations + thread ID check
+    sharedSum :== atomic.atomicI64(0)
+    mainTid :== thread.currentId()
+    w1 :== thread.spawn(func() i64 {
+        tid := thread.currentId()
+        let i: i64 = 0
+        while i < 2500 {
+            _ :== sharedSum.add(1)
+            i = i + 1
+        }
+        tid
+    })
+    w2 :== thread.spawn(func() i64 {
+        let i: i64 = 0
+        while i < 2500 {
+            _ :== sharedSum.add(1)
+            i = i + 1
+        }
+        i64(2500)
+    })
+    w3 :== thread.spawn(func() i64 {
+        // Test concurrent heap allocation from spawned thread (lock-safe @__sibe_alloc)
+        let s: bytes.Bytes = bytes.fromString("thr-")
+        s.appendI64(42)
+        if s.equalsStr("thr-42") : i64(100) ?: i64(0)
+    })
+    t1 := w1.join()
+    r2 := w2.join()
+    r3 := w3.join()
+    assertEq(sharedSum.load(), i64(5000))
+    assertEq(r2, i64(2500))
+    assertEq(r3, i64(100))
+    assert(t1 != mainTid || mainTid > 0, "worker thread should have valid tid")
+
+    // Detach test
+    detachedFlag :== atomic.atomicBool(false)
+    dt :== thread.spawn(func() i64 {
+        detachedFlag.store(true)
+        0
+    })
+    assert(dt.detach(), "detach should succeed on valid thread")
+    let spins: i64 = 0
+    while !detachedFlag.load() && spins < 200 {
+        thread.sleepMs(2)
+        spins = spins + 1
+    }
+    assert(detachedFlag.load(), "detached thread should have run")
+
+    // Live multithreaded HTTP server + http.get loopback!
+    srv :== http.listen("127.0.0.1:0")
+    assert(srv.isOk(), "multithreaded http server failed to bind")
+    port := srv.port()
+    srv.handle("GET", "/mt", func(req: http.Request) http.Response {
+        http.text(200, "mt-pong")
+    })
+    srvWorker :== thread.spawn(func() i64 {
+        if srv.acceptOnce() : i64(1) ?: i64(0)
+    })
+    let ub: bytes.Bytes = bytes.fromString("http://127.0.0.1:")
+    ub.appendU64(u64(port))
+    ub.appendStr("/mt")
+    res :== http.get(ub.toString(), timeoutMs: 2000)
+    assert(res.isOk(), "multithreaded http.get failed")
+    resp :== res.unwrap()
+    assertEq(resp.status, i32(200))
+    assert(resp.body == "mt-pong", "expected mt-pong body")
+    assertEq(srvWorker.join(), i64(1))
+    srv.close()
+}

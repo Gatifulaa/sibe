@@ -1,0 +1,591 @@
+import {
+    std/bytes
+    std/mem
+    support/arena_list
+    support/arena_map
+    frontend/ast
+    sema/types
+}
+
+pub {
+    // Symbol kinds
+    const SYM_VAR: i32 = 0
+    const SYM_CONST: i32 = 1
+    const SYM_FUNC: i32 = 2
+    const SYM_STRUCT: i32 = 3
+    const SYM_ENUM: i32 = 4
+    const SYM_TYPE: i32 = 5
+    const SYM_PARAM: i32 = 6
+    const SYM_FIELD: i32 = 7
+
+    // Format plan parts
+    const FMT_LIT: i32 = 0
+    const FMT_POS: i32 = 1
+    const FMT_NAMED: i32 = 2
+
+    // Nullability states
+    const NULL_UNKNOWN: i32 = 0
+    const NULL_MAYBE: i32 = 1
+    const NULL_NON_NULL: i32 = 2
+    const NULL_DEF_NULL: i32 = 3
+
+    // Ownership states
+    const OWN_OWNED: i32 = 0
+    const OWN_MOVED: i32 = 1
+    const OWN_FREED: i32 = 2
+    const OWN_UNINIT: i32 = 3
+    const OWN_NULL: i32 = 4
+
+    struct Symbol {
+        pub name: string,
+        pub kind: i32,
+        pub astTy: ?*ast.TypeNode,
+        pub resolvedType: ?*types.Type,
+        pub node: ?*u8,
+        pub pkg: string,
+        pub isMut: bool,
+        pub isExported: bool,
+        pub isBuiltin: bool,
+        pub scopeDepth: i32
+    }
+
+    struct Scope {
+        pub arena: *mem.Arena,
+        pub parent: ?*Scope,
+        pub symbols: *arena_map.ArenaStrMap,
+        pub pkg: string,
+        pub depth: i32
+    }
+
+    struct PackageInfo {
+        pub name: string,
+        pub structs: *arena_map.ArenaStrMap,
+        pub enums: *arena_map.ArenaStrMap,
+        pub consts: *arena_map.ArenaStrMap,
+        pub constTypes: *arena_map.ArenaStrMap,
+        pub funcs: *arena_map.ArenaStrMap,
+        pub impls: *arena_map.ArenaStrMap
+    }
+
+    struct FormatPart {
+        pub kind: i32,
+        pub text: string,
+        pub argIdx: usize,
+        pub sym: ?*Symbol,
+        pub ty: ?*types.Type
+    }
+
+    struct FormatPlan {
+        pub parts: *arena_list.ArenaList
+    }
+
+    struct NullEntry {
+        pub state: i32,
+        pub rootSym: ?*Symbol
+    }
+
+    struct NullEnv {
+        pub arena: *mem.Arena,
+        pub entries: *arena_map.ArenaStrMap
+    }
+
+    struct BorrowRecord {
+        pub target: *Symbol,
+        pub targetScope: i32,
+        pub borrowScope: i32,
+        pub isMut: bool,
+        pub line: usize,
+        pub col: usize
+    }
+
+    struct VarOwnership {
+        pub sym: *Symbol,
+        pub ty: ?*types.Type,
+        pub state: i32,
+        pub scopeDepth: i32,
+        pub aliasTarget: ?*Symbol,
+        pub aliases: *arena_list.ArenaList
+    }
+
+    struct OwnSnapEntry {
+        pub sym: *Symbol,
+        pub state: i32
+    }
+
+    struct OwnSnapshot {
+        pub states: *arena_map.ArenaPtrMap
+    }
+
+    struct OwnDiag {
+        pub line: usize,
+        pub col: usize,
+        pub code: string,
+        pub msg: string,
+        pub help: string
+    }
+
+    struct OwnershipTracker {
+        pub arena: *mem.Arena,
+        pub scopeDepth: i32,
+        pub loopStack: *arena_list.ArenaList,
+        pub vars: *arena_map.ArenaPtrMap,
+        pub borrows: *arena_list.ArenaList,
+        pub errs: *arena_list.ArenaList
+    }
+
+    func newScope(a: *mem.Arena, parent: ?*Scope, pkg: string) *Scope {
+        s := arena_list.arenaAllocZeroed(a, sizeof(Scope)) as *Scope
+        s.arena = a
+        s.parent = parent
+        s.symbols = arena_map.newArenaStrMap(a, 32)
+        s.pkg = pkg
+        if parent != null {
+            let p: *Scope = parent
+            s.depth = p.depth + 1
+        }
+        s
+    }
+
+    func newPackageInfo(a: *mem.Arena, name: string) *PackageInfo {
+        p := arena_list.arenaAllocZeroed(a, sizeof(PackageInfo)) as *PackageInfo
+        p.name = name
+        p.structs = arena_map.newArenaStrMap(a, 16)
+        p.enums = arena_map.newArenaStrMap(a, 16)
+        p.consts = arena_map.newArenaStrMap(a, 16)
+        p.constTypes = arena_map.newArenaStrMap(a, 16)
+        p.funcs = arena_map.newArenaStrMap(a, 32)
+        p.impls = arena_map.newArenaStrMap(a, 16)
+        p
+    }
+
+    func newNullEnv(a: *mem.Arena) *NullEnv {
+        e := arena_list.arenaAllocZeroed(a, sizeof(NullEnv)) as *NullEnv
+        e.arena = a
+        e.entries = arena_map.newArenaStrMap(a, 32)
+        e
+    }
+
+    func joinNullState(a: i32, b: i32) i32 {
+        if a == b { return a }
+        if a == NULL_UNKNOWN { return b }
+        if b == NULL_UNKNOWN { return a }
+        NULL_MAYBE
+    }
+
+    func joinNullEnvs(arena: *mem.Arena, aOpt: ?*NullEnv, bOpt: ?*NullEnv) *NullEnv {
+        res := newNullEnv(arena)
+        if aOpt == null && bOpt == null {
+            return res
+        }
+        if aOpt == null {
+            if bOpt != null {
+                let b: *NullEnv = bOpt
+                return b.clone()
+            }
+            return res
+        }
+        if bOpt == null {
+            let a: *NullEnv = aOpt
+            return a.clone()
+        }
+        let a: *NullEnv = aOpt
+        let b: *NullEnv = bOpt
+
+        let i: usize = 0
+        while i < a.entries.keys.len() {
+            k := __ptr_to_str(a.entries.keys.get(i))
+            eaOpt := a.entries.get(k)
+            if eaOpt != null {
+                ea := eaOpt as *NullEntry
+                sb := b.get(k)
+                res.set(k, ea.rootSym, joinNullState(ea.state, sb))
+            }
+            i = i + 1
+        }
+        let j: usize = 0
+        while j < b.entries.keys.len() {
+            k := __ptr_to_str(b.entries.keys.get(j))
+            if !a.entries.has(k) {
+                ebOpt := b.entries.get(k)
+                if ebOpt != null {
+                    eb := ebOpt as *NullEntry
+                    res.set(k, eb.rootSym, joinNullState(NULL_MAYBE, eb.state))
+                }
+            }
+            j = j + 1
+        }
+        res
+    }
+
+    func symKey(a: *mem.Arena, sym: *Symbol) string {
+        buf := arena_list.newArenaBuf(a, 24)
+        buf.appendStr("s:")
+        buf.appendU64(u64(sym as usize))
+        buf.toString()
+    }
+
+    func newOwnershipTracker(a: *mem.Arena) *OwnershipTracker {
+        ot := arena_list.arenaAllocZeroed(a, sizeof(OwnershipTracker)) as *OwnershipTracker
+        ot.arena = a
+        ot.scopeDepth = 0
+        ot.loopStack = arena_list.newArenaList(a, 8)
+        ot.vars = arena_map.newArenaPtrMap(a, 64)
+        ot.borrows = arena_list.newArenaList(a, 16)
+        ot.errs = arena_list.newArenaList(a, 8)
+        ot
+    }
+
+    func joinOwnSnapshots(a: *mem.Arena, s1: *OwnSnapshot, s2: *OwnSnapshot) *OwnSnapshot {
+        res := arena_list.arenaAllocZeroed(a, sizeof(OwnSnapshot)) as *OwnSnapshot
+        res.states = arena_map.newArenaPtrMap(a, s1.states.cap)
+        let i: usize = 0
+        while i < s1.states.keys.len() {
+            kp := s1.states.keys.get(i)
+            v1Opt := s1.states.get(kp)
+            v2Opt := s2.states.get(kp)
+            if v1Opt != null {
+                e1 := v1Opt as *OwnSnapEntry
+                let st: i32 = e1.state
+                if v2Opt != null {
+                    e2 := v2Opt as *OwnSnapEntry
+                    if e2.state == OWN_FREED { st = OWN_FREED }
+                    else if e1.state != OWN_FREED && e2.state == OWN_MOVED { st = OWN_MOVED }
+                    else if e1.state != e2.state && (e1.state == OWN_UNINIT || e2.state == OWN_UNINIT) { st = OWN_UNINIT }
+                    else if e1.state != e2.state && (e1.state == OWN_NULL || e2.state == OWN_NULL) { st = OWN_OWNED }
+                }
+                ne := arena_list.arenaAllocZeroed(a, sizeof(OwnSnapEntry)) as *OwnSnapEntry
+                ne.sym = e1.sym
+                ne.state = st
+                res.states.set(kp, ne as *u8)
+            }
+            i = i + 1
+        }
+        res
+    }
+}
+
+pub impl Scope {
+    func define(s: *Scope, name: string, sym: *Symbol) bool {
+        if s.symbols.has(name) {
+            return false
+        }
+        sym.scopeDepth = s.depth
+        s.symbols.set(name, sym as *u8)
+        true
+    }
+
+    func resolve(s: *Scope, name: string) ?*Symbol {
+        let curOpt: ?*Scope = s
+        while curOpt != null {
+            let cur: *Scope = curOpt
+            got := cur.symbols.get(name)
+            if got != null {
+                return got as *Symbol
+            }
+            curOpt = cur.parent
+        }
+        null
+    }
+
+    func resolveInCurrent(s: *Scope, name: string) ?*Symbol {
+        got := s.symbols.get(name)
+        if got != null {
+            return got as *Symbol
+        }
+        null
+    }
+}
+
+pub impl PackageInfo {
+    func hasDefinitions(p: *PackageInfo) bool {
+        p.structs.count > 0 || p.enums.count > 0 || p.consts.count > 0 || p.funcs.count > 0 || p.impls.count > 0
+    }
+}
+
+pub impl NullEnv {
+    func clone(e: *NullEnv) *NullEnv {
+        c := newNullEnv(e.arena)
+        let i: usize = 0
+        while i < e.entries.keys.len() {
+            k := __ptr_to_str(e.entries.keys.get(i))
+            vOpt := e.entries.get(k)
+            if vOpt != null {
+                old := vOpt as *NullEntry
+                cp := arena_list.arenaAllocZeroed(e.arena, sizeof(NullEntry)) as *NullEntry
+                cp.state = old.state
+                cp.rootSym = old.rootSym
+                c.entries.set(k, cp as *u8)
+            }
+            i = i + 1
+        }
+        c
+    }
+
+    func get(e: *NullEnv, key: string) i32 {
+        vOpt := e.entries.get(key)
+        if vOpt != null {
+            ent := vOpt as *NullEntry
+            return ent.state
+        }
+        NULL_MAYBE
+    }
+
+    func set(e: *NullEnv, key: string, root: ?*Symbol, state: i32) {
+        if bytes.strLen(key) == 0 { return }
+        ent := arena_list.arenaAllocZeroed(e.arena, sizeof(NullEntry)) as *NullEntry
+        ent.state = state
+        ent.rootSym = root
+        e.entries.set(key, ent as *u8)
+    }
+
+    func invalidateSymbol(e: *NullEnv, sym: *Symbol) {
+        let i: usize = 0
+        while i < e.entries.keys.len() {
+            k := __ptr_to_str(e.entries.keys.get(i))
+            vOpt := e.entries.get(k)
+            if vOpt != null {
+                ent := vOpt as *NullEntry
+                if ent.rootSym == sym {
+                    ent.state = NULL_MAYBE
+                }
+            }
+            i = i + 1
+        }
+    }
+
+    func invalidatePathPrefix(e: *NullEnv, prefix: string) {
+        if bytes.strLen(prefix) == 0 { return }
+        dotPfx := arena_list.arenaConcat(e.arena, prefix, ".")
+        brkPfx := arena_list.arenaConcat(e.arena, prefix, "[")
+        let i: usize = 0
+        while i < e.entries.keys.len() {
+            k := __ptr_to_str(e.entries.keys.get(i))
+            if k == prefix || bytes.strStartsWith(k, dotPfx) || bytes.strStartsWith(k, brkPfx) {
+                vOpt := e.entries.get(k)
+                if vOpt != null {
+                    ent := vOpt as *NullEntry
+                    ent.state = NULL_MAYBE
+                }
+            }
+            i = i + 1
+        }
+    }
+}
+
+func pushOwnErr(ot: *OwnershipTracker, line: usize, col: usize, code: string, msg: string, help: string) {
+    d := arena_list.arenaAllocZeroed(ot.arena, sizeof(OwnDiag)) as *OwnDiag
+    d.line = line
+    d.col = col
+    d.code = code
+    d.msg = msg
+    d.help = help
+    ot.errs.push(d as *u8)
+}
+
+pub impl OwnershipTracker {
+    func enterScope(ot: *OwnershipTracker) {
+        ot.scopeDepth = ot.scopeDepth + 1
+    }
+
+    func exitScope(ot: *OwnershipTracker) {
+        keep := arena_list.newArenaList(ot.arena, 16)
+        let i: usize = 0
+        while i < ot.borrows.len() {
+            b := ot.borrows.get(i) as *BorrowRecord
+            if b.borrowScope < ot.scopeDepth {
+                keep.push(b as *u8)
+            }
+            i = i + 1
+        }
+        ot.borrows = keep
+        if ot.scopeDepth > 0 {
+            ot.scopeDepth = ot.scopeDepth - 1
+        }
+    }
+
+    func enterLoop(ot: *OwnershipTracker) {
+        depthPtr := arena_list.arenaAllocZeroed(ot.arena, sizeof(i32)) as *i32
+        *depthPtr = ot.scopeDepth
+        ot.loopStack.push(depthPtr as *u8)
+    }
+
+    func exitLoop(ot: *OwnershipTracker) {
+        if ot.loopStack.len() > 0 {
+            ot.loopStack.pop()
+        }
+    }
+
+    func declare(ot: *OwnershipTracker, sym: *Symbol, ty: *types.Type, initialized: bool, isNull: bool, alias: ?*Symbol) {
+        vo := arena_list.arenaAllocZeroed(ot.arena, sizeof(VarOwnership)) as *VarOwnership
+        vo.sym = sym
+        vo.ty = ty
+        vo.state = if !initialized : OWN_UNINIT ?: (if isNull : OWN_NULL ?: OWN_OWNED)
+        vo.scopeDepth = ot.scopeDepth
+        vo.aliasTarget = alias
+        vo.aliases = arena_list.newArenaList(ot.arena, 4)
+        if alias != null {
+            let ap: *Symbol = alias
+            vo.aliases.push(ap as *u8)
+        }
+        ot.vars.set(sym as *u8, vo as *u8)
+    }
+
+    func hasActiveBorrows(ot: *OwnershipTracker, sym: *Symbol) bool {
+        let i: usize = 0
+        while i < ot.borrows.len() {
+            b := ot.borrows.get(i) as *BorrowRecord
+            if b.target == sym {
+                return true
+            }
+            i = i + 1
+        }
+        false
+    }
+
+    func checkUse(ot: *OwnershipTracker, sym: *Symbol, line: usize, col: usize, moveIfNonCopy: bool) {
+        vOpt := ot.vars.get(sym as *u8)
+        if vOpt == null { return }
+        vo := vOpt as *VarOwnership
+        if vo.state == OWN_MOVED {
+            pushOwnErr(ot, line, col, "E0602", arena_list.arenaConcat(ot.arena, "use of moved value ", sym.name), "borrow with '&' or avoid moving it before this use")
+            return
+        }
+        if vo.state == OWN_FREED {
+            pushOwnErr(ot, line, col, "E0602", arena_list.arenaConcat(ot.arena, "use after free of ", sym.name), "do not access after release")
+            return
+        }
+        if vo.state == OWN_UNINIT {
+            pushOwnErr(ot, line, col, "E0601", arena_list.arenaConcat(ot.arena, "use of uninitialized variable ", sym.name), "initialize before reading")
+            return
+        }
+        if moveIfNonCopy && vo.ty != null && !types.isCopyType(vo.ty) {
+            if ot.hasActiveBorrows(sym) {
+                pushOwnErr(ot, line, col, "E0602", arena_list.arenaConcat(ot.arena, "cannot move out of borrowed variable ", sym.name), "ensure all borrows go out of scope before moving")
+                return
+            }
+            if ot.loopStack.len() > 0 {
+                lp := ot.loopStack.get(ot.loopStack.len() - 1) as *i32
+                if vo.scopeDepth < *lp {
+                    pushOwnErr(ot, line, col, "E0602", arena_list.arenaConcat(ot.arena, "cannot move variable declared outside loop: ", sym.name), "borrow with '&' or move after loop")
+                    return
+                }
+            }
+            vo.state = OWN_MOVED
+        }
+    }
+
+    func checkBorrow(ot: *OwnershipTracker, sym: *Symbol, isMut: bool, line: usize, col: usize) {
+        vOpt := ot.vars.get(sym as *u8)
+        if vOpt == null { return }
+        vo := vOpt as *VarOwnership
+        if vo.state == OWN_MOVED {
+            pushOwnErr(ot, line, col, "E0602", arena_list.arenaConcat(ot.arena, "borrow of moved value ", sym.name), "cannot borrow moved value")
+            return
+        }
+        if vo.state == OWN_FREED {
+            pushOwnErr(ot, line, col, "E0602", arena_list.arenaConcat(ot.arena, "borrow of freed value ", sym.name), "cannot borrow freed value")
+            return
+        }
+        if isMut && !sym.isMut {
+            pushOwnErr(ot, line, col, "E0603", arena_list.arenaConcat(ot.arena, "cannot borrow immutable variable as mutable: ", sym.name), "declare with 'let'")
+            return
+        }
+        let i: usize = 0
+        while i < ot.borrows.len() {
+            b := ot.borrows.get(i) as *BorrowRecord
+            if b.target == sym {
+                if isMut {
+                    pushOwnErr(ot, line, col, "E0604", arena_list.arenaConcat(ot.arena, "cannot borrow as mutable while already borrowed: ", sym.name), "end the earlier borrow before taking a mutable reference")
+                    return
+                }
+                if b.isMut {
+                    pushOwnErr(ot, line, col, "E0604", arena_list.arenaConcat(ot.arena, "cannot borrow as immutable while mutably borrowed: ", sym.name), "mutable borrow requires exclusive access")
+                    return
+                }
+            }
+            i = i + 1
+        }
+        rec := arena_list.arenaAllocZeroed(ot.arena, sizeof(BorrowRecord)) as *BorrowRecord
+        rec.target = sym
+        rec.targetScope = vo.scopeDepth
+        rec.borrowScope = ot.scopeDepth
+        rec.isMut = isMut
+        rec.line = line
+        rec.col = col
+        ot.borrows.push(rec as *u8)
+    }
+
+    func checkAssign(ot: *OwnershipTracker, sym: *Symbol, line: usize, col: usize, isNull: bool, alias: ?*Symbol) {
+        if ot.hasActiveBorrows(sym) {
+            pushOwnErr(ot, line, col, "E0604", arena_list.arenaConcat(ot.arena, "cannot assign while borrowed: ", sym.name), "ensure active borrows expire before mutating")
+            return
+        }
+        vOpt := ot.vars.get(sym as *u8)
+        if vOpt != null {
+            vo := vOpt as *VarOwnership
+            vo.state = if isNull : OWN_NULL ?: OWN_OWNED
+            vo.aliasTarget = alias
+            vo.aliases = arena_list.newArenaList(ot.arena, 4)
+            if alias != null {
+                let ap: *Symbol = alias
+                vo.aliases.push(ap as *u8)
+            }
+        }
+    }
+
+    func setAliases(ot: *OwnershipTracker, sym: *Symbol, list: *arena_list.ArenaList) {
+        vOpt := ot.vars.get(sym as *u8)
+        if vOpt == null { return }
+        vo := vOpt as *VarOwnership
+        vo.aliases = arena_list.newArenaList(ot.arena, list.len() + 2)
+        seen := arena_map.newArenaPtrMap(ot.arena, 16)
+        let i: usize = 0
+        while i < list.len() {
+            sp := list.get(i)
+            if !seen.has(sp) {
+                seen.set(sp, sp)
+                vo.aliases.push(sp)
+            }
+            i = i + 1
+        }
+        if vo.aliases.len() > 0 {
+            vo.aliasTarget = vo.aliases.get(0) as *Symbol
+        } else {
+            vo.aliasTarget = null
+        }
+    }
+
+    func snapshot(ot: *OwnershipTracker) *OwnSnapshot {
+        s := arena_list.arenaAllocZeroed(ot.arena, sizeof(OwnSnapshot)) as *OwnSnapshot
+        s.states = arena_map.newArenaPtrMap(ot.arena, ot.vars.cap)
+        let i: usize = 0
+        while i < ot.vars.keys.len() {
+            kp := ot.vars.keys.get(i)
+            vOpt := ot.vars.get(kp)
+            if vOpt != null {
+                vo := vOpt as *VarOwnership
+                e := arena_list.arenaAllocZeroed(ot.arena, sizeof(OwnSnapEntry)) as *OwnSnapEntry
+                e.sym = vo.sym
+                e.state = vo.state
+                s.states.set(kp, e as *u8)
+            }
+            i = i + 1
+        }
+        s
+    }
+
+    func restore(ot: *OwnershipTracker, snap: *OwnSnapshot) {
+        let i: usize = 0
+        while i < snap.states.keys.len() {
+            kp := snap.states.keys.get(i)
+            eOpt := snap.states.get(kp)
+            vOpt := ot.vars.get(kp)
+            if eOpt != null && vOpt != null {
+                e := eOpt as *OwnSnapEntry
+                vo := vOpt as *VarOwnership
+                vo.state = e.state
+            }
+            i = i + 1
+        }
+    }
+}

@@ -1,0 +1,80 @@
+struct ThreadInner {
+    pub handle: i64,
+    pub resultPtr: *i64,
+    pub donePtr: *i64,
+    pub joined: bool,
+    pub detached: bool
+}
+
+pub {
+    struct Thread {
+        pub inner: *ThreadInner
+    }
+
+    func spawn(fn: func() i64) Thread {
+        let rPtr: *i64 = box(i64(0))
+        let dPtr: *i64 = box(i64(0))
+        h := __thread_spawn(fn, rPtr as *u8, dPtr as *u8)
+        Thread{
+            inner: box(ThreadInner{
+                handle: h,
+                resultPtr: rPtr,
+                donePtr: dPtr,
+                joined: h == 0,
+                detached: false
+            })
+        }
+    }
+
+    func sleepMs(ms: i64) {
+        if ms > 0 {
+            __sleep_ms(ms)
+        }
+    }
+
+    func switch() {
+        __thread_yield()
+    }
+
+    func cpuCount() i64 {
+        __thread_cpu_count()
+    }
+
+    func currentId() i64 {
+        __thread_current_id()
+    }
+}
+
+pub impl Thread {
+    func isValid(self: *Thread) bool {
+        self.inner.handle != 0
+    }
+
+    func isDone(self: *Thread) bool {
+        __atomic_load_i64(self.inner.donePtr) != 0
+    }
+
+    func join(self: *Thread) i64 {
+        inn := self.inner
+        if inn.detached {
+            return 0
+        }
+        if !inn.joined && inn.handle != 0 {
+            _ :== __thread_join(inn.handle)
+            inn.handle = 0
+            inn.joined = true
+        }
+        __atomic_load_i64(inn.resultPtr)
+    }
+
+    func detach(self: *Thread) bool {
+        inn := self.inner
+        if inn.joined || inn.detached || inn.handle == 0 {
+            return false
+        }
+        inn.detached = true
+        rc := __thread_detach(inn.handle)
+        inn.handle = 0
+        rc == 0
+    }
+}
