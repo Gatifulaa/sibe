@@ -2,30 +2,30 @@
 
 ## Layout
 
-- `sibe/sibe.exe`: Primary standalone self-hosted compiler (statically linked with LLVM 23; zero external `LLVM-C.dll` runtime dependency).
-- `sibe/compiler/`: Self-hosted Sibe compiler, `.gtt` project manager, and native `@test` suites.
-- `sibe/std/`: Standard library modules (`.sib` source files only).
-- `sibe/examples/`: Sample Sibe programs.
-- `../bootstrap-go/`: Legacy Go bootstrap compiler + `sync_std.ps1` (mirrors `sibe/std/` into `bootstrap-go/std/` for Go's `//go:embed`).
+- `compiler/`: Self-hosted Sibe compiler, `.gtt` project manager, and native `@test` suites.
+- `std/`: Standard library modules (`.sib` source files only).
+- `examples/`: Sample Sibe programs.
+
+## Bootstrapping
+
+The compiler is self-hosted in Sibe and bootstraps from the latest published release binary on [GitHub Releases](https://github.com/sibe-lang/sibe/releases/latest) (or installed via [`sibe-setup`](https://github.com/sibe-lang/sibe-setup)). The legacy Go bootstrap compiler (`bootstrap-go`) has been retired.
 
 ## Rebuilding `sibe` (Self-Hosted)
 
-```powershell
-cd compiler
-..\sibe.exe build . --verify-ir -o ..\sibe-new.exe
-```
-
-Or run the self-hosted test suite:
+Windows (PowerShell):
 
 ```powershell
 cd compiler
-..\sibe.exe test . --verify-ir
+..\sibe.exe build . --verify-ir --no-cache -o ..\sibe-stage1.exe
+..\sibe-stage1.exe test . --verify-ir
+..\sibe-stage1.exe build . --verify-ir --no-cache -o ..\sibe-stage2.exe
 ```
 
-## Syncing & Testing `bootstrap-go`
+Linux / macOS:
 
-```powershell
-cd ..\bootstrap-go
-.\sync_std.ps1        # or: go generate ./std/...
-go test -v ./...
+```sh
+cd compiler
+../sibe build . --verify-ir --no-cache -o ../sibe-stage1
+../sibe-stage1 test . --verify-ir
+../sibe-stage1 build . --verify-ir --no-cache -o ../sibe-stage2
 ```

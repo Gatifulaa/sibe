@@ -105,9 +105,10 @@ integers and booleans.
 
 ## Building the compiler
 
-The compiler source is in [`compiler/`](compiler). This repository does
-not contain a bootstrap compiler, and no release binaries have been
-published, so building requires a working `sibe` binary obtained elsewhere.
+The compiler source is in [`compiler/`](compiler). Building from source
+bootstraps from an existing `sibe` binary — either downloaded from
+[GitHub Releases](https://github.com/sibe-lang/sibe/releases/latest) or
+installed with [`sibe-setup`](https://github.com/sibe-lang/sibe-setup).
 
 The build also needs:
 
