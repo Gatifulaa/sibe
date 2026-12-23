@@ -1496,6 +1496,7 @@ pub {
             args.push(arena_list.arenaConcat(a, "-L", lres.libDirs.get(di) as string) as *u8)
             di = di + 1
         }
+        args.push("-lpthread" as *u8)
         args.push("-lc" as *u8)
         if tgt.arch == "x86" {
             args.push("-lgcc" as *u8)

@@ -166,6 +166,10 @@ pub impl SyscallGen {
         decls := arena_list.newArenaList(g.arena, 32)
         seen := arena_map.newArenaStrMap(g.arena, 64)
 
+        p32 := g.ptrTo("i32")
+        p64 := g.ptrTo("i64")
+        pp := g.ptrTo(p)
+
         if g.target.os != "windows" {
             if g.needDir {
                 b1 := arena_list.newArenaBuf(g.arena, 64)
@@ -192,12 +196,24 @@ pub impl SyscallGen {
                     decls.push(s3 as *u8)
                 }
             }
+            if g.needThread {
+                posixRaw := arena_list.newArenaList(g.arena, 8)
+                syscalls_thread.pushThreadExternalDecls(posixRaw, g.target)
+                let pi: usize = 0
+                while pi < posixRaw.len() {
+                    pat := posixRaw.get(pi) as string
+                    sb := arena_list.newArenaBuf(g.arena, 128)
+                    syscalls_exec.appendSubstEx(sb, pat, p, p32, p64, pp, "", "", "")
+                    line := sb.toString()
+                    if !seen.has(line) {
+                        seen.set(line, line as *u8)
+                        decls.push(line as *u8)
+                    }
+                    pi = pi + 1
+                }
+            }
             return decls
         }
-
-        p32 := g.ptrTo("i32")
-        p64 := g.ptrTo("i64")
-        pp := g.ptrTo(p)
         isWinX86 := g.target.arch == "x86"
         wcc := if isWinX86 : "x86_stdcallcc " ? ""
         raw := arena_list.newArenaList(g.arena, 32)

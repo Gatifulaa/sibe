@@ -1,0 +1,164 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - nightly
+      - 'rc/**'
+      - 'feat/**'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BOOTSTRAP_VERSION: "0.1.1"
+
+jobs:
+  test-and-bootstrap:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            asset: sibe-windows-x86_64.exe
+            sha256: 206dd3cd3d4c8eea0e40744bca56352b06714f00d3f53dd8de17b0cdd3101cc0
+            ext: .exe
+          - os: ubuntu-latest
+            asset: sibe-linux-x86_64
+            sha256: f83b04aa1d25801ee9d680e880d864943ad5934334a9c7287bca7678cef2a3ad
+            ext: ""
+          - os: ubuntu-24.04-arm
+            asset: sibe-linux-aarch64
+            sha256: e1f76f21af9fbda74b320bb5017ba375270f04af58f841c3b31349f2631f6b85
+            ext: ""
+          - os: macos-latest
+            asset: sibe-macos-aarch64
+            sha256: 1f9c90436a33497a33d81c85b52e8c730f0a84d781346a3e561673d2493c875e
+            ext: ""
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install LLVM and LLD (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm-dev lld clang g++ strace
+          echo "LD_LIBRARY_PATH=$(llvm-config --libdir):${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+
+      - name: Install LLVM and LLD (macOS)
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+        run: |
+          brew install llvm lld
+          LLVM_PREFIX="$(brew --prefix llvm)"
+          LLD_PREFIX="$(brew --prefix lld)"
+          echo "${LLVM_PREFIX}/bin" >> "$GITHUB_PATH"
+          echo "${LLD_PREFIX}/bin" >> "$GITHUB_PATH"
+          echo "LLVM_HOME=${LLVM_PREFIX}" >> "$GITHUB_ENV"
+          echo "DYLD_LIBRARY_PATH=${LLVM_PREFIX}/lib:${DYLD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+
+      - name: Configure LLVM PATH (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          echo "/c/Program Files/LLVM/bin" >> "$GITHUB_PATH"
+
+      - name: Download bootstrap compiler (v0.1.1)
+        shell: bash
+        run: |
+          calc_sha256() {
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "$1" | awk '{print $1}'
+            else
+              shasum -a 256 "$1" | awk '{print $1}'
+            fi
+          }
+          curl -fSL -o "sibe-bootstrap${{ matrix.ext }}" \
+            "https://github.com/sibe-lang/sibe/releases/download/${BOOTSTRAP_VERSION}/${{ matrix.asset }}"
+          GOT_HASH="$(calc_sha256 "sibe-bootstrap${{ matrix.ext }}")"
+          echo "bootstrap sha256: $GOT_HASH"
+          test "$GOT_HASH" = "${{ matrix.sha256 }}"
+          chmod +x "sibe-bootstrap${{ matrix.ext }}"
+          "./sibe-bootstrap${{ matrix.ext }}" version
+
+      - name: Confirm v0.1.1 raw clone errno with strace (Linux x86_64)
+        if: matrix.asset == 'sibe-linux-x86_64'
+        shell: bash
+        env:
+          SIBE_STD: ${{ github.workspace }}/std
+        run: |
+          cat > /tmp/repro_clone_011.sib << 'EOF'
+          import std/thread
+          func main() {
+              t :== thread.spawn(func() i64 { 1 })
+              println("v0.1.1 thread.spawn isValid={}", t.isValid())
+          }
+          EOF
+          ./sibe-bootstrap build /tmp/repro_clone_011.sib -o /tmp/repro_clone_011
+          strace -f -e trace=clone,clone3 /tmp/repro_clone_011 2>&1 || true
+          rm -f /tmp/repro_clone_011.sib /tmp/repro_clone_011
+
+      - name: Build Stage 1 compiler (bootstrap -> stage1)
+        shell: bash
+        env:
+          SIBE_STD: ${{ github.workspace }}/std
+        run: |
+          cd compiler
+          "../sibe-bootstrap${{ matrix.ext }}" build . --verify-ir --no-cache -o "../sibe-stage1${{ matrix.ext }}"
+
+      - name: Build Stage 2 compiler (stage1 -> stage2)
+        shell: bash
+        env:
+          SIBE_STD: ${{ github.workspace }}/std
+        run: |
+          cd compiler
+          "../sibe-stage1${{ matrix.ext }}" build . --verify-ir --no-cache -o "../sibe-stage2${{ matrix.ext }}"
+
+      - name: Build Stage 3 compiler and verify fixed-point (stage2 == stage3)
+        shell: bash
+        env:
+          SIBE_STD: ${{ github.workspace }}/std
+        run: |
+          calc_sha256() {
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "$1" | awk '{print $1}'
+            else
+              shasum -a 256 "$1" | awk '{print $1}'
+            fi
+          }
+          cd compiler
+          "../sibe-stage2${{ matrix.ext }}" build . --verify-ir --no-cache -o "../sibe-stage3${{ matrix.ext }}"
+          cd ..
+          H2="$(calc_sha256 "sibe-stage2${{ matrix.ext }}")"
+          H3="$(calc_sha256 "sibe-stage3${{ matrix.ext }}")"
+          echo "stage2 sha256: $H2"
+          echo "stage3 sha256: $H3"
+          test "$H2" = "$H3"
+
+      - name: Run compiler and stdlib test suite (Stage 3)
+        shell: bash
+        env:
+          SIBE_STD: ${{ github.workspace }}/std
+        run: |
+          cd compiler
+          "../sibe-stage3${{ matrix.ext }}" test . --verify-ir
+
+      - name: Check and smoke-run examples (Stage 3)
+        shell: bash
+        env:
+          SIBE_STD: ${{ github.workspace }}/std
+        run: |
+          for f in examples/*.sib; do
+            "./sibe-stage3${{ matrix.ext }}" check "$f"
+          done
+          "./sibe-stage3${{ matrix.ext }}" run examples/01_hello.sib
+          "./sibe-stage3${{ matrix.ext }}" run examples/06_stdlib_showcase.sib

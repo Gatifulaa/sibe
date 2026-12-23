@@ -92,7 +92,7 @@ func test_std_thread_spawn_join_and_contention() {
     assertEq(sharedSum.load(), i64(5000))
     assertEq(r2, i64(2500))
     assertEq(r3, i64(100))
-    assert(t1 != mainTid || mainTid > 0, "worker thread should have valid tid")
+    assert(t1 > 0 && t1 != mainTid, "worker thread must have a valid tid distinct from main thread")
 
     // Detach test
     detachedFlag :== atomic.atomicBool(false)
@@ -128,4 +128,28 @@ func test_std_thread_spawn_join_and_contention() {
     assert(resp.body == "mt-pong", "expected mt-pong body")
     assertEq(srvWorker.join(), i64(1))
     srv.close()
+}
+
+@test
+func test_std_thread_spawn_must_be_asynchronous() {
+    // Two-way rendezvous: `mainAfterSpawn` only becomes true AFTER `thread.spawn` returns
+    // to the caller. A synchronous stub that runs `fn` inside `spawn` before returning
+    // can never observe `mainAfterSpawn == true` and fails deterministically without hanging.
+    mainAfterSpawn :== atomic.atomicBool(false)
+    childStarted :== atomic.atomicBool(false)
+
+    w :== thread.spawn(func() i64 {
+        childStarted.store(true)
+        let spins: i64 = 0
+        while !mainAfterSpawn.load() && spins < 1000 {
+            thread.sleepMs(2)
+            spins = spins + 1
+        }
+        if mainAfterSpawn.load() : i64(1) ? i64(0)
+    })
+
+    mainAfterSpawn.store(true)
+    res := w.join()
+    assert(childStarted.load(), "spawned thread must execute")
+    assertEq(res, i64(1))
 }
