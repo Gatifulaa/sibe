@@ -375,3 +375,76 @@ func test_std_net_tcp_loopback() {
     cli.close()
     ln.close()
 }
+
+@test
+func test_std_net_nul_bytes_and_read_bytes() {
+    lnOpt := net.listen("127.0.0.1", 0, 8)
+    assert(lnOpt != null, "tcp listen for nul test")
+    if lnOpt == null {
+        return
+    }
+    let ln: net.TcpListener = lnOpt
+    port := ln.localPort()
+
+    cliOpt := net.connect("127.0.0.1", port)
+    assert(cliOpt != null, "tcp connect for nul test")
+    if cliOpt == null {
+        ln.close()
+        return
+    }
+    let cli: net.TcpStream = cliOpt
+
+    srvOpt := ln.accept()
+    assert(srvOpt != null, "tcp accept for nul test")
+    if srvOpt == null {
+        cli.close()
+        ln.close()
+        return
+    }
+    let srv: net.TcpStream = srvOpt
+    _ :== srv.setTimeout(1000)
+    _ :== cli.setTimeout(1000)
+
+    let wire: bytes.Bytes = bytes.newBytes()
+    let wirePtr: *bytes.Bytes = &wire
+    wirePtr.push('X')
+    wirePtr.push(0)
+    wirePtr.push('Y')
+    wirePtr.push(0)
+    wirePtr.push('Z')
+    wirePtr.push(0)
+    assertEq(cli.writeBytes(wirePtr), isize(6))
+
+    // Binary readBytes preserves exact byte count and all NUL bytes
+    rb := srv.readBytes(64)
+    assert(rb.ok && !rb.eof, "srv.readBytes ok")
+    assertEq(rb.data.len(), usize(6))
+    assertEq(rb.data.at(0), u8('X'))
+    assertEq(rb.data.at(1), u8(0))
+    assertEq(rb.data.at(2), u8('Y'))
+    assertEq(rb.data.at(3), u8(0))
+    assertEq(rb.data.at(4), u8('Z'))
+    assertEq(rb.data.at(5), u8(0))
+
+    // Binary readInto appends exact bytes into destination buffer without truncation
+    assertEq(srv.writeBytes(wirePtr), isize(6))
+    let dst: bytes.Bytes = bytes.fromString("P:")
+    ri := cli.readInto(&dst, 64)
+    assert(ri.ok && !ri.eof && ri.count == usize(6), "cli.readInto ok")
+    assertEq(dst.len(), usize(8))
+    assertEq(dst.at(0), u8('P'))
+    assertEq(dst.at(1), u8(':'))
+    assertEq(dst.at(2), u8('X'))
+    assertEq(dst.at(3), u8(0))
+    assertEq(dst.at(7), u8(0))
+
+    // Text convenience read() must reject NUL bytes instead of truncating
+    assertEq(srv.writeBytes(wirePtr), isize(6))
+    rt := cli.read(64)
+    assert(!rt.ok && rt.errCode == 22, "cli.read must fail on interior NUL byte")
+    assertEq(bytes.strLen(rt.data), usize(0))
+
+    srv.close()
+    cli.close()
+    ln.close()
+}

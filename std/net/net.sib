@@ -2,6 +2,21 @@ import std/bytes
 
 const MAX_NET_READ: usize = 67108864
 
+func hasNulByte(p: *u8, n: usize) bool {
+    let i: usize = 0
+    while i < n {
+        if p[i] == 0 {
+            return true
+        }
+        i = i + 1
+    }
+    false
+}
+
+func emptyNetBytes() bytes.Bytes {
+    bytes.withCap(16)
+}
+
 pub {
     struct TcpStream {
         pub fd: i64
@@ -16,6 +31,20 @@ pub {
         pub eof: bool,
         pub errCode: i32,
         pub data: string
+    }
+
+    struct NetBytesResult {
+        pub ok: bool,
+        pub eof: bool,
+        pub errCode: i32,
+        pub data: bytes.Bytes
+    }
+
+    struct NetIntoResult {
+        pub ok: bool,
+        pub eof: bool,
+        pub errCode: i32,
+        pub count: usize
     }
 
     func parseIpv4(host: string) ?u32 {
@@ -140,28 +169,67 @@ pub impl TcpStream {
         s.fd >= 0
     }
 
-    func read(s: *TcpStream, maxBytes: usize) NetReadResult {
+    func readBytes(s: *TcpStream, maxBytes: usize) NetBytesResult {
         if s.fd < 0 {
-            return NetReadResult{ok: false, eof: false, errCode: 22, data: ""}
+            return NetBytesResult{ok: false, eof: false, errCode: 22, data: emptyNetBytes()}
         }
         if maxBytes == 0 {
-            return NetReadResult{ok: true, eof: false, errCode: 0, data: ""}
+            return NetBytesResult{ok: true, eof: false, errCode: 0, data: emptyNetBytes()}
         }
         cap := if maxBytes > MAX_NET_READ : MAX_NET_READ ? maxBytes
-        buf := __alloc(cap + 1)
-        if __ptr_to_usize(buf) == 0 {
-            return NetReadResult{ok: false, eof: false, errCode: 12, data: ""}
+        scratch := __alloc(cap)
+        if __ptr_to_usize(scratch) == 0 {
+            return NetBytesResult{ok: false, eof: false, errCode: 12, data: emptyNetBytes()}
         }
-        n := __net_read(s.fd, buf, cap)
+        n := __net_read(s.fd, scratch, cap)
         if n < 0 {
-            return NetReadResult{ok: false, eof: false, errCode: i32(0 - n), data: ""}
+            return NetBytesResult{ok: false, eof: false, errCode: i32(0 - n), data: emptyNetBytes()}
         }
         if n == 0 {
-            return NetReadResult{ok: true, eof: true, errCode: 0, data: ""}
+            return NetBytesResult{ok: true, eof: true, errCode: 0, data: emptyNetBytes()}
         }
         un := usize(n)
-        buf[un] = '\0'
-        NetReadResult{ok: true, eof: false, errCode: 0, data: __ptr_to_str(buf)}
+        let out: bytes.Bytes = bytes.withCap(un + 1)
+        out.appendRaw(scratch, un)
+        NetBytesResult{ok: true, eof: false, errCode: 0, data: out}
+    }
+
+    func readInto(s: *TcpStream, dst: *bytes.Bytes, maxBytes: usize) NetIntoResult {
+        if s.fd < 0 {
+            return NetIntoResult{ok: false, eof: false, errCode: 22, count: 0}
+        }
+        if maxBytes == 0 {
+            return NetIntoResult{ok: true, eof: false, errCode: 0, count: 0}
+        }
+        cap := if maxBytes > MAX_NET_READ : MAX_NET_READ ? maxBytes
+        scratch := __alloc(cap)
+        if __ptr_to_usize(scratch) == 0 {
+            return NetIntoResult{ok: false, eof: false, errCode: 12, count: 0}
+        }
+        n := __net_read(s.fd, scratch, cap)
+        if n < 0 {
+            return NetIntoResult{ok: false, eof: false, errCode: i32(0 - n), count: 0}
+        }
+        if n == 0 {
+            return NetIntoResult{ok: true, eof: true, errCode: 0, count: 0}
+        }
+        un := usize(n)
+        dst.appendRaw(scratch, un)
+        NetIntoResult{ok: true, eof: false, errCode: 0, count: un}
+    }
+
+    func read(s: *TcpStream, maxBytes: usize) NetReadResult {
+        rb := s.readBytes(maxBytes)
+        if !rb.ok {
+            return NetReadResult{ok: false, eof: false, errCode: rb.errCode, data: ""}
+        }
+        if rb.eof {
+            return NetReadResult{ok: true, eof: true, errCode: 0, data: ""}
+        }
+        if hasNulByte(rb.data.dataPtr(), rb.data.len()) {
+            return NetReadResult{ok: false, eof: false, errCode: 22, data: ""}
+        }
+        NetReadResult{ok: true, eof: false, errCode: 0, data: rb.data.toString()}
     }
 
     func write(s: *TcpStream, data: string) isize {
