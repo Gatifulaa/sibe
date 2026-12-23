@@ -123,9 +123,14 @@ func test_std_thread_spawn_join_and_contention() {
     ub.appendStr("/mt")
     res :== http.get(ub.toString(), timeoutMs: 2000)
     assert(res.isOk(), "multithreaded http.get failed")
-    resp :== res.unwrap()
+    let resp: http.Response = res.unwrap()
     assertEq(resp.status, i32(200))
-    assert(resp.body == "mt-pong", "expected mt-pong body")
+    bt := resp.bodyText()
+    assert(bt != null, "expected non-null mt-pong bodyText")
+    if bt != null {
+        let bts: string = bt
+        assert(bts == "mt-pong", "expected mt-pong body")
+    }
     assertEq(srvWorker.join(), i64(1))
     srv.close()
 }

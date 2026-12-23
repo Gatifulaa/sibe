@@ -49,6 +49,19 @@ struct ServerInner {
     pub readTimeoutMs: i64
 }
 
+// Ownership and lifetime of `Request.body` and `Response.body` (`bytes.Bytes`):
+// - `bytes.Bytes` allocates its backing buffer via `__alloc` on the global process
+//   bump-allocator (OS virtual memory chunks). The runtime does not expose per-buffer
+//   `free`, so neither route handlers, client callers, nor `Server` free `body`
+//   manually; the OS reclaims the memory when the process exits.
+// - Closing the underlying `net.TcpStream` (at the end of `Server.acceptOnce` or
+//   `http.request` / `http.requestBytes`) does NOT invalidate `Request.body` or
+//   `Response.body`; both remain valid for the lifetime of the process.
+// - Aliasing & mutation caveat: `bytes.Bytes` is a `{ data, len, cap }` header.
+//   Copying `Request`, `Response`, or `body` by value shares the same backing buffer:
+//   `clear()` + `push()` overwrites shared bytes in place, while capacity growth
+//   (`ensureCap`, `push`, `append*`) allocates a new buffer and invalidates any raw
+//   pointer previously obtained from `body.dataPtr()`.
 pub {
     struct Request {
         pub method: string,
@@ -57,14 +70,14 @@ pub {
         pub query: string,
         pub version: string,
         pub headers: map.StrMap,
-        pub body: string
+        pub body: bytes.Bytes
     }
 
     struct Response {
         pub status: i32,
         pub reason: string,
         pub headers: map.StrMap,
-        pub body: string
+        pub body: bytes.Bytes
     }
 
     struct HttpResult {
@@ -77,6 +90,35 @@ pub {
     struct Server {
         pub inner: *ServerInner
     }
+}
+
+func hasNulInRange(raw: *u8, start: usize, end: usize) bool {
+    let i: usize = start
+    while i < end {
+        if raw[i] == 0 {
+            return true
+        }
+        i = i + 1
+    }
+    false
+}
+
+func sliceBytes(b: *bytes.Bytes, start: usize, end: usize) bytes.Bytes {
+    if start >= end || start >= b.len() {
+        return bytes.withCap(16)
+    }
+    clampedEnd := if end > b.len() : b.len() ? end
+    n := clampedEnd - start
+    let out: bytes.Bytes = bytes.withCap(n + 1)
+    out.appendRaw(__ptr_add(b.dataPtr(), start), n)
+    out
+}
+
+func bytesToTextChecked(b: *bytes.Bytes) ?string {
+    if hasNulInRange(b.dataPtr(), 0, b.len()) {
+        return null
+    }
+    b.toString()
 }
 
 func hasControlOrNewline(s: string) bool {
@@ -97,7 +139,7 @@ func emptyResponse() Response {
         status: 0,
         reason: "",
         headers: map.newStrMap(),
-        body: ""
+        body: bytes.withCap(16)
     }
 }
 
@@ -244,11 +286,14 @@ func readUntilHeaders(stream: *net.TcpStream, buf: *bytes.Bytes) ParsedHead {
             hend := findHeaderBoundary(buf.dataPtr(), buf.len(), &bodyStart)
             if hend >= 0 {
                 he := usize(hend)
+                if hasNulInRange(buf.dataPtr(), 0, he) {
+                    return ParsedHead{ok: false, errMsg: "HTTP headers contain NUL byte", headerEnd: 0, bodyStart: 0, rawHead: ""}
+                }
                 rawHead := buf.sliceToString(0, he)
                 return ParsedHead{ok: true, errMsg: "", headerEnd: he, bodyStart: bodyStart, rawHead: rawHead}
             }
         }
-        chunk := stream.read(4096)
+        chunk := stream.readInto(buf, 4096)
         if !chunk.ok {
             if chunk.errCode == 10060 || chunk.errCode == 11 || chunk.errCode == 110 {
                 return ParsedHead{ok: false, errMsg: "HTTP header read timed out", headerEnd: 0, bodyStart: 0, rawHead: ""}
@@ -258,7 +303,6 @@ func readUntilHeaders(stream: *net.TcpStream, buf: *bytes.Bytes) ParsedHead {
         if chunk.eof {
             return ParsedHead{ok: false, errMsg: "unexpected EOF while reading headers", headerEnd: 0, bodyStart: 0, rawHead: ""}
         }
-        buf.appendStr(chunk.data)
     }
     ParsedHead{ok: false, errMsg: "HTTP headers exceed 64 KiB limit", headerEnd: 0, bodyStart: 0, rawHead: ""}
 }
@@ -285,19 +329,18 @@ func parseHeaderLines(lines: *list.StrList, startIdx: usize, headers: *map.StrMa
     true
 }
 
-func readExactBody(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize, contentLen: usize) ?string {
+func readExactBody(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize, contentLen: usize) ?bytes.Bytes {
     if contentLen > MAX_HTTP_BODY_BYTES {
         return null
     }
     needTotal := bodyStart + contentLen
     while buf.len() < needTotal {
-        chunk := stream.read(8192)
+        chunk := stream.readInto(buf, 8192)
         if !chunk.ok || chunk.eof {
             return null
         }
-        buf.appendStr(chunk.data)
     }
-    buf.sliceToString(bodyStart, needTotal)
+    sliceBytes(buf, bodyStart, needTotal)
 }
 
 func parseHexSize(s: string) ?usize {
@@ -325,7 +368,7 @@ func parseHexSize(s: string) ?usize {
     val
 }
 
-func readChunkedBody(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize) ?string {
+func readChunkedBody(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize) ?bytes.Bytes {
     let out: bytes.Bytes = bytes.withCap(256)
     let cursor: usize = bodyStart
     while true {
@@ -347,16 +390,18 @@ func readChunkedBody(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize
             if (blen - cursor) >= MAX_HTTP_CHUNK_LINE {
                 return null
             }
-            chunk := stream.read(4096)
+            chunk := stream.readInto(buf, 4096)
             if !chunk.ok || chunk.eof {
                 return null
             }
-            buf.appendStr(chunk.data)
         }
         le := usize(lineEnd)
         let sizeLineEnd: usize = le
         if sizeLineEnd > cursor && buf.at(sizeLineEnd - 1) == '\r' {
             sizeLineEnd = sizeLineEnd - 1
+        }
+        if hasNulInRange(buf.dataPtr(), cursor, sizeLineEnd) {
+            return null
         }
         sizeLine := buf.sliceToString(cursor, sizeLineEnd)
         cszOpt := parseHexSize(sizeLine)
@@ -366,17 +411,16 @@ func readChunkedBody(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize
         let csz: usize = cszOpt
         cursor = le + 1
         if csz == 0 {
-            return out.toString()
+            break
         }
         if out.len() + csz > MAX_HTTP_BODY_BYTES {
             return null
         }
         while buf.len() < cursor + csz + 1 {
-            chunk := stream.read(8192)
+            chunk := stream.readInto(buf, 8192)
             if !chunk.ok || chunk.eof {
                 return null
             }
-            buf.appendStr(chunk.data)
         }
         srcPtr := __ptr_add(buf.dataPtr(), cursor)
         out.appendRaw(srcPtr, csz)
@@ -388,27 +432,26 @@ func readChunkedBody(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize
             cursor = cursor + 1
         }
     }
-    out.toString()
+    out
 }
 
-func readUntilEofBody(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize) ?string {
+func readUntilEofBody(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize) ?bytes.Bytes {
     while buf.len() - bodyStart <= MAX_HTTP_BODY_BYTES {
-        chunk := stream.read(8192)
+        chunk := stream.readInto(buf, 8192)
         if !chunk.ok {
             if buf.len() > bodyStart {
-                return buf.sliceToString(bodyStart, buf.len())
+                return sliceBytes(buf, bodyStart, buf.len())
             }
-            return ""
+            return bytes.withCap(16)
         }
         if chunk.eof {
-            return buf.sliceToString(bodyStart, buf.len())
+            return sliceBytes(buf, bodyStart, buf.len())
         }
-        buf.appendStr(chunk.data)
     }
     null
 }
 
-func readBodyByHeaders(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize, hdrs: *map.StrMap, allowEof: bool, errOut: *string) ?string {
+func readBodyByHeaders(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize, hdrs: *map.StrMap, allowEof: bool, errOut: *string) ?bytes.Bytes {
     teOpt := hdrs.getStr("transfer-encoding")
     clOpt := hdrs.getStr("content-length")
     if teOpt != null && bytes.strContains(bytes.strToLower(teOpt), "chunked") {
@@ -441,7 +484,7 @@ func readBodyByHeaders(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usi
         }
         return bOpt
     }
-    ""
+    bytes.withCap(16)
 }
 
 pub {
@@ -465,7 +508,7 @@ pub {
         "Unknown"
     }
 
-    func response(status: i32, body: string, contentType: string = "application/octet-stream") Response {
+    func responseBytes(status: i32, body: bytes.Bytes, contentType: string = "application/octet-stream") Response {
         let headers: map.StrMap = map.newStrMap()
         if bytes.strLen(contentType) > 0 {
             headers.setStr("content-type", contentType)
@@ -476,6 +519,10 @@ pub {
             headers: headers,
             body: body
         }
+    }
+
+    func response(status: i32, body: string, contentType: string = "application/octet-stream") Response {
+        responseBytes(status, bytes.fromString(body), contentType)
     }
 
     func text(status: i32, body: string) Response {
@@ -490,7 +537,7 @@ pub {
         response(status, body, "application/json; charset=utf-8")
     }
 
-    func request(method: string, url: string, body: string = "", contentType: string = "", headers: ?*map.StrMap = null, timeoutMs: i64 = 5000) HttpResult {
+    func requestBytes(method: string, url: string, body: *bytes.Bytes, contentType: string = "", headers: ?*map.StrMap = null, timeoutMs: i64 = 5000) HttpResult {
         mUpper := bytes.strToUpper(bytes.strTrim(method))
         if bytes.strLen(mUpper) == 0 || hasControlOrNewline(mUpper) {
             return failResult(22, "invalid HTTP method")
@@ -511,7 +558,8 @@ pub {
         tmo := if timeoutMs <= 0 : DEFAULT_HTTP_TIMEOUT_MS ? timeoutMs
         _ :== stream.setTimeout(tmo)
 
-        let reqBuf: bytes.Bytes = bytes.withCap(256 + bytes.strLen(body))
+        blen := body.len()
+        let reqBuf: bytes.Bytes = bytes.withCap(256 + blen)
         reqBuf.appendStr(mUpper)
         reqBuf.push(' ')
         reqBuf.appendStr(u.target)
@@ -533,14 +581,14 @@ pub {
                 k := keys.get(ki)
                 if hasControlOrNewline(k) {
                     stream.close()
-                    return failResult(22, "header name contains CR/LF")
+                    return failResult(22, "header name contains CR/LF or NUL")
                 }
                 vOpt := hm.getStr(k)
                 if vOpt != null {
                     let v: string = vOpt
                     if hasControlOrNewline(v) {
                         stream.close()
-                        return failResult(22, "header value contains CR/LF")
+                        return failResult(22, "header value contains CR/LF or NUL")
                     }
                     kl := bytes.strToLower(k)
                     if kl == "content-type" { hasContentType = true }
@@ -558,13 +606,12 @@ pub {
         if bytes.strLen(contentType) > 0 && !hasContentType {
             if hasControlOrNewline(contentType) {
                 stream.close()
-                return failResult(22, "content-type contains CR/LF")
+                return failResult(22, "content-type contains CR/LF or NUL")
             }
             reqBuf.appendStr("Content-Type: ")
             reqBuf.appendStr(contentType)
             reqBuf.appendStr("\r\n")
         }
-        blen := bytes.strLen(body)
         if (blen > 0 || mUpper == "POST" || mUpper == "PUT" || mUpper == "PATCH") && !hasContentLength {
             reqBuf.appendStr("Content-Length: ")
             reqBuf.appendU64(u64(blen))
@@ -572,7 +619,7 @@ pub {
         }
         reqBuf.appendStr("\r\n")
         if blen > 0 {
-            reqBuf.appendStr(body)
+            reqBuf.appendBytes(body)
         }
 
         let sent: isize = 0
@@ -638,13 +685,13 @@ pub {
             return failResult(22, "malformed HTTP response header")
         }
 
-        let respBody: string = ""
+        let respBody: bytes.Bytes = bytes.withCap(16)
         let bodyErr: string = ""
         let bodyOk: bool = false
         {
             bOpt := readBodyByHeaders(&stream, &recvBuf, head.bodyStart, &respHeaders, true, &bodyErr)
             if bOpt != null {
-                let b: string = bOpt
+                let b: bytes.Bytes = bOpt
                 respBody = b
                 bodyOk = true
             }
@@ -668,8 +715,17 @@ pub {
         }
     }
 
+    func request(method: string, url: string, body: string = "", contentType: string = "", headers: ?*map.StrMap = null, timeoutMs: i64 = 5000) HttpResult {
+        let rawBody: bytes.Bytes = bytes.fromString(body)
+        requestBytes(method, url, &rawBody, contentType, headers, timeoutMs)
+    }
+
     func get(url: string, timeoutMs: i64 = 5000) HttpResult {
         request("GET", url, "", "", null, timeoutMs)
+    }
+
+    func postBytes(url: string, body: *bytes.Bytes, contentType: string = "application/octet-stream", timeoutMs: i64 = 5000) HttpResult {
+        requestBytes("POST", url, body, contentType, null, timeoutMs)
     }
 
     func post(url: string, body: string, contentType: string = "application/json", timeoutMs: i64 = 5000) HttpResult {
@@ -725,6 +781,12 @@ pub impl Request {
     func header(self: *Request, name: string) ?string {
         self.headers.getStr(bytes.strToLower(name))
     }
+
+    // Returns the body as text, or `null` if the payload contains any interior `\0` byte
+    // (avoiding silent NUL-termination truncation).
+    func bodyText(self: *Request) ?string {
+        bytesToTextChecked(&self.body)
+    }
 }
 
 pub impl Response {
@@ -737,6 +799,12 @@ pub impl Response {
             return
         }
         self.headers.setStr(bytes.strToLower(name), value)
+    }
+
+    // Returns the body as text, or `null` if the payload contains any interior `\0` byte
+    // (avoiding silent NUL-termination truncation).
+    func bodyText(self: *Response) ?string {
+        bytesToTextChecked(&self.body)
     }
 }
 
@@ -763,7 +831,7 @@ pub impl HttpResult {
 
 func formatHttpResponse(resp: *Response) bytes.Bytes {
     reason := if bytes.strLen(resp.reason) > 0 : resp.reason ? reasonPhrase(resp.status)
-    blen := bytes.strLen(resp.body)
+    blen := resp.body.len()
     let out: bytes.Bytes = bytes.withCap(192 + blen)
     out.appendStr("HTTP/1.1 ")
     out.appendU64(u64(resp.status))
@@ -802,7 +870,7 @@ func formatHttpResponse(resp: *Response) bytes.Bytes {
     }
     out.appendStr("\r\n")
     if blen > 0 {
-        out.appendStr(resp.body)
+        out.appendRaw(resp.body.dataPtr(), blen)
     }
     out
 }
@@ -850,13 +918,13 @@ func readServerRequest(stream: *net.TcpStream) ?Request {
         query = bytes.strSlice(rawTarget, qi + 1, bytes.strLen(rawTarget))
     }
 
-    let reqBody: string = ""
+    let reqBody: bytes.Bytes = bytes.withCap(16)
     let bodyErr: string = ""
     let bodyOk: bool = false
     {
         bOpt := readBodyByHeaders(stream, &recvBuf, head.bodyStart, &reqHeaders, false, &bodyErr)
         if bOpt != null {
-            let b: string = bOpt
+            let b: bytes.Bytes = bOpt
             reqBody = b
             bodyOk = true
         }
