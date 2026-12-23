@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - nightly
+      - 'rc/**'
+      - 'feat/**'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BOOTSTRAP_VERSION: "0.1.1"
+
+jobs:
+  test-and-bootstrap:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            asset: sibe-windows-x86_64.exe
+            sha256: 206dd3cd3d4c8eea0e40744bca56352b06714f00d3f53dd8de17b0cdd3101cc0
+            ext: .exe
+          - os: ubuntu-latest
+            asset: sibe-linux-x86_64
+            sha256: f83b04aa1d25801ee9d680e880d864943ad5934334a9c7287bca7678cef2a3ad
+            ext: ""
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install LLVM and LLD (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm-dev lld clang g++
+          echo "LD_LIBRARY_PATH=$(llvm-config --libdir):${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+
+      - name: Configure LLVM PATH (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          echo "/c/Program Files/LLVM/bin" >> "$GITHUB_PATH"
+
+      - name: Download bootstrap compiler (v0.1.1)
+        shell: bash
+        run: |
+          curl -fSL -o "sibe-bootstrap${{ matrix.ext }}" \
+            "https://github.com/sibe-lang/sibe/releases/download/${BOOTSTRAP_VERSION}/${{ matrix.asset }}"
+          GOT_HASH="$(sha256sum "sibe-bootstrap${{ matrix.ext }}" | awk '{print $1}')"
+          echo "bootstrap sha256: $GOT_HASH"
+          test "$GOT_HASH" = "${{ matrix.sha256 }}"
+          chmod +x "sibe-bootstrap${{ matrix.ext }}"
+          "./sibe-bootstrap${{ matrix.ext }}" version
+
+      - name: Build Stage 1 compiler (bootstrap -> stage1)
+        shell: bash
+        env:
+          SIBE_STD: ${{ github.workspace }}/std
+        run: |
+          cd compiler
+          "../sibe-bootstrap${{ matrix.ext }}" build . --verify-ir --no-cache -o "../sibe-stage1${{ matrix.ext }}"
+
+      - name: Build Stage 2 compiler (stage1 -> stage2)
+        shell: bash
+        env:
+          SIBE_STD: ${{ github.workspace }}/std
+        run: |
+          cd compiler
+          "../sibe-stage1${{ matrix.ext }}" build . --verify-ir --no-cache -o "../sibe-stage2${{ matrix.ext }}"
+
+      - name: Build Stage 3 compiler and verify fixed-point (stage2 == stage3)
+        shell: bash
+        env:
+          SIBE_STD: ${{ github.workspace }}/std
+        run: |
+          cd compiler
+          "../sibe-stage2${{ matrix.ext }}" build . --verify-ir --no-cache -o "../sibe-stage3${{ matrix.ext }}"
+          cd ..
+          H2="$(sha256sum "sibe-stage2${{ matrix.ext }}" | awk '{print $1}')"
+          H3="$(sha256sum "sibe-stage3${{ matrix.ext }}" | awk '{print $1}')"
+          echo "stage2 sha256: $H2"
+          echo "stage3 sha256: $H3"
+          test "$H2" = "$H3"
+
+      - name: Run compiler and stdlib test suite (Stage 3)
+        shell: bash
+        env:
+          SIBE_STD: ${{ github.workspace }}/std
+        run: |
+          cd compiler
+          "../sibe-stage3${{ matrix.ext }}" test . --verify-ir
+
+      - name: Check and smoke-run examples (Stage 3)
+        shell: bash
+        env:
+          SIBE_STD: ${{ github.workspace }}/std
+        run: |
+          for f in examples/*.sib; do
+            "./sibe-stage3${{ matrix.ext }}" check "$f"
+          done
+          "./sibe-stage3${{ matrix.ext }}" run examples/01_hello.sib
+          "./sibe-stage3${{ matrix.ext }}" run examples/06_stdlib_showcase.sib
