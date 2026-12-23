@@ -203,6 +203,86 @@ func test_std_os_paths_files_and_walkdir() {
 }
 
 @test
+func test_std_io_nul_bytes_and_read_bytes() {
+    dir := os.makeTempDir("sibe-io-nul-")
+    binPath := os.joinPath(dir, "payload.bin")
+
+    let raw: bytes.Bytes = bytes.newBytes()
+    raw.push(0)
+    raw.push('A')
+    raw.push('B')
+    raw.push(0)
+    raw.push('C')
+    raw.push('D')
+    raw.push('\n')
+    assertEq(raw.len(), usize(7))
+    assert(io.writeBytes(binPath, &raw), "writeBytes with NULs ok")
+
+    // Binary read preserves full payload and exact length
+    rb := io.readBytes(binPath)
+    assert(rb.ok && rb.errCode == io.ERR_NONE, "io.readBytes must succeed")
+    assertEq(rb.data.len(), usize(7))
+    assertEq(rb.data.at(0), u8(0))
+    assertEq(rb.data.at(1), u8('A'))
+    assertEq(rb.data.at(2), u8('B'))
+    assertEq(rb.data.at(3), u8(0))
+    assertEq(rb.data.at(4), u8('C'))
+    assertEq(rb.data.at(5), u8('D'))
+    assertEq(rb.data.at(6), u8('\n'))
+
+    // Text readFile must fail with ERR_INVALID instead of silently truncating
+    rf := io.readFile(binPath)
+    assert(!rf.ok && rf.errCode == io.ERR_INVALID, "io.readFile must reject interior NUL bytes")
+    assertEq(bytes.strLen(rf.text), usize(0))
+
+    // appendBytes preserves interior NUL bytes
+    let extra: bytes.Bytes = bytes.newBytes()
+    extra.push(0)
+    extra.push('Z')
+    assert(io.appendBytes(binPath, &extra), "appendBytes with NUL ok")
+    rb2 := io.readBytes(binPath)
+    assert(rb2.ok, "readBytes after appendBytes ok")
+    assertEq(rb2.data.len(), usize(9))
+    assertEq(rb2.data.at(7), u8(0))
+    assertEq(rb2.data.at(8), u8('Z'))
+
+    // readExactBytes succeeds while readExact and readLine reject NUL bytes
+    fd1 := __sys_open(binPath, 0, 0)
+    assert(fd1 >= 0, "open binPath for readExactBytes")
+    if fd1 >= 0 {
+        reb := io.readExactBytes(fd1, 6)
+        _ :== __sys_close(fd1)
+        assert(reb.ok && reb.data.len() == usize(6), "readExactBytes preserves NULs")
+        assertEq(reb.data.at(0), u8(0))
+        assertEq(reb.data.at(5), u8('D'))
+    }
+
+    fd2 := __sys_open(binPath, 0, 0)
+    assert(fd2 >= 0, "open binPath for readExact")
+    if fd2 >= 0 {
+        re := io.readExact(fd2, 6)
+        _ :== __sys_close(fd2)
+        assert(!re.ok && re.errCode == io.ERR_INVALID, "readExact must reject NUL bytes")
+    }
+
+    fd3 := __sys_open(binPath, 0, 0)
+    assert(fd3 >= 0, "open binPath for readLine")
+    if fd3 >= 0 {
+        rl := io.readLine(fd3)
+        _ :== __sys_close(fd3)
+        assert(!rl.ok && rl.errCode == io.ERR_INVALID, "readLine must reject NUL bytes")
+    }
+
+    // Valid UTF-8/ASCII text file still works through readFile
+    txtPath := os.joinPath(dir, "plain.txt")
+    assert(io.writeFile(txtPath, "hello sibe"), "writeFile plain text")
+    tf := io.readFile(txtPath)
+    assert(tf.ok && tf.text == "hello sibe", "readFile plain text ok")
+
+    assert(os.removeDirAll(dir), "cleanup io nul test dir")
+}
+
+@test
 func test_std_json_float_and_clone() {
     pr := json.parse("{\"ok\":true,\"n\":7,\"pi\":3.5}")
     assert(pr.ok && pr.value.kind == json.JSON_OBJECT, "json parse object")
