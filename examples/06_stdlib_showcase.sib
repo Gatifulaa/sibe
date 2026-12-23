@@ -35,9 +35,13 @@ func main() {
     filePath := os.joinPath(tmpDir, "sample.txt")
 
     if !io.writeBytes(filePath, &doc) : panic("failed to write sample file")
+    rawRes := io.readBytes(filePath)
+    if !rawRes.ok : panic("failed to read sample bytes: err={}", rawRes.errCode)
+    println("Read {} raw bytes via io.readBytes", rawRes.data.len())
+
     res := io.readFile(filePath)
     if !res.ok : panic("failed to read sample file: err={}", res.errCode)
-    println("Read {} bytes: {}", bytes.strLen(res.text), res.text)
+    println("Read {} text bytes: {}", bytes.strLen(res.text), res.text)
 
     // 3. Tokenize words with std/bytes -> std/list + std/map
     let words: list.StrList = list.newStrList()
