@@ -316,6 +316,36 @@ func test_std_json_float_and_clone() {
 }
 
 @test
+func test_std_json_rejects_u0000_in_values_and_keys() {
+    rStr := json.parse("\"AB\\u0000CD\"")
+    assert(!rStr.ok && bytes.strLen(rStr.error) > 0, "top-level string with \\u0000 must fail")
+
+    rOnly := json.parse("\"\\u0000\"")
+    assert(!rOnly.ok, "string with sole \\u0000 must fail")
+
+    rField := json.parse("{\"msg\":\"hi\\u0000there\"}")
+    assert(!rField.ok, "object field value with \\u0000 must fail")
+
+    rArr := json.parse("[\"ok\",\"bad\\u0000item\"]")
+    assert(!rArr.ok, "array string item with \\u0000 must fail")
+
+    rKey := json.parse("{\"k\\u00001\":10,\"k\\u00002\":20}")
+    assert(!rKey.ok && bytes.strLen(rKey.error) > 0, "object key with \\u0000 must fail instead of colliding")
+
+    // Non-NUL unicode escapes continue to parse cleanly
+    rValid := json.parse("{\"ctrl\":\"a\\u0001b\\u0041c\"}")
+    assert(rValid.ok, "non-NUL \\uXXXX escapes must succeed")
+    ctrlOpt := rValid.value.getStr("ctrl")
+    assert(ctrlOpt != null, "ctrl field present")
+    if ctrlOpt != null {
+        let cs: string = ctrlOpt
+        assertEq(bytes.strLen(cs), usize(5))
+        assertEq(bytes.strByteAt(cs, 1), u8(1))
+        assertEq(bytes.strByteAt(cs, 3), u8('A'))
+    }
+}
+
+@test
 func test_std_time_and_hash() {
     t0 := time.nowMs()
     ns0 := time.nowNs()
