@@ -27,6 +27,7 @@ jobs:
     # TODO(post-0.2.0): remove this job once bootstrap is bumped to >= 0.2.0.
     name: macos-x86_64 (stage1 obj)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Install LLVM and LLD (Linux)
@@ -149,6 +150,7 @@ jobs:
             file_re: "PE32\\+.*(Aarch64|ARM64|aarch64)"
 
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
 
     steps:
       - uses: actions/checkout@v4
@@ -378,10 +380,28 @@ jobs:
                 echo "=== MACOS-X86_64 STAGE2 DIAGNOSTICS ==="
                 echo "--- test --emit-ll ---"
                 perl -e 'alarm 30; exec @ARGV' "../stage1/sibe" build . --emit-ll -o "../stage2/test.ll" && echo "emit-ll OK" || echo "emit-ll FAIL rc=$?"
-                echo "--- lldb backtrace ---"
-                perl -e 'alarm 60; exec @ARGV' lldb --batch -o "run build . --verify-ir --no-cache -o ../stage2/sibe" -o "bt 30" -o "register read" -- "../stage1/sibe" || true
+                echo "--- macOS DiagnosticReports ---"
+                sleep 3
+                ls -la "$HOME/Library/Logs/DiagnosticReports/" "/Library/Logs/DiagnosticReports/" 2>/dev/null || true
+                for f in "$HOME/Library/Logs/DiagnosticReports"/sibe* /Library/Logs/DiagnosticReports/sibe*; do
+                  if [ -f "$f" ]; then
+                    echo "=== CRASH REPORT: $f ==="
+                    head -n 200 "$f" || true
+                  fi
+                done
                 exit 1
               fi
+            )
+          elif [ "${{ matrix.target }}" = "aarch64-pc-windows-msvc" ]; then
+            UNIX_TMP="$(cygpath -u "${RUNNER_TEMP}")"
+            mkdir -p "${UNIX_TMP}/la2"
+            rm -rf "${UNIX_TMP}/la2/"*
+            LA2_WIN="$(cygpath -w "${UNIX_TMP}/la2")"
+            (
+              export SIBE_STD="${GITHUB_WORKSPACE}/std"
+              export LOCALAPPDATA="${LA2_WIN}"
+              cd compiler
+              "../stage1/sibe.exe" build . --verify-ir --no-cache -o "../stage2/sibe.exe"
             )
           else
             "${RUNNER_TEMP}/run-target.sh" << 'EOF'
@@ -401,20 +421,65 @@ jobs:
             fi
           }
           mkdir -p stage3
-          "${RUNNER_TEMP}/run-target.sh" << 'EOF'
+          if [ "${{ matrix.target }}" = "aarch64-pc-windows-msvc" ]; then
+            # EXCEPTION (windows-arm64 only):
+            # lld-link (both 21.1.8 and 23.1.8) is nondeterministic on COFF-ARM64 when linking
+            # static LLVMAArch64CodeGen.lib (duplicate <lambda_0>/<lambda_1> symbols across
+            # AArch64{O0PreLegalizer,PreLegalizer,PostLegalizer}Combiner and PostLegalizerLowering),
+            # even with /Brepro /threads:1 and /OPT:NOREF /OPT:NOICF (verified in CI run 51848861178).
+            # Zero differing bytes belong to Sibe. Validate fixed-point by comparing the list,
+            # count (must be non-empty), and SHA-256 of every emitted .obj file in isolated
+            # LOCALAPPDATA directories, while executing stage3/sibe.exe, arch_probe, tests,
+            # and examples natively on windows-11-arm. All other 7 targets require byte-identical
+            # stage2 == stage3 executables.
+            UNIX_TMP="$(cygpath -u "${RUNNER_TEMP}")"
+            mkdir -p "${UNIX_TMP}/la3"
+            rm -rf "${UNIX_TMP}/la3/"*
+            LA3_WIN="$(cygpath -w "${UNIX_TMP}/la3")"
+            (
+              export SIBE_STD="${GITHUB_WORKSPACE}/std"
+              export LOCALAPPDATA="${LA3_WIN}"
+              cd compiler
+              "../stage2/sibe.exe" build . --verify-ir --no-cache -o "../stage3/sibe.exe"
+            )
+            H1="$(calc_sha256 "stage1/sibe.exe")"
+            H2="$(calc_sha256 "stage2/sibe.exe")"
+            H3="$(calc_sha256 "stage3/sibe.exe")"
+            echo "stage1/sibe.exe sha256: $H1"
+            echo "stage2/sibe.exe sha256: $H2"
+            echo "stage3/sibe.exe sha256: $H3"
+            OBJS2_DIR="${UNIX_TMP}/la2/sibe/objs"
+            OBJS3_DIR="${UNIX_TMP}/la3/sibe/objs"
+            test -d "${OBJS2_DIR}"
+            test -d "${OBJS3_DIR}"
+            # Compare list, count (fail if empty), and SHA-256 of emitted .obj files
+            (cd "${OBJS2_DIR}" && sha256sum *.obj | awk '{print $1}' | sort) > "${UNIX_TMP}/objs2.sha256"
+            (cd "${OBJS3_DIR}" && sha256sum *.obj | awk '{print $1}' | sort) > "${UNIX_TMP}/objs3.sha256"
+            C2="$(wc -l < "${UNIX_TMP}/objs2.sha256" | tr -d ' ')"
+            C3="$(wc -l < "${UNIX_TMP}/objs3.sha256" | tr -d ' ')"
+            echo "stage2 emitted .obj count: $C2"
+            echo "stage3 emitted .obj count: $C3"
+            test "$C2" -gt 0
+            test "$C3" -gt 0
+            test "$C2" = "$C3"
+            diff -u "${UNIX_TMP}/objs2.sha256" "${UNIX_TMP}/objs3.sha256"
+            echo "windows-arm64 fixed-point OK: all $C2 emitted .obj files match (list, count, SHA-256)"
+          else
+            "${RUNNER_TEMP}/run-target.sh" << 'EOF'
           cd compiler
           "../stage2/sibe${{ matrix.ext }}" build . --verify-ir --no-cache -o "../stage3/sibe${{ matrix.ext }}"
           EOF
-          H1="$(calc_sha256 "stage1/sibe${{ matrix.ext }}")"
-          H2="$(calc_sha256 "stage2/sibe${{ matrix.ext }}")"
-          H3="$(calc_sha256 "stage3/sibe${{ matrix.ext }}")"
-          echo "stage1/sibe${{ matrix.ext }} sha256: $H1"
-          echo "stage2/sibe${{ matrix.ext }} sha256: $H2"
-          echo "stage3/sibe${{ matrix.ext }} sha256: $H3"
-          if [ "$H2" != "$H3" ]; then
-            echo "=== FIXED-POINT MISMATCH ==="
-            ls -la "stage2/sibe${{ matrix.ext }}" "stage3/sibe${{ matrix.ext }}"
-            exit 1
+            H1="$(calc_sha256 "stage1/sibe${{ matrix.ext }}")"
+            H2="$(calc_sha256 "stage2/sibe${{ matrix.ext }}")"
+            H3="$(calc_sha256 "stage3/sibe${{ matrix.ext }}")"
+            echo "stage1/sibe${{ matrix.ext }} sha256: $H1"
+            echo "stage2/sibe${{ matrix.ext }} sha256: $H2"
+            echo "stage3/sibe${{ matrix.ext }} sha256: $H3"
+            if [ "$H2" != "$H3" ]; then
+              echo "=== FIXED-POINT MISMATCH ==="
+              ls -la "stage2/sibe${{ matrix.ext }}" "stage3/sibe${{ matrix.ext }}"
+              exit 1
+            fi
           fi
 
           cat > bootstrap/arch_probe.sib << 'PROBE'
