@@ -242,9 +242,10 @@ jobs:
             # The published 0.1.1 sibe-windows-x86.exe has the 32-bit INVALID_HANDLE_VALUE
             # zero-extension bug (ptrtoint ptr %h to i64 turns 0xFFFFFFFF into +4294967295),
             # making io.fileExists() return true for every non-existent import path.
-            # We cross-compile ONLY stage1/sibe.exe using the verified 0.1.1 x86_64 compiler;
-            # stage1 -> stage2 -> stage3 (stage2 == stage3), tests, and examples all execute
-            # natively as 32-bit i386 binaries.
+            # Because 0.1.1 sibe-windows-x86_64.exe also embeds 0.1.1's old 32-bit runtime
+            # template, we first compile the current branch on host x86_64 and use it ONLY
+            # to cross-compile stage1/sibe.exe (i686); stage1 -> stage2 -> stage3 (stage2 == stage3),
+            # tests, and examples all execute natively as 32-bit i386 binaries.
             # TODO(post-0.2.0): remove this branch once bootstrap is bumped to >= 0.2.0.
             calc_sha256() {
               if command -v sha256sum >/dev/null 2>&1; then
@@ -261,7 +262,16 @@ jobs:
             test "$HOST_HASH" = "206dd3cd3d4c8eea0e40744bca56352b06714f00d3f53dd8de17b0cdd3101cc0"
             cp "/c/Program Files/LLVM/bin/LLVM-C.dll" bootstrap-x64/
             export SIBE_STD="${GITHUB_WORKSPACE}/std"
-            (cd compiler && ../bootstrap-x64/sibe-x64.exe build . --target i686-pc-windows-msvc --verify-ir --no-cache -o ../stage1/sibe.exe)
+            (
+              export LLVM_HOME='C:\Program Files\LLVM'
+              export PATH="/c/Program Files/LLVM/bin:${PATH}"
+              cd compiler
+              ../bootstrap-x64/sibe-x64.exe build . --verify-ir --no-cache -o ../bootstrap-x64/sibe-host-fixed.exe
+            )
+            (
+              cd compiler
+              ../bootstrap-x64/sibe-host-fixed.exe build . --target i686-pc-windows-msvc --verify-ir --no-cache -o ../stage1/sibe.exe
+            )
             rm -rf bootstrap-x64
             file "stage1/sibe.exe"
             file "stage1/sibe.exe" | grep -E '${{ matrix.file_re }}'
@@ -296,11 +306,29 @@ jobs:
           cd compiler
           "../stage2/sibe${{ matrix.ext }}" build . --verify-ir --no-cache -o "../stage3/sibe${{ matrix.ext }}"
           EOF
+          H1="$(calc_sha256 "stage1/sibe${{ matrix.ext }}")"
           H2="$(calc_sha256 "stage2/sibe${{ matrix.ext }}")"
           H3="$(calc_sha256 "stage3/sibe${{ matrix.ext }}")"
+          echo "stage1/sibe${{ matrix.ext }} sha256: $H1"
           echo "stage2/sibe${{ matrix.ext }} sha256: $H2"
           echo "stage3/sibe${{ matrix.ext }} sha256: $H3"
-          test "$H2" = "$H3"
+          if [ "$H2" != "$H3" ]; then
+            echo "=== FIXED-POINT MISMATCH DIAGNOSTICS ==="
+            ls -la "stage2/sibe${{ matrix.ext }}" "stage3/sibe${{ matrix.ext }}"
+            cmp -l "stage2/sibe${{ matrix.ext }}" "stage3/sibe${{ matrix.ext }}" | head -n 60 || true
+            if command -v llvm-readobj >/dev/null 2>&1; then
+              llvm-readobj --file-header --sections --coff-debug-directory "stage2/sibe${{ matrix.ext }}" || true
+              llvm-readobj --file-header --sections --coff-debug-directory "stage3/sibe${{ matrix.ext }}" || true
+            fi
+            mkdir -p stage4
+            "${RUNNER_TEMP}/run-target.sh" << 'EOF4'
+          cd compiler
+          "../stage3/sibe${{ matrix.ext }}" build . --verify-ir --no-cache -o "../stage4/sibe${{ matrix.ext }}"
+          EOF4
+            H4="$(calc_sha256 "stage4/sibe${{ matrix.ext }}")"
+            echo "stage4/sibe${{ matrix.ext }} sha256: $H4"
+            exit 1
+          fi
 
           cat > bootstrap/arch_probe.sib << 'PROBE'
           import std/os
