@@ -328,52 +328,43 @@ jobs:
           echo "stage3/sibe${{ matrix.ext }} sha256: $H3"
           if [ "$H2" != "$H3" ]; then
             echo "=== FIXED-POINT MISMATCH DIAGNOSTICS ==="
-            "${RUNNER_TEMP}/run-target.sh" << 'EOFIR'
-          cd compiler
-          "../stage1/sibe${{ matrix.ext }}" build . --emit-ll -o "../stage2/sibe_ir.ll"
-          "../stage2/sibe${{ matrix.ext }}" build . --emit-ll -o "../stage3/sibe_ir.ll"
-          EOFIR
-            IR2="$(calc_sha256 "stage2/sibe_ir.ll")"
-            IR3="$(calc_sha256 "stage3/sibe_ir.ll")"
-            echo "stage2 IR sha256: $IR2"
-            echo "stage3 IR sha256: $IR3"
-            if [ "$IR2" != "$IR3" ]; then
-              diff -u "stage2/sibe_ir.ll" "stage3/sibe_ir.ll" | head -n 120 || true
+            if [ "${{ matrix.target }}" = "aarch64-pc-windows-msvc" ]; then
+              UNIX_TMP="$(cygpath -u "${RUNNER_TEMP}")"
+              mkdir -p "${UNIX_TMP}/la2" "${UNIX_TMP}/la3" "${UNIX_TMP}/la4"
+              rm -rf "${UNIX_TMP}/la2/"* "${UNIX_TMP}/la3/"* "${UNIX_TMP}/la4/"*
+              LA2_WIN="$(cygpath -w "${UNIX_TMP}/la2")"
+              LA3_WIN="$(cygpath -w "${UNIX_TMP}/la3")"
+              LA4_WIN="$(cygpath -w "${UNIX_TMP}/la4")"
+              (
+                export SIBE_STD="${GITHUB_WORKSPACE}/std"
+                export LOCALAPPDATA="${LA2_WIN}"
+                cd compiler
+                "../stage1/sibe.exe" build . --verify-ir --no-cache -o "../stage2/sibe_chk.exe"
+              )
+              (
+                export SIBE_STD="${GITHUB_WORKSPACE}/std"
+                export LOCALAPPDATA="${LA3_WIN}"
+                cd compiler
+                "../stage2/sibe.exe" build . --verify-ir --no-cache -o "../stage3/sibe_chk.exe"
+              )
+              (
+                export SIBE_STD="${GITHUB_WORKSPACE}/std"
+                export LOCALAPPDATA="${LA4_WIN}"
+                cd compiler
+                "../stage3/sibe.exe" build . --verify-ir --no-cache -o "../stage4_chk.exe"
+              )
+              echo "stage2_chk sha256: $(calc_sha256 stage2/sibe_chk.exe)"
+              echo "stage3_chk sha256: $(calc_sha256 stage3/sibe_chk.exe)"
+              echo "stage4_chk sha256: $(calc_sha256 stage4_chk.exe)"
+              (cd "${UNIX_TMP}/la2/sibe/objs" && sha256sum *.obj | awk '{print $1}' | sort) > "${UNIX_TMP}/objs2.txt"
+              (cd "${UNIX_TMP}/la3/sibe/objs" && sha256sum *.obj | awk '{print $1}' | sort) > "${UNIX_TMP}/objs3.txt"
+              (cd "${UNIX_TMP}/la4/sibe/objs" && sha256sum *.obj | awk '{print $1}' | sort) > "${UNIX_TMP}/objs4.txt"
+              echo "obj count: la2=$(wc -l < "${UNIX_TMP}/objs2.txt") la3=$(wc -l < "${UNIX_TMP}/objs3.txt") la4=$(wc -l < "${UNIX_TMP}/objs4.txt")"
+              echo "--- diff objs2 vs objs3 ---"
+              diff -u "${UNIX_TMP}/objs2.txt" "${UNIX_TMP}/objs3.txt" || true
+              echo "--- diff objs3 vs objs4 ---"
+              diff -u "${UNIX_TMP}/objs3.txt" "${UNIX_TMP}/objs4.txt" || true
             fi
-            python3 - "stage2/sibe${{ matrix.ext }}" "stage3/sibe${{ matrix.ext }}" << 'PY' || true
-          import sys, struct
-          b2 = open(sys.argv[1], "rb").read()
-          b3 = open(sys.argv[2], "rb").read()
-          print("sizes:", len(b2), len(b3))
-          n = min(len(b2), len(b3))
-          non_bl = []
-          bl_targets = set()
-          for off in range(0x400, min(n, 0x1E6C400), 4):
-              w2, = struct.unpack_from("<I", b2, off)
-              w3, = struct.unpack_from("<I", b3, off)
-              if w2 == w3:
-                  continue
-              rva = 0x1000 + (off - 0x400)
-              if (w2 >> 26) == 0b100101 and (w3 >> 26) == 0b100101:
-                  imm2 = w2 & 0x3FFFFFF
-                  imm3 = w3 & 0x3FFFFFF
-                  if imm2 & (1 << 25): imm2 -= (1 << 26)
-                  if imm3 & (1 << 25): imm3 -= (1 << 26)
-                  t2 = rva + imm2 * 4
-                  t3 = rva + imm3 * 4
-                  bl_targets.add((hex(t2), hex(t3), t3 - t2))
-                  if len(bl_targets) <= 10 and (t3 - t2) != 100:
-                      non_bl.append((off, rva, hex(w2), hex(w3), "BL", hex(t2), hex(t3)))
-              else:
-                  if len(non_bl) < 80:
-                      non_bl.append((off, rva, hex(w2), hex(w3)))
-          print("unique BL target shifts (up to 20):", list(bl_targets)[:20])
-          print("first non-+100-BL diffs in .text:")
-          for item in non_bl[:40]:
-              print(" ", [hex(x) if isinstance(x, int) else x for x in item])
-          other_sec = [i for i in range(0x1E6C400, n) if b2[i] != b3[i]]
-          print("non-.text diff byte count:", len(other_sec), "first 20:", [hex(x) for x in other_sec[:20]])
-          PY
             exit 1
           fi
 
