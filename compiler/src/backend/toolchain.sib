@@ -1338,6 +1338,9 @@ pub {
             args := arena_list.newArenaList(a, 128)
             args.push("/nologo" as *u8)
             args.push("/Brepro" as *u8)
+            if tgt.arch == "arm64" {
+                args.push("/threads:1" as *u8)
+            }
             args.push("/errorlimit:5" as *u8)
             args.push("/subsystem:console" as *u8)
             args.push(arena_list.arenaConcat(a, "/machine:", tgt.lldMachine) as *u8)
