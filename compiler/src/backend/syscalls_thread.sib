@@ -126,11 +126,13 @@ pub {
             t.appendLine("}")
             t.appendLine("")
 
+            cpuOff := if tgt.arch == "x86" : "20" ? "32"
             t.appendLine("define internal i64 @__sibe_thread_cpu_count() nounwind {")
             t.appendLine("entry:")
             t.appendLine("  %si = alloca [48 x i8], align 8")
             t.appendLine("  call {WCC}void @GetSystemInfo({P} %si)")
-            t.appendLine("  %p32 = getelementptr inbounds i8, {P} %si, i64 32")
+            t.appendStr("  %p32 = getelementptr inbounds i8, {P} %si, i64 ")
+            t.appendLine(cpuOff)
             t.appendLine("  %n32 = load i32, {P32} %p32, align 4")
             t.appendLine("  %pos = icmp sgt i32 %n32, 0")
             t.appendLine("  %c = select i1 %pos, i32 %n32, i32 1")

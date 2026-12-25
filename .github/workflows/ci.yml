@@ -18,26 +18,91 @@ env:
 
 jobs:
   test-and-bootstrap:
+    name: ${{ matrix.label }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
-            asset: sibe-windows-x86_64.exe
-            sha256: 206dd3cd3d4c8eea0e40744bca56352b06714f00d3f53dd8de17b0cdd3101cc0
-            ext: .exe
-          - os: ubuntu-latest
+          - label: linux-x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
             asset: sibe-linux-x86_64
             sha256: f83b04aa1d25801ee9d680e880d864943ad5934334a9c7287bca7678cef2a3ad
             ext: ""
-          - os: ubuntu-24.04-arm
+            sibe_os: linux
+            sibe_arch: amd64
+            ptr_bytes: 8
+            file_re: "ELF 64-bit.*x86-64"
+          - label: linux-x86
+            os: ubuntu-latest
+            target: i686-unknown-linux-gnu
+            asset: sibe-linux-x86
+            sha256: 8867bacf09703ff19015bcde83b48baf2f942885c64e07e12d2cac1196b6073c
+            ext: ""
+            sibe_os: linux
+            sibe_arch: x86
+            ptr_bytes: 4
+            file_re: "ELF 32-bit.*(i386|80386)"
+          - label: linux-arm64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
             asset: sibe-linux-aarch64
             sha256: e1f76f21af9fbda74b320bb5017ba375270f04af58f841c3b31349f2631f6b85
             ext: ""
-          - os: macos-latest
+            sibe_os: linux
+            sibe_arch: arm64
+            ptr_bytes: 8
+            file_re: "ELF 64-bit.*aarch64"
+          - label: macos-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
             asset: sibe-macos-aarch64
             sha256: 1f9c90436a33497a33d81c85b52e8c730f0a84d781346a3e561673d2493c875e
             ext: ""
+            sibe_os: darwin
+            sibe_arch: arm64
+            ptr_bytes: 8
+            file_re: "Mach-O 64-bit.*arm64"
+          - label: macos-x86_64
+            os: macos-15-intel
+            target: x86_64-apple-darwin
+            asset: sibe-macos-x86_64
+            sha256: eafe7c9db49a44aeb831e74285a588afa604e5a9db4457da1a586f9fef97586e
+            ext: ""
+            sibe_os: darwin
+            sibe_arch: amd64
+            ptr_bytes: 8
+            file_re: "Mach-O 64-bit.*x86_64"
+          - label: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: sibe-windows-x86_64.exe
+            sha256: 206dd3cd3d4c8eea0e40744bca56352b06714f00d3f53dd8de17b0cdd3101cc0
+            ext: .exe
+            sibe_os: windows
+            sibe_arch: amd64
+            ptr_bytes: 8
+            file_re: "PE32\\+.*x86-64"
+          - label: windows-x86
+            os: windows-latest
+            target: i686-pc-windows-msvc
+            asset: sibe-windows-x86.exe
+            sha256: aa09a8cf4c6beb7f837c27abd97724f1821c64ffe1c3aceb1e830de8727edd01
+            ext: .exe
+            sibe_os: windows
+            sibe_arch: x86
+            ptr_bytes: 4
+            file_re: "PE32 executable.*(i386|80386)"
+          - label: windows-arm64
+            os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            asset: sibe-windows-aarch64.exe
+            sha256: 69970abbe245ddf8e972e6512ede0e8edd8fad1b9bcf2c6ace5a2f99ea93ef8c
+            ext: .exe
+            sibe_os: windows
+            sibe_arch: arm64
+            ptr_bytes: 8
+            file_re: "PE32\\+.*(Aarch64|ARM64|aarch64)"
 
     runs-on: ${{ matrix.os }}
 
@@ -46,33 +111,103 @@ jobs:
 
       - name: Install LLVM and LLD (Linux)
         if: runner.os == 'Linux'
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y llvm-dev lld clang g++ strace
-          echo "LD_LIBRARY_PATH=$(llvm-config --libdir):${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+          if [ "${{ matrix.target }}" = "i686-unknown-linux-gnu" ]; then
+            docker run -d --name sibe_i386 --security-opt seccomp=unconfined --network host --platform linux/386 \
+              -v "${GITHUB_WORKSPACE}:/work" -w /work debian:trixie sleep 3600
+            docker exec sibe_i386 bash -e -o pipefail -c '
+              apt-get update
+              apt-get install -y gcc g++ llvm-dev lld clang file ca-certificates
+              llvm-config --version
+              uname -s -m
+            '
+            DOCKER_LLVM_LIB="$(docker exec sibe_i386 llvm-config --libdir)"
+            echo "DOCKER_LLVM_LIB=${DOCKER_LLVM_LIB}" >> "$GITHUB_ENV"
+          else
+            sudo apt-get update
+            sudo apt-get install -y llvm-dev lld clang g++ file
+            echo "LD_LIBRARY_PATH=$(llvm-config --libdir):${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+          fi
 
       - name: Install LLVM and LLD (macOS)
         if: runner.os == 'macOS'
+        shell: bash
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
           HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
         run: |
-          brew install llvm lld
-          LLVM_PREFIX="$(brew --prefix llvm)"
-          LLD_PREFIX="$(brew --prefix lld)"
-          echo "${LLVM_PREFIX}/bin" >> "$GITHUB_PATH"
-          echo "${LLD_PREFIX}/bin" >> "$GITHUB_PATH"
-          echo "LLVM_HOME=${LLVM_PREFIX}" >> "$GITHUB_ENV"
-          echo "DYLD_LIBRARY_PATH=${LLVM_PREFIX}/lib:${DYLD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+          if [ "${{ matrix.target }}" = "x86_64-apple-darwin" ]; then
+            LLVM_DIR="${RUNNER_TEMP}/llvm-macos"
+            curl -fSL -o "${RUNNER_TEMP}/llvm-macos.tar.xz" \
+              "https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-macOS-X64.tar.xz"
+            mkdir -p "${LLVM_DIR}"
+            tar -xf "${RUNNER_TEMP}/llvm-macos.tar.xz" -C "${LLVM_DIR}" --strip-components=1
+            rm -f "${LLVM_DIR}/lib/libc++"*.dylib "${LLVM_DIR}/lib/libunwind"*.dylib "${RUNNER_TEMP}/llvm-macos.tar.xz"
+            echo "${LLVM_DIR}/bin" >> "$GITHUB_PATH"
+            echo "LLVM_PREFIX=${LLVM_DIR}" >> "$GITHUB_ENV"
+            echo "LLVM_HOME=${LLVM_DIR}" >> "$GITHUB_ENV"
+          else
+            brew install llvm lld
+            LLVM_PREFIX="$(brew --prefix llvm)"
+            LLD_PREFIX="$(brew --prefix lld)"
+            echo "${LLVM_PREFIX}/bin" >> "$GITHUB_PATH"
+            echo "${LLD_PREFIX}/bin" >> "$GITHUB_PATH"
+            echo "LLVM_PREFIX=${LLVM_PREFIX}" >> "$GITHUB_ENV"
+            echo "LLVM_HOME=${LLVM_PREFIX}" >> "$GITHUB_ENV"
+            echo "DYLD_LIBRARY_PATH=${LLVM_PREFIX}/lib:${DYLD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+          fi
+          echo "SDKROOT=$(xcrun --show-sdk-path)" >> "$GITHUB_ENV"
 
-      - name: Configure LLVM PATH (Windows)
+      - name: Install LLVM and LLD (Windows)
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          echo "/c/Program Files/LLVM/bin" >> "$GITHUB_PATH"
+          if [ "${{ matrix.target }}" = "aarch64-pc-windows-msvc" ]; then
+            LLVM_DIR="${RUNNER_TEMP}/llvm-target"
+            curl -fSL -o "${RUNNER_TEMP}/llvm-arm64.tar.xz" \
+              "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.8/clang+llvm-23.1.8-aarch64-pc-windows-msvc.tar.xz"
+            mkdir -p "${LLVM_DIR}"
+            tar -xf "${RUNNER_TEMP}/llvm-arm64.tar.xz" -C "${LLVM_DIR}" --strip-components=1
+            rm -f "${RUNNER_TEMP}/llvm-arm64.tar.xz"
+            WIN_LLVM="$(cygpath -w "${LLVM_DIR}")"
+            echo "${WIN_LLVM}\\bin" >> "$GITHUB_PATH"
+            echo "LLVM_HOME=${WIN_LLVM}" >> "$GITHUB_ENV"
+          elif [ "${{ matrix.target }}" = "i686-pc-windows-msvc" ]; then
+            LLVM_DIR="${RUNNER_TEMP}/llvm-target"
+            curl -fSL -o "${RUNNER_TEMP}/llvm-win32.exe" \
+              "https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-win32.exe"
+            mkdir -p "${LLVM_DIR}"
+            7z x -y "${RUNNER_TEMP}/llvm-win32.exe" -o"${LLVM_DIR}" >/dev/null
+            rm -f "${RUNNER_TEMP}/llvm-win32.exe"
+            WIN_LLVM="$(cygpath -w "${LLVM_DIR}")"
+            echo "${WIN_LLVM}\\bin" >> "$GITHUB_PATH"
+            echo "LLVM_HOME=${WIN_LLVM}" >> "$GITHUB_ENV"
+          else
+            echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
+          fi
 
-      - name: Download bootstrap compiler (v0.1.1)
+      - name: Configure target runner helper
+        shell: bash
+        run: |
+          if [ "${{ matrix.target }}" = "i686-unknown-linux-gnu" ]; then
+            cat > "${RUNNER_TEMP}/run-target.sh" << 'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          exec docker exec -i -e SIBE_STD=/work/std -e "LD_LIBRARY_PATH=${DOCKER_LLVM_LIB}" sibe_i386 bash -e -o pipefail -s
+          EOF
+          else
+            cat > "${RUNNER_TEMP}/run-target.sh" << 'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          export SIBE_STD="${GITHUB_WORKSPACE}/std"
+          exec bash -e -o pipefail -s
+          EOF
+          fi
+          chmod +x "${RUNNER_TEMP}/run-target.sh"
+
+      - name: Download and verify bootstrap compiler (v0.1.1)
         shell: bash
         run: |
           calc_sha256() {
@@ -82,51 +217,41 @@ jobs:
               shasum -a 256 "$1" | awk '{print $1}'
             fi
           }
-          curl -fSL -o "sibe-bootstrap${{ matrix.ext }}" \
+          mkdir -p bootstrap
+          curl -fSL -o "bootstrap/sibe${{ matrix.ext }}" \
             "https://github.com/sibe-lang/sibe/releases/download/${BOOTSTRAP_VERSION}/${{ matrix.asset }}"
-          GOT_HASH="$(calc_sha256 "sibe-bootstrap${{ matrix.ext }}")"
+          GOT_HASH="$(calc_sha256 "bootstrap/sibe${{ matrix.ext }}")"
+          echo "bootstrap asset: ${{ matrix.asset }}"
           echo "bootstrap sha256: $GOT_HASH"
           test "$GOT_HASH" = "${{ matrix.sha256 }}"
-          chmod +x "sibe-bootstrap${{ matrix.ext }}"
-          "./sibe-bootstrap${{ matrix.ext }}" version
-
-      - name: Confirm v0.1.1 raw clone errno with strace (Linux x86_64)
-        if: matrix.asset == 'sibe-linux-x86_64'
-        shell: bash
-        env:
-          SIBE_STD: ${{ github.workspace }}/std
-        run: |
-          cat > /tmp/repro_clone_011.sib << 'EOF'
-          import std/thread
-          func main() {
-              t :== thread.spawn(func() i64 { 1 })
-              println("v0.1.1 thread.spawn isValid={}", t.isValid())
-          }
+          chmod +x "bootstrap/sibe${{ matrix.ext }}"
+          "${RUNNER_TEMP}/run-target.sh" << 'EOF'
+          uname -s -m
+          file "bootstrap/sibe${{ matrix.ext }}"
+          file "bootstrap/sibe${{ matrix.ext }}" | grep -E '${{ matrix.file_re }}'
+          "./bootstrap/sibe${{ matrix.ext }}" version
           EOF
-          ./sibe-bootstrap build /tmp/repro_clone_011.sib -o /tmp/repro_clone_011
-          strace -f -e trace=clone,clone3 /tmp/repro_clone_011 2>&1 || true
-          rm -f /tmp/repro_clone_011.sib /tmp/repro_clone_011
 
-      - name: Build Stage 1 compiler (bootstrap -> stage1)
+      - name: Build Stage 1 compiler (bootstrap -> stage1/sibe)
         shell: bash
-        env:
-          SIBE_STD: ${{ github.workspace }}/std
         run: |
+          mkdir -p stage1
+          "${RUNNER_TEMP}/run-target.sh" << 'EOF'
           cd compiler
-          "../sibe-bootstrap${{ matrix.ext }}" build . --verify-ir --no-cache -o "../sibe-stage1${{ matrix.ext }}"
+          "../bootstrap/sibe${{ matrix.ext }}" build . --verify-ir --no-cache -o "../stage1/sibe${{ matrix.ext }}"
+          EOF
 
-      - name: Build Stage 2 compiler (stage1 -> stage2)
+      - name: Build Stage 2 compiler (stage1 -> stage2/sibe)
         shell: bash
-        env:
-          SIBE_STD: ${{ github.workspace }}/std
         run: |
+          mkdir -p stage2
+          "${RUNNER_TEMP}/run-target.sh" << 'EOF'
           cd compiler
-          "../sibe-stage1${{ matrix.ext }}" build . --verify-ir --no-cache -o "../sibe-stage2${{ matrix.ext }}"
+          "../stage1/sibe${{ matrix.ext }}" build . --verify-ir --no-cache -o "../stage2/sibe${{ matrix.ext }}"
+          EOF
 
-      - name: Build Stage 3 compiler and verify fixed-point (stage2 == stage3)
+      - name: Build Stage 3 compiler, verify fixed-point (stage2 == stage3) and confirm architecture
         shell: bash
-        env:
-          SIBE_STD: ${{ github.workspace }}/std
         run: |
           calc_sha256() {
             if command -v sha256sum >/dev/null 2>&1; then
@@ -135,30 +260,60 @@ jobs:
               shasum -a 256 "$1" | awk '{print $1}'
             fi
           }
+          mkdir -p stage3
+          "${RUNNER_TEMP}/run-target.sh" << 'EOF'
           cd compiler
-          "../sibe-stage2${{ matrix.ext }}" build . --verify-ir --no-cache -o "../sibe-stage3${{ matrix.ext }}"
-          cd ..
-          H2="$(calc_sha256 "sibe-stage2${{ matrix.ext }}")"
-          H3="$(calc_sha256 "sibe-stage3${{ matrix.ext }}")"
-          echo "stage2 sha256: $H2"
-          echo "stage3 sha256: $H3"
+          "../stage2/sibe${{ matrix.ext }}" build . --verify-ir --no-cache -o "../stage3/sibe${{ matrix.ext }}"
+          EOF
+          H2="$(calc_sha256 "stage2/sibe${{ matrix.ext }}")"
+          H3="$(calc_sha256 "stage3/sibe${{ matrix.ext }}")"
+          echo "stage2/sibe${{ matrix.ext }} sha256: $H2"
+          echo "stage3/sibe${{ matrix.ext }} sha256: $H3"
           test "$H2" = "$H3"
+
+          cat > bootstrap/arch_probe.sib << 'PROBE'
+          import std/os
+          import std/thread
+          func main() {
+              osName := __target_os()
+              archName := __target_arch()
+              ptrBytes := sizeof(usize)
+              cpus := thread.cpuCount()
+              tid := thread.currentId()
+              println("stage3-native-arch: os={} arch={} ptr_bytes={} cpus={} tid={}", osName, archName, ptrBytes, cpus, tid)
+              if osName != "${{ matrix.sibe_os }}" || archName != "${{ matrix.sibe_arch }}" || ptrBytes != usize(${{ matrix.ptr_bytes }}) || cpus < 1 || tid <= 0 {
+                  os.exit(1)
+              }
+          }
+          PROBE
+          "${RUNNER_TEMP}/run-target.sh" << 'EOF'
+          file "stage3/sibe${{ matrix.ext }}"
+          file "stage3/sibe${{ matrix.ext }}" | grep -E '${{ matrix.file_re }}'
+          "./stage3/sibe${{ matrix.ext }}" run bootstrap/arch_probe.sib
+          EOF
+          rm -f bootstrap/arch_probe.sib
 
       - name: Run compiler and stdlib test suite (Stage 3)
         shell: bash
-        env:
-          SIBE_STD: ${{ github.workspace }}/std
         run: |
+          "${RUNNER_TEMP}/run-target.sh" << 'EOF'
           cd compiler
-          "../sibe-stage3${{ matrix.ext }}" test . --verify-ir
+          "../stage3/sibe${{ matrix.ext }}" test . --verify-ir
+          EOF
 
       - name: Check and smoke-run examples (Stage 3)
         shell: bash
-        env:
-          SIBE_STD: ${{ github.workspace }}/std
         run: |
+          "${RUNNER_TEMP}/run-target.sh" << 'EOF'
           for f in examples/*.sib; do
-            "./sibe-stage3${{ matrix.ext }}" check "$f"
+            "./stage3/sibe${{ matrix.ext }}" check "$f"
           done
-          "./sibe-stage3${{ matrix.ext }}" run examples/01_hello.sib
-          "./sibe-stage3${{ matrix.ext }}" run examples/06_stdlib_showcase.sib
+          "./stage3/sibe${{ matrix.ext }}" run examples/01_hello.sib
+          "./stage3/sibe${{ matrix.ext }}" run examples/06_stdlib_showcase.sib
+          EOF
+
+      - name: Cleanup Linux i386 container
+        if: always() && matrix.target == 'i686-unknown-linux-gnu'
+        shell: bash
+        run: |
+          docker rm -f sibe_i386 >/dev/null 2>&1 || true
