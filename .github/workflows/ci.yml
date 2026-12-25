@@ -423,7 +423,7 @@ jobs:
 
               # Build response file with exact same .obj files, LLVM libs, zshim, and MSVC/SDK libpaths
               python3 - "${UNIX_TMP}/wdiag" "$(cygpath -w "${UNIX_TMP}/wdiag/la/sibe/objs")" "${LLVM_HOME}" "$(cygpath -w "${UNIX_TMP}")" << 'PYRSP'
-          import os, sys, glob, subprocess
+          import os, sys, glob, subprocess, tempfile
           wdiag, objs_dir, llvm_home, win_tmp = sys.argv[1:5]
           objs = sorted(glob.glob(os.path.join(objs_dir, "*.obj")))
           print("objs count:", len(objs))
@@ -431,9 +431,13 @@ jobs:
           llvm_cfg = os.path.join(llvm_home, "bin", "llvm-config.exe")
           res = subprocess.run([llvm_cfg, "--libnames", "core", "irreader", "passes", "target", "linker", "x86", "aarch64"], capture_output=True, text=True, check=True)
           llvm_libs = [os.path.join(llvm_lib, t) for t in res.stdout.split() if t.lower().endswith(".lib") and os.path.isfile(os.path.join(llvm_lib, t))]
-          zshim = os.path.join(win_tmp, "sibe", "objs", "sibe_llvm_zshim_windows_arm64.obj")
-          if os.path.isfile(zshim):
-              llvm_libs.append(zshim)
+          for td in [tempfile.gettempdir(), os.environ.get("TEMP", ""), os.environ.get("TMP", ""), win_tmp]:
+              if not td: continue
+              zc = os.path.join(td, "sibe", "objs", "sibe_llvm_zshim_windows_arm64.obj")
+              if os.path.isfile(zc):
+                  llvm_libs.append(zc)
+                  print("found zshim:", zc)
+                  break
           print("llvm_libs count:", len(llvm_libs))
           libdirs = []
           for root in [r"C:\Program Files\Microsoft Visual Studio", r"C:\Program Files (x86)\Microsoft Visual Studio"]:
