@@ -1363,7 +1363,11 @@ pub {
             args.push(arena_list.arenaConcat(a, "/out:", exePath) as *u8)
             if opts.optLevel >= 2 || (opts.staticCrt && opts.optLevel >= 1) {
                 args.push("/OPT:REF" as *u8)
-                args.push("/OPT:ICF" as *u8)
+                if tgt.arch == "arm64" {
+                    args.push("/OPT:NOICF" as *u8)
+                } else {
+                    args.push("/OPT:ICF" as *u8)
+                }
             }
             let oi: usize = 0
             while oi < objPaths.len() {
