@@ -62,21 +62,27 @@ pub {
     }
 }
 
-func emitNetSc(a: *mem.Arena, isDarwin: bool, isArm: bool, res: string, nr: string, sig: string) string {
-    let prefix: string = ""
+func emitNetSc(a: *mem.Arena, isDarwin: bool, isArm: bool, res: string, nr: string, sig: string, args: string) string {
     if isDarwin {
-        prefix = if isArm :
-            " = call i64 asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0A1:\", \"={x0},{x16}" ?
-            " = call i64 asm sideeffect \"syscall\\0Ajnc 1f\\0Aneg %rax\\0A1:\", \"={rax},{rax}"
-    } else {
-        prefix = if isArm :
-            " = call i64 asm sideeffect \"svc #0\", \"={x0},{x8}" ?
-            " = call i64 asm sideeffect \"syscall\", \"={rax},{rax}"
+        asmBody := if isArm : "svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0A1:" ? "syscall\\0Ajnc 1f\\0Aneg %rax\\0A1:"
+        return syscalls_exec.emitDarwinSyscall(a, isArm, res, asmBody, sig, args, nr, true)
     }
-    s1 := arena_list.arenaConcat(a, res, prefix)
-    s2 := arena_list.arenaConcat(a, s1, sig)
-    s3 := arena_list.arenaConcat(a, s2, "\"(i64 ")
-    arena_list.arenaConcat(a, s3, nr)
+    prefix := if isArm :
+        " = call i64 asm sideeffect \"svc #0\", \"={x0},{x8}" ?
+        " = call i64 asm sideeffect \"syscall\", \"={rax},{rax}"
+    memPart := if isArm : ",~{memory}" ? ",~{rcx},~{r11},~{memory}"
+    b := arena_list.newArenaBuf(a, 192)
+    b.appendStr(res)
+    b.appendStr(prefix)
+    b.push(',')
+    b.appendStr(sig)
+    b.appendStr(memPart)
+    b.appendStr("\"(i64 ")
+    b.appendStr(nr)
+    b.appendStr(", ")
+    b.appendStr(args)
+    b.push(')')
+    b.toString()
 }
 
 pub {
@@ -608,17 +614,16 @@ pub {
                 scClose = "57"
             }
 
-            c3 := if isArm : ",{x0},{x1},{x2},~{memory}" ? ",{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}"
-            c1 := if isArm : ",{x0},~{memory}" ? ",{rdi},~{rcx},~{r11},~{memory}"
-            c5 := if isArm : ",{x0},{x1},{x2},{x3},{x4},~{memory}" ? ",{rdi},{rsi},{rdx},{r10},{r8},~{rcx},~{r11},~{memory}"
-            c6 := if isArm : ",{x0},{x1},{x2},{x3},{x4},{x5},~{memory}" ? ",{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"
+            c3 := if isArm : "{x0},{x1},{x2}" ? "{rdi},{rsi},{rdx}"
+            c1 := if isArm : "{x0}" ? "{rdi}"
+            c5 := if isArm : "{x0},{x1},{x2},{x3},{x4}" ? "{rdi},{rsi},{rdx},{r10},{r8}"
+            c6 := if isArm : "{x0},{x1},{x2},{x3},{x4},{x5}" ? "{rdi},{rsi},{rdx},{r10},{r8},{r9}"
 
             // socket()
             t.appendLine("define internal i64 @__sibe_net_socket() nounwind {")
             t.appendLine("entry:")
             t.appendStr("  ")
-            t.appendStr(emitNetSc(a, isDarwin, isArm, "%r", scSocket, c3))
-            t.appendLine(", i64 2, i64 1, i64 6)")
+            t.appendLine(emitNetSc(a, isDarwin, isArm, "%r", scSocket, c3, "i64 2, i64 1, i64 6"))
             t.appendLine("  ret i64 %r")
             t.appendLine("}")
             t.appendLine("")
@@ -632,8 +637,7 @@ pub {
             t.appendLine(" %sa, i32 0, i32 0")
             t.appendLine("  call void @__sibe_net_fill_sa({P} %sp, i32 %ip, i16 %port)")
             t.appendStr("  ")
-            t.appendStr(emitNetSc(a, isDarwin, isArm, "%r", scConnect, c3))
-            t.appendLine(", i64 %fd, {P} %sp, i64 16)")
+            t.appendLine(emitNetSc(a, isDarwin, isArm, "%r", scConnect, c3, "i64 %fd, {P} %sp, i64 16"))
             t.appendLine("  %r32 = trunc i64 %r to i32")
             t.appendLine("  ret i32 %r32")
             t.appendLine("}")
@@ -645,28 +649,22 @@ pub {
             t.appendLine("  %one = alloca i32, align 4")
             t.appendLine("  store i32 1, {P32} %one, align 4")
             t.appendLine("  %one_b = bitcast {P32} %one to {P}")
+            soArgs := arena_list.arenaConcat(a, arena_list.arenaConcat(a, "i64 %fd, i64 ", solSock), arena_list.arenaConcat(a, arena_list.arenaConcat(a, ", i64 ", soReuse), ", {P} %one_b, i64 4"))
             t.appendStr("  ")
-            t.appendStr(emitNetSc(a, isDarwin, isArm, "%ig", scSetsockopt, c5))
-            t.appendStr(", i64 %fd, i64 ")
-            t.appendStr(solSock)
-            t.appendStr(", i64 ")
-            t.appendStr(soReuse)
-            t.appendLine(", {P} %one_b, i64 4)")
+            t.appendLine(emitNetSc(a, isDarwin, isArm, "%ig", scSetsockopt, c5, soArgs))
             t.appendLine("  %sa = alloca [16 x i8], align 4")
             t.appendStr("  %sp = getelementptr inbounds [16 x i8], ")
             t.appendStr(pa16)
             t.appendLine(" %sa, i32 0, i32 0")
             t.appendLine("  call void @__sibe_net_fill_sa({P} %sp, i32 %ip, i16 %port)")
             t.appendStr("  ")
-            t.appendStr(emitNetSc(a, isDarwin, isArm, "%br", scBind, c3))
-            t.appendLine(", i64 %fd, {P} %sp, i64 16)")
+            t.appendLine(emitNetSc(a, isDarwin, isArm, "%br", scBind, c3, "i64 %fd, {P} %sp, i64 16"))
             t.appendLine("  %bok = icmp eq i64 %br, 0")
             t.appendLine("  br i1 %bok, label %do_listen, label %berr")
             t.appendLine("do_listen:")
             t.appendLine("  %bl64 = sext i32 %backlog to i64")
             t.appendStr("  ")
-            t.appendStr(emitNetSc(a, isDarwin, isArm, "%lr", scListen, c3))
-            t.appendLine(", i64 %fd, i64 %bl64, i64 0)")
+            t.appendLine(emitNetSc(a, isDarwin, isArm, "%lr", scListen, c3, "i64 %fd, i64 %bl64, i64 0"))
             t.appendLine("  %l32 = trunc i64 %lr to i32")
             t.appendLine("  ret i32 %l32")
             t.appendLine("berr:")
@@ -685,8 +683,7 @@ pub {
             t.appendStr(pa16)
             t.appendLine(" %sa, i32 0, i32 0")
             t.appendStr("  ")
-            t.appendStr(emitNetSc(a, isDarwin, isArm, "%c", scAccept, c3))
-            t.appendLine(", i64 %fd, {P} %sp, {P32} %slen)")
+            t.appendLine(emitNetSc(a, isDarwin, isArm, "%c", scAccept, c3, "i64 %fd, {P} %sp, {P32} %slen"))
             t.appendLine("  ret i64 %c")
             t.appendLine("}")
             t.appendLine("")
@@ -698,8 +695,7 @@ pub {
             t.appendLine("  br i1 %is_z, label %ret0, label %do_r")
             t.appendLine("do_r:")
             t.appendStr("  ")
-            t.appendStr(emitNetSc(a, isDarwin, isArm, "%r", scRecvfrom, c6))
-            t.appendLine(", i64 %fd, {P} %buf, i64 %len, i64 0, {P} null, {P32} null)")
+            t.appendLine(emitNetSc(a, isDarwin, isArm, "%r", scRecvfrom, c6, "i64 %fd, {P} %buf, i64 %len, i64 0, {P} null, {P32} null"))
             t.appendLine("  ret i64 %r")
             t.appendLine("ret0:")
             t.appendLine("  ret i64 0")
@@ -713,8 +709,7 @@ pub {
             t.appendLine("  br i1 %is_z, label %ret0, label %do_w")
             t.appendLine("do_w:")
             t.appendStr("  ")
-            t.appendStr(emitNetSc(a, isDarwin, isArm, "%r", scSendto, c6))
-            t.appendLine(", i64 %fd, {P} %buf, i64 %len, i64 0, {P} null, i64 0)")
+            t.appendLine(emitNetSc(a, isDarwin, isArm, "%r", scSendto, c6, "i64 %fd, {P} %buf, i64 %len, i64 0, {P} null, i64 0"))
             t.appendLine("  ret i64 %r")
             t.appendLine("ret0:")
             t.appendLine("  ret i64 0")
@@ -725,8 +720,7 @@ pub {
             t.appendLine("define internal i32 @__sibe_net_close(i64 %fd) nounwind {")
             t.appendLine("entry:")
             t.appendStr("  ")
-            t.appendStr(emitNetSc(a, isDarwin, isArm, "%r", scClose, c1))
-            t.appendLine(", i64 %fd)")
+            t.appendLine(emitNetSc(a, isDarwin, isArm, "%r", scClose, c1, "i64 %fd"))
             t.appendLine("  %r32 = trunc i64 %r to i32")
             t.appendLine("  ret i32 %r32")
             t.appendLine("}")
@@ -753,13 +747,9 @@ pub {
             t.appendLine("  %do_r = icmp ne i32 %kind, 2")
             t.appendLine("  br i1 %do_r, label %set_r, label %chk_w")
             t.appendLine("set_r:")
+            srArgs := arena_list.arenaConcat(a, arena_list.arenaConcat(a, "i64 %fd, i64 ", solSock), arena_list.arenaConcat(a, arena_list.arenaConcat(a, ", i64 ", soRcvTo), ", {P} %tv_p, i64 16"))
             t.appendStr("  ")
-            t.appendStr(emitNetSc(a, isDarwin, isArm, "%rr", scSetsockopt, c5))
-            t.appendStr(", i64 %fd, i64 ")
-            t.appendStr(solSock)
-            t.appendStr(", i64 ")
-            t.appendStr(soRcvTo)
-            t.appendLine(", {P} %tv_p, i64 16)")
+            t.appendLine(emitNetSc(a, isDarwin, isArm, "%rr", scSetsockopt, c5, srArgs))
             t.appendLine("  %rok = icmp eq i64 %rr, 0")
             t.appendLine("  br i1 %rok, label %chk_w, label %rerr")
             t.appendLine("rerr:")
@@ -769,13 +759,9 @@ pub {
             t.appendLine("  %do_w = icmp ne i32 %kind, 1")
             t.appendLine("  br i1 %do_w, label %set_w, label %ret0")
             t.appendLine("set_w:")
+            swArgs := arena_list.arenaConcat(a, arena_list.arenaConcat(a, "i64 %fd, i64 ", solSock), arena_list.arenaConcat(a, arena_list.arenaConcat(a, ", i64 ", soSndTo), ", {P} %tv_p, i64 16"))
             t.appendStr("  ")
-            t.appendStr(emitNetSc(a, isDarwin, isArm, "%wr", scSetsockopt, c5))
-            t.appendStr(", i64 %fd, i64 ")
-            t.appendStr(solSock)
-            t.appendStr(", i64 ")
-            t.appendStr(soSndTo)
-            t.appendLine(", {P} %tv_p, i64 16)")
+            t.appendLine(emitNetSc(a, isDarwin, isArm, "%wr", scSetsockopt, c5, swArgs))
             t.appendLine("  %w32 = trunc i64 %wr to i32")
             t.appendLine("  ret i32 %w32")
             t.appendLine("ret0:")
@@ -793,8 +779,7 @@ pub {
             t.appendStr(pa16)
             t.appendLine(" %sa, i32 0, i32 0")
             t.appendStr("  ")
-            t.appendStr(emitNetSc(a, isDarwin, isArm, "%rc", scGetsockname, c3))
-            t.appendLine(", i64 %fd, {P} %sp, {P32} %slen)")
+            t.appendLine(emitNetSc(a, isDarwin, isArm, "%rc", scGetsockname, c3, "i64 %fd, {P} %sp, {P32} %slen"))
             t.appendLine("  %ok = icmp eq i64 %rc, 0")
             t.appendLine("  br i1 %ok, label %read_p, label %ret0")
             t.appendLine("read_p:")

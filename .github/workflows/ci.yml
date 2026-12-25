@@ -372,27 +372,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p stage2
-          if [ "${{ matrix.target }}" = "x86_64-apple-darwin" ]; then
-            export SIBE_STD="${GITHUB_WORKSPACE}/std"
-            (
-              cd compiler
-              if ! perl -e 'alarm 120; exec @ARGV' "../stage1/sibe" build . --verify-ir --no-cache -o "../stage2/sibe"; then
-                echo "=== MACOS-X86_64 STAGE2 DIAGNOSTICS ==="
-                echo "--- test --emit-ll ---"
-                perl -e 'alarm 30; exec @ARGV' "../stage1/sibe" build . --emit-ll -o "../stage2/test.ll" && echo "emit-ll OK" || echo "emit-ll FAIL rc=$?"
-                echo "--- macOS DiagnosticReports ---"
-                sleep 3
-                ls -la "$HOME/Library/Logs/DiagnosticReports/" "/Library/Logs/DiagnosticReports/" 2>/dev/null || true
-                for f in "$HOME/Library/Logs/DiagnosticReports"/sibe* /Library/Logs/DiagnosticReports/sibe*; do
-                  if [ -f "$f" ]; then
-                    echo "=== CRASH REPORT: $f ==="
-                    head -n 200 "$f" || true
-                  fi
-                done
-                exit 1
-              fi
-            )
-          elif [ "${{ matrix.target }}" = "aarch64-pc-windows-msvc" ]; then
+          if [ "${{ matrix.target }}" = "aarch64-pc-windows-msvc" ]; then
             UNIX_TMP="$(cygpath -u "${RUNNER_TEMP}")"
             mkdir -p "${UNIX_TMP}/la2"
             rm -rf "${UNIX_TMP}/la2/"*

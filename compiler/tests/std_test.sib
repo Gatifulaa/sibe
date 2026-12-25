@@ -329,3 +329,42 @@ func test_std_net_tcp_loopback() {
     cli.close()
     ln.close()
 }
+
+@test
+func test_std_os_modtime_files_and_exec() {
+    tmpDir := os.joinPath(os.tempDir(), "sibe-darwin-syscalls-test")
+    _ := os.removeDirAll(tmpDir)
+    assert(os.makeDirAll(tmpDir), "makeDirAll temp dir")
+    f1 := os.joinPath(tmpDir, "a.txt")
+    f2 := os.joinPath(tmpDir, "b.txt")
+    assert(io.writeFile(f1, "sibe-ok"), "writeFile f1")
+    assert(io.fileExists(f1), "f1 exists")
+    rr := io.readFile(f1)
+    assert(rr.ok && rr.text == "sibe-ok", "readFile roundtrip")
+    mt := os.modTime(f1)
+    assert(mt != null, "modTime non-null on existing file")
+    if mt != null {
+        let sec: i64 = mt
+        assert(sec > 1000000000, "modTime returns plausible Unix timestamp")
+    }
+    mtMissing := os.modTime(os.joinPath(tmpDir, "nope.txt"))
+    assert(mtMissing == null, "modTime null on missing file")
+    assert(os.moveFile(f1, f2), "moveFile f1 -> f2")
+    assert(!io.fileExists(f1) && io.fileExists(f2), "moveFile moved file")
+    assert(os.removeFile(f2), "removeFile f2")
+    assert(os.removeDirAll(tmpDir), "removeDirAll temp dir")
+
+    let eargs: list.StrList = list.newStrList()
+    let ecmd: string = "echo"
+    if os.isWindows() {
+        ecmd = "cmd.exe"
+        eargs.push("/c")
+        eargs.push("echo")
+        eargs.push("sibe-exec-ok")
+    } else {
+        eargs.push("sibe-exec-ok")
+    }
+    eres := os.exec(ecmd, eargs)
+    assertEq(eres.exitCode, 0)
+    assert(bytes.strContains(eres.stdout, "sibe-exec-ok"), "os.exec stdout matches")
+}
