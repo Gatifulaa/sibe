@@ -374,14 +374,12 @@ jobs:
             export SIBE_STD="${GITHUB_WORKSPACE}/std"
             (
               cd compiler
-              if ! "../stage1/sibe" build . --verify-ir --no-cache -o "../stage2/sibe"; then
+              if ! perl -e 'alarm 120; exec @ARGV' "../stage1/sibe" build . --verify-ir --no-cache -o "../stage2/sibe"; then
                 echo "=== MACOS-X86_64 STAGE2 DIAGNOSTICS ==="
                 echo "--- test --emit-ll ---"
-                "../stage1/sibe" build . --emit-ll -o "../stage2/test.ll" && echo "emit-ll OK" || echo "emit-ll FAIL rc=$?"
-                echo "--- test SIBE_NO_LLVMC=1 ---"
-                SIBE_NO_LLVMC=1 "../stage1/sibe" build . --verify-ir --no-cache -o "../stage2/sibe_noffi" && echo "noffi OK" || echo "noffi FAIL rc=$?"
+                perl -e 'alarm 30; exec @ARGV' "../stage1/sibe" build . --emit-ll -o "../stage2/test.ll" && echo "emit-ll OK" || echo "emit-ll FAIL rc=$?"
                 echo "--- lldb backtrace ---"
-                lldb --batch -o "run build . --verify-ir --no-cache -o ../stage2/sibe" -o "bt 30" -o "register read" -- "../stage1/sibe" || true
+                perl -e 'alarm 60; exec @ARGV' lldb --batch -o "run build . --verify-ir --no-cache -o ../stage2/sibe" -o "bt 30" -o "register read" -- "../stage1/sibe" || true
                 exit 1
               fi
             )
