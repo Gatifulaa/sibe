@@ -150,7 +150,7 @@ jobs:
             file_re: "PE32\\+.*(Aarch64|ARM64|aarch64)"
 
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@v4
