@@ -165,12 +165,13 @@ jobs:
         shell: bash
         run: |
           if [ "${{ matrix.target }}" = "aarch64-pc-windows-msvc" ]; then
-            LLVM_DIR="${RUNNER_TEMP}/llvm-target"
-            curl -fSL -o "${RUNNER_TEMP}/llvm-arm64.tar.xz" \
+            UNIX_TMP="$(cygpath -u "${RUNNER_TEMP}")"
+            LLVM_DIR="${UNIX_TMP}/llvm-target"
+            curl -fSL -o "${UNIX_TMP}/llvm-arm64.tar.xz" \
               "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.8/clang+llvm-23.1.8-aarch64-pc-windows-msvc.tar.xz"
             mkdir -p "${LLVM_DIR}"
-            tar -xf "${RUNNER_TEMP}/llvm-arm64.tar.xz" -C "${LLVM_DIR}" --strip-components=1
-            rm -f "${RUNNER_TEMP}/llvm-arm64.tar.xz"
+            tar --force-local -xf "${UNIX_TMP}/llvm-arm64.tar.xz" -C "${LLVM_DIR}" --strip-components=1
+            rm -f "${UNIX_TMP}/llvm-arm64.tar.xz"
             WIN_LLVM="$(cygpath -w "${LLVM_DIR}")"
             echo "${WIN_LLVM}\\bin" >> "$GITHUB_PATH"
             echo "LLVM_HOME=${WIN_LLVM}" >> "$GITHUB_ENV"
@@ -236,10 +237,40 @@ jobs:
         shell: bash
         run: |
           mkdir -p stage1
-          "${RUNNER_TEMP}/run-target.sh" << 'EOF'
+          if [ "${{ matrix.target }}" = "i686-pc-windows-msvc" ]; then
+            # EXCEPTION (v0.1.1 bootstrap only):
+            # The published 0.1.1 sibe-windows-x86.exe has the 32-bit INVALID_HANDLE_VALUE
+            # zero-extension bug (ptrtoint ptr %h to i64 turns 0xFFFFFFFF into +4294967295),
+            # making io.fileExists() return true for every non-existent import path.
+            # We cross-compile ONLY stage1/sibe.exe using the verified 0.1.1 x86_64 compiler;
+            # stage1 -> stage2 -> stage3 (stage2 == stage3), tests, and examples all execute
+            # natively as 32-bit i386 binaries.
+            # TODO(post-0.2.0): remove this branch once bootstrap is bumped to >= 0.2.0.
+            calc_sha256() {
+              if command -v sha256sum >/dev/null 2>&1; then
+                sha256sum "$1" | awk '{print $1}'
+              else
+                shasum -a 256 "$1" | awk '{print $1}'
+              fi
+            }
+            mkdir -p bootstrap-x64
+            curl -fSL -o "bootstrap-x64/sibe-x64.exe" \
+              "https://github.com/sibe-lang/sibe/releases/download/${BOOTSTRAP_VERSION}/sibe-windows-x86_64.exe"
+            HOST_HASH="$(calc_sha256 "bootstrap-x64/sibe-x64.exe")"
+            echo "bootstrap-x64 sha256: $HOST_HASH"
+            test "$HOST_HASH" = "206dd3cd3d4c8eea0e40744bca56352b06714f00d3f53dd8de17b0cdd3101cc0"
+            cp "/c/Program Files/LLVM/bin/LLVM-C.dll" bootstrap-x64/
+            export SIBE_STD="${GITHUB_WORKSPACE}/std"
+            (cd compiler && ../bootstrap-x64/sibe-x64.exe build . --target i686-pc-windows-msvc --verify-ir --no-cache -o ../stage1/sibe.exe)
+            rm -rf bootstrap-x64
+            file "stage1/sibe.exe"
+            file "stage1/sibe.exe" | grep -E '${{ matrix.file_re }}'
+          else
+            "${RUNNER_TEMP}/run-target.sh" << 'EOF'
           cd compiler
           "../bootstrap/sibe${{ matrix.ext }}" build . --verify-ir --no-cache -o "../stage1/sibe${{ matrix.ext }}"
           EOF
+          fi
 
       - name: Build Stage 2 compiler (stage1 -> stage2/sibe)
         shell: bash
@@ -277,7 +308,7 @@ jobs:
           func main() {
               osName := __target_os()
               archName := __target_arch()
-              ptrBytes := sizeof(usize)
+              ptrBytes := sizeof(*u8)
               cpus := thread.cpuCount()
               tid := thread.currentId()
               println("stage3-native-arch: os={} arch={} ptr_bytes={} cpus={} tid={}", osName, archName, ptrBytes, cpus, tid)

@@ -203,6 +203,40 @@ func test_std_os_paths_files_and_walkdir() {
 }
 
 @test
+func test_std_nonexistent_file_and_dir_handles() {
+    // Regression test for 32-bit Windows INVALID_HANDLE_VALUE (0xFFFFFFFF):
+    // ptrtoint ptr %h to i64 zero-extends 32-bit 0xFFFFFFFF to +4294967295 (!= -1),
+    // which previously made fileExists() return true and readDir() return garbage entries
+    // for non-existent paths on windows/x86.
+    tmp := os.makeTempDir("sibe-missing-")
+    assert(os.isDir(tmp), "temp dir must exist")
+
+    missingFile := os.joinPath(tmp, "does_not_exist_32bit.sib")
+    missingDir := os.joinPath(tmp, "no_such_directory_32bit")
+    missingNested := os.joinPath(missingDir, "nested_missing.sib")
+
+    assert(!io.fileExists(missingFile), "non-existent file must report fileExists == false")
+    assert(!io.fileExists(missingNested), "file inside non-existent dir must report fileExists == false")
+    assert(!os.isDir(missingFile), "non-existent file must report isDir == false")
+    assert(!os.isDir(missingDir), "non-existent directory must report isDir == false")
+
+    rf := io.readFile(missingFile)
+    assert(!rf.ok, "readFile on non-existent file must fail")
+    assertEq(io.readLines(missingFile).len(), usize(0))
+    assert(os.modTime(missingFile) == null, "modTime on non-existent file must be null")
+
+    dirEntries := os.readDir(missingDir)
+    assertEq(dirEntries.len(), usize(0))
+    walkEntries := os.walkDir(missingDir)
+    assertEq(walkEntries.len(), usize(0))
+
+    assert(os.removeDirAll(tmp), "cleanup temp dir")
+    assert(!os.isDir(tmp), "removed temp dir must report isDir == false")
+    assert(!io.fileExists(tmp), "removed temp dir must report fileExists == false")
+    assertEq(os.readDir(tmp).len(), usize(0))
+}
+
+@test
 func test_std_json_float_and_clone() {
     pr := json.parse("{\"ok\":true,\"n\":7,\"pi\":3.5}")
     assert(pr.ok && pr.value.kind == json.JSON_OBJECT, "json parse object")
