@@ -145,6 +145,20 @@ jobs:
             mkdir -p "${LLVM_DIR}"
             tar -xf "${RUNNER_TEMP}/llvm-macos.tar.xz" -C "${LLVM_DIR}" --strip-components=1
             rm -f "${LLVM_DIR}/lib/libc++"*.dylib "${LLVM_DIR}/lib/libunwind"*.dylib "${RUNNER_TEMP}/llvm-macos.tar.xz"
+            if [ ! -x "${LLVM_DIR}/bin/ld64.lld" ] && [ ! -x "${LLVM_DIR}/bin/lld" ]; then
+              brew install lld
+              echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
+            fi
+            if "${LLVM_DIR}/bin/llvm-config" --ldflags --system-libs | grep -q -- '-Wl,'; then
+              mv "${LLVM_DIR}/bin/llvm-config" "${LLVM_DIR}/bin/llvm-config.real"
+              cat > "${LLVM_DIR}/bin/llvm-config" << 'SHIM'
+          #!/usr/bin/env bash
+          "$(dirname "$0")/llvm-config.real" "$@" | sed 's/-Wl,//g'
+          SHIM
+              chmod +x "${LLVM_DIR}/bin/llvm-config"
+            fi
+            "${LLVM_DIR}/bin/llvm-config" --version
+            "${LLVM_DIR}/bin/llvm-config" --ldflags --system-libs
             echo "${LLVM_DIR}/bin" >> "$GITHUB_PATH"
             echo "LLVM_PREFIX=${LLVM_DIR}" >> "$GITHUB_ENV"
             echo "LLVM_HOME=${LLVM_DIR}" >> "$GITHUB_ENV"
@@ -314,19 +328,52 @@ jobs:
           echo "stage3/sibe${{ matrix.ext }} sha256: $H3"
           if [ "$H2" != "$H3" ]; then
             echo "=== FIXED-POINT MISMATCH DIAGNOSTICS ==="
-            ls -la "stage2/sibe${{ matrix.ext }}" "stage3/sibe${{ matrix.ext }}"
-            cmp -l "stage2/sibe${{ matrix.ext }}" "stage3/sibe${{ matrix.ext }}" | head -n 60 || true
-            if command -v llvm-readobj >/dev/null 2>&1; then
-              llvm-readobj --file-header --sections --coff-debug-directory "stage2/sibe${{ matrix.ext }}" || true
-              llvm-readobj --file-header --sections --coff-debug-directory "stage3/sibe${{ matrix.ext }}" || true
-            fi
-            mkdir -p stage4
-            "${RUNNER_TEMP}/run-target.sh" << 'EOF4'
+            "${RUNNER_TEMP}/run-target.sh" << 'EOFIR'
           cd compiler
-          "../stage3/sibe${{ matrix.ext }}" build . --verify-ir --no-cache -o "../stage4/sibe${{ matrix.ext }}"
-          EOF4
-            H4="$(calc_sha256 "stage4/sibe${{ matrix.ext }}")"
-            echo "stage4/sibe${{ matrix.ext }} sha256: $H4"
+          "../stage1/sibe${{ matrix.ext }}" build . --emit-ll -o "../stage2/sibe_ir.ll"
+          "../stage2/sibe${{ matrix.ext }}" build . --emit-ll -o "../stage3/sibe_ir.ll"
+          EOFIR
+            IR2="$(calc_sha256 "stage2/sibe_ir.ll")"
+            IR3="$(calc_sha256 "stage3/sibe_ir.ll")"
+            echo "stage2 IR sha256: $IR2"
+            echo "stage3 IR sha256: $IR3"
+            if [ "$IR2" != "$IR3" ]; then
+              diff -u "stage2/sibe_ir.ll" "stage3/sibe_ir.ll" | head -n 120 || true
+            fi
+            python3 - "stage2/sibe${{ matrix.ext }}" "stage3/sibe${{ matrix.ext }}" << 'PY' || true
+          import sys, struct
+          b2 = open(sys.argv[1], "rb").read()
+          b3 = open(sys.argv[2], "rb").read()
+          print("sizes:", len(b2), len(b3))
+          n = min(len(b2), len(b3))
+          non_bl = []
+          bl_targets = set()
+          for off in range(0x400, min(n, 0x1E6C400), 4):
+              w2, = struct.unpack_from("<I", b2, off)
+              w3, = struct.unpack_from("<I", b3, off)
+              if w2 == w3:
+                  continue
+              rva = 0x1000 + (off - 0x400)
+              if (w2 >> 26) == 0b100101 and (w3 >> 26) == 0b100101:
+                  imm2 = w2 & 0x3FFFFFF
+                  imm3 = w3 & 0x3FFFFFF
+                  if imm2 & (1 << 25): imm2 -= (1 << 26)
+                  if imm3 & (1 << 25): imm3 -= (1 << 26)
+                  t2 = rva + imm2 * 4
+                  t3 = rva + imm3 * 4
+                  bl_targets.add((hex(t2), hex(t3), t3 - t2))
+                  if len(bl_targets) <= 10 and (t3 - t2) != 100:
+                      non_bl.append((off, rva, hex(w2), hex(w3), "BL", hex(t2), hex(t3)))
+              else:
+                  if len(non_bl) < 80:
+                      non_bl.append((off, rva, hex(w2), hex(w3)))
+          print("unique BL target shifts (up to 20):", list(bl_targets)[:20])
+          print("first non-+100-BL diffs in .text:")
+          for item in non_bl[:40]:
+              print(" ", [hex(x) if isinstance(x, int) else x for x in item])
+          other_sec = [i for i in range(0x1E6C400, n) if b2[i] != b3[i]]
+          print("non-.text diff byte count:", len(other_sec), "first 20:", [hex(x) for x in other_sec[:20]])
+          PY
             exit 1
           fi
 

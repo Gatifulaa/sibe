@@ -955,6 +955,22 @@ pub {
         }
     }
 
+    func appendRawLinkerFlagsSplit(a: *mem.Arena, s: string, out: *arena_list.ArenaList) {
+        words := arena_list.newArenaList(a, 64)
+        appendWordsSplit(a, s, "", words)
+        let wi: usize = 0
+        while wi < words.len() {
+            tok := words.get(wi) as string
+            if bytes.strStartsWith(tok, "-Wl,") {
+                rest := arena_list.arenaSlice(a, tok, 4, bytes.strLen(tok))
+                appendSplitList(a, rest, ',', out)
+            } else {
+                out.push(tok as *u8)
+            }
+            wi = wi + 1
+        }
+    }
+
     func ensureLLVMZShimObj(a: *mem.Arena, tc: *Toolchain, tgt: *target.Target) string {
         cacheDir := os.joinPath(os.joinPath(os.tempDir(), "sibe"), "objs")
         _ := os.makeDirAll(cacheDir)
@@ -1164,7 +1180,7 @@ pub {
                 cargs.push("--system-libs")
                 cres := os.exec(arena_list.arenaDupStr(a, lcFound), cargs)
                 if cres.exitCode == 0 {
-                    appendWordsSplit(a, cres.stdout, "", out)
+                    appendRawLinkerFlagsSplit(a, cres.stdout, out)
                     if out.len() > 0 {
                         if tgt.os == "darwin" {
                             out.push("-lc++" as *u8)
