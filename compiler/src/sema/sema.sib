@@ -47,6 +47,7 @@ pub {
         pub curImplStruct: string,
         pub fnScopeDepth: i32,
         pub loopDepth: i32,
+        pub unsafeDepth: i32,
         pub closureStack: *arena_list.ArenaList,
         pub pendingErrSym: ?*null_own.Symbol,
         pub pendingErrType: ?*types.Type,
@@ -1424,6 +1425,8 @@ impl Analyzer {
         lamScope := null_own.newScope(a.arena, prevScope, a.pkgName)
         a.scope = lamScope
         a.curFunc = fn
+        prevUnsafe := a.unsafeDepth
+        if fn.isUnsafe { a.unsafeDepth = a.unsafeDepth + 1 }
         a.curRetType = retType
         a.nullEnv = null_own.newNullEnv(a.arena)
         a.own.enterScope()
@@ -1934,6 +1937,9 @@ impl Analyzer {
             hasReorderErr = true
         }
 
+        if fn.isUnsafe && a.unsafeDepth == 0 {
+            a.addDiag(call.line, call.col, "E0625", "unsafe", arena_list.arenaConcat(a.arena, "cannot call unsafe function '", arena_list.arenaConcat(a.arena, fn.name, "' outside an 'unsafe' block")), "unsafe call requires explicit opt-in", arena_list.arenaConcat(a.arena, "unsafe ", arena_list.arenaConcat(a.arena, fn.name, "(...)")))
+        }
         if hasReorderErr && !sawNamed && args.len() > expectedCount {
             let ri: usize = 0
             while ri < args.len() {
@@ -3040,15 +3046,21 @@ impl Analyzer {
     func analyzeStmtFlow(a: *Analyzer, stOpt: ?*ast.StmtNode) bool {
         if stOpt == null { return false }
         let st: *ast.StmtNode = stOpt
+        let prevUnsafe: i32 = a.unsafeDepth
+        if st.isUnsafe { a.unsafeDepth = a.unsafeDepth + 1 }
         if st.kind == ast.STMT_BLOCK {
-            return a.analyzeBlock(st, true)
+            res := a.analyzeBlock(st, true)
+            a.unsafeDepth = prevUnsafe
+            return res
         }
         if st.kind == ast.STMT_LET {
             a.analyzeLetStmt(st)
+            a.unsafeDepth = prevUnsafe
             return false
         }
         if st.kind == ast.STMT_ASSIGN {
             a.analyzeAssignStmt(st)
+            a.unsafeDepth = prevUnsafe
             return false
         }
         if st.kind == ast.STMT_RETURN {
@@ -3477,6 +3489,8 @@ impl Analyzer {
         prevEnv := a.nullEnv
 
         a.curFunc = fn
+        prevUnsafe := a.unsafeDepth
+        if fn.isUnsafe { a.unsafeDepth = a.unsafeDepth + 1 }
         a.curImplStruct = implStruct
         a.nullEnv = null_own.newNullEnv(a.arena)
         a.own.enterScope()
@@ -3631,6 +3645,7 @@ impl Analyzer {
         a.curRetType = prevRet
         a.curImplStruct = prevImpl
         a.fnScopeDepth = prevDepth
+        a.unsafeDepth = prevUnsafe
         a.nullEnv = prevEnv
     }
 }

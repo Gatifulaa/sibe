@@ -81,6 +81,7 @@ pub {
     const TOK_EXTERN: i32 = 66        // extern
     const TOK_AT: i32 = 67            // @
     const TOK_COLONCOLON: i32 = 68    // ::
+    const TOK_UNSAFE: i32 = 69        // unsafe
 
     struct Token {
         pub kind: i32,
@@ -152,6 +153,7 @@ func lookupKeyword(s: string) i32 {
     if s == "null" { return TOK_NULL }
     if s == "panic" { return TOK_PANIC }
     if s == "extern" { return TOK_EXTERN }
+    if s == "unsafe" { return TOK_UNSAFE }
     TOK_IDENT
 }
 
@@ -200,6 +202,7 @@ pub {
         if kind == TOK_COLONCOLON { return "::" }
         if kind == TOK_SEMICOLON { return ";" }
         if kind == TOK_EXTERN { return "extern" }
+        if kind == TOK_UNSAFE { return "unsafe" }
         if kind == TOK_AT { return "@" }
         if kind == TOK_ASSIGN_SINGLE { return "=" }
         if kind == TOK_FAT_ARROW { return "=>" }

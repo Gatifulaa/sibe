@@ -771,6 +771,17 @@ impl Parser {
                 p.advance()
                 mPub = true
             }
+            if p.atKind(lexer.TOK_UNSAFE) {
+                p.advance()
+                if !p.atKind(lexer.TOK_FUNC) {
+                    p.addErr(p.cur(), "expected 'func' after 'unsafe'")
+                    continue
+                }
+                fn := p.parseFuncDecl(mPub, p.cur().doc)
+                fn.isUnsafe = true
+                ib.methods.push(fn as *u8)
+                continue
+            }
             if p.atKind(lexer.TOK_FUNC) {
                 md := p.parseFuncDecl(mPub, p.cur().doc)
                 ib.methods.push(md as *u8)
@@ -905,6 +916,23 @@ impl Parser {
         }
         p.depth = p.depth + 1
         k := p.cur().kind
+
+        if k == lexer.TOK_UNSAFE {
+            p.advance()
+            if p.atKind(lexer.TOK_LBRACE) {
+                blk := p.parseBlockStmt()
+                blk.isUnsafe = true
+                p.depth = p.depth - 1
+                return blk
+            }
+            inner := p.parseStmt()
+            if inner != null {
+                let st: *ast.StmtNode = inner
+                st.isUnsafe = true
+            }
+            p.depth = p.depth - 1
+            return inner
+        }
 
         if k == lexer.TOK_LET || k == lexer.TOK_CONST {
             res := p.parseLetDeclStmt(false)
@@ -1723,6 +1751,18 @@ impl Parser {
         if k == lexer.TOK_IMPL {
             ib := p.parseImplBlock(isPub)
             p.prog.impls.push(ib as *u8)
+            return
+        }
+        if k == lexer.TOK_UNSAFE {
+            p.advance()
+            if !p.atKind(lexer.TOK_FUNC) {
+                p.addErr(p.cur(), "expected 'func' after 'unsafe'")
+                p.syncTop(outerPub)
+                return
+            }
+            fn := p.parseFuncDecl(isPub, doc)
+            fn.isUnsafe = true
+            p.prog.funcs.push(fn as *u8)
             return
         }
         if k == lexer.TOK_FUNC {

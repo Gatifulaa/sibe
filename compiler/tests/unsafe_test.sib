@@ -1,0 +1,49 @@
+import {
+    std/bytes
+    std/mem
+    frontend/parser
+    sema/sema
+}
+
+func assertHasErr(a: *mem.Arena, src: string, name: string, code: string) {
+    prog := parser.parseProgram(a, src, name)
+    assertEq(prog.errors.len(), usize(0))
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assert(an.errors.len() >= 1, name)
+    assert(bytes.strContains(__ptr_to_str(an.errors.get(0)), code), name)
+}
+
+func assertOk(a: *mem.Arena, src: string, name: string) {
+    prog := parser.parseProgram(a, src, name)
+    assertEq(prog.errors.len(), usize(0))
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assertEq(an.errors.len(), usize(0))
+}
+
+@test
+func test_unsafe_block_scope_and_stmt_form() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // unsafe { ... } creates a lexical scope: `inside` does not leak out
+    assertHasErr(a, "func main() {\n    unsafe {\n        inside := 1\n    }\n    _ := inside\n}\n", "unsafe_scope.sib", "E0107")
+
+    // unsafe x := ... applies ONLY to that declaration; `x` remains visible outside
+    assertOk(a, "unsafe func rawVal() i32 { 42 }\nfunc main() {\n    unsafe x := rawVal()\n    _ := x + 1\n}\n", "unsafe_stmt_ok.sib")
+
+    // Calling unsafe func outside unsafe fails with E0625
+    assertHasErr(a, "unsafe func rawVal() i32 { 42 }\nfunc main() {\n    x := rawVal()\n}\n", "unsafe_call_err.sib", "E0625")
+
+    // Next statement after `unsafe x := ...` is back in safe mode
+    assertHasErr(a, "unsafe func rawVal() i32 { 42 }\nfunc main() {\n    unsafe x := rawVal()\n    y := rawVal()\n}\n", "unsafe_stmt_no_leak.sib", "E0625")
+
+    // Calling unsafe func inside unsafe func is allowed
+    assertOk(a, "unsafe func low() i32 { 1 }\nunsafe func high() i32 { low() }\n", "unsafe_fn_ok.sib")
+
+    // Calling unsafe func inside unsafe { ... } is allowed
+    assertOk(a, "unsafe func low() i32 { 1 }\nfunc main() {\n    unsafe {\n        _ := low()\n    }\n}\n", "unsafe_block_ok.sib")
+
+    a.destroy()
+}
