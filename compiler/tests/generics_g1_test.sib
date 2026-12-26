@@ -261,3 +261,19 @@ func test_map_hash_tombstone_reuse_and_rehash() {
         i = i + 1
     }
 }
+
+@test
+func test_map_10k_set_remove_cycles_no_hang() {
+    let m: Map<i32> = []
+    let t0: i64 = time.nowMs()
+    let i: i32 = 0
+    while i < 10000 {
+        k := format("tomb_{}", i)
+        m.set(k, i)
+        _ := m.remove(k)
+        i = i + 1
+    }
+    assert(m.get("absent_key") == null, "absent key after 10k tombstone cycles")
+    assertEq(m.len(), usize(0))
+    assert(time.nowMs() - t0 < 2000, "10k tombstone cycles must finish fast without hanging")
+}
