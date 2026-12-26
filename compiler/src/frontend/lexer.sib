@@ -80,6 +80,7 @@ pub {
     const TOK_SEMICOLON: i32 = 65     // ;
     const TOK_EXTERN: i32 = 66        // extern
     const TOK_AT: i32 = 67            // @
+    const TOK_COLONCOLON: i32 = 68    // ::
 
     struct Token {
         pub kind: i32,
@@ -196,6 +197,7 @@ pub {
         if kind == TOK_RBRACKET { return "]" }
         if kind == TOK_COMMA { return "," }
         if kind == TOK_COLON { return ":" }
+        if kind == TOK_COLONCOLON { return "::" }
         if kind == TOK_SEMICOLON { return ";" }
         if kind == TOK_EXTERN { return "extern" }
         if kind == TOK_AT { return "@" }
@@ -445,7 +447,10 @@ pub {
             // Two/three-char and single-char operators
             nxt := if pos + 1 < slen : sp[pos + 1] ? u8(0)
             if ch == ':' {
-                if nxt == '=' {
+                if nxt == ':' {
+                    pos = pos + 2
+                    pushToken(a, toks, TOK_COLONCOLON, "::", start, pos, line, col, curDoc)
+                } else if nxt == '=' {
                     if pos + 2 < slen && sp[pos + 2] == '=' {
                         pos = pos + 3
                         pushToken(a, toks, TOK_CONST_ASSIGN, ":==", start, pos, line, col, curDoc)

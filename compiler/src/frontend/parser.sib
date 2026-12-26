@@ -564,7 +564,13 @@ impl Parser {
                 break
             }
             pt := p.advance()
-            p.expectKind(lexer.TOK_COLON, "expected ':' after parameter name")
+            let isOwned: bool = false
+            if p.atKind(lexer.TOK_COLONCOLON) {
+                p.advance()
+                isOwned = true
+            } else {
+                p.expectKind(lexer.TOK_COLON, "expected ':' or '::' after parameter name")
+            }
             pty := p.parseType()
             let defVal: ?*ast.ExprNode = null
             if p.atKind(lexer.TOK_ASSIGN_SINGLE) {
@@ -577,6 +583,7 @@ impl Parser {
             pd := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ParamDecl)) as *ast.ParamDecl
             pd.name = pt.lexeme
             pd.ty = pty
+            pd.isOwned = isOwned
             pd.defaultVal = defVal
             pd.line = pt.line
             pd.col = pt.col
@@ -1472,11 +1479,18 @@ impl Parser {
                     break
                 }
                 pt := p.advance()
-                p.expectKind(lexer.TOK_COLON, "expected ':' after parameter name")
+                let isOwned: bool = false
+                if p.atKind(lexer.TOK_COLONCOLON) {
+                    p.advance()
+                    isOwned = true
+                } else {
+                    p.expectKind(lexer.TOK_COLON, "expected ':' or '::' after parameter name")
+                }
                 pty := p.parseType()
                 pd := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ParamDecl)) as *ast.ParamDecl
                 pd.name = pt.lexeme
                 pd.ty = pty
+                pd.isOwned = isOwned
                 pd.line = pt.line
                 pd.col = pt.col
                 fn.params.push(pd as *u8)

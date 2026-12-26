@@ -1,0 +1,54 @@
+import {
+    std/mem
+    frontend/ast
+    frontend/lexer
+    frontend/parser
+}
+
+@test
+func test_lexer_colon_colon_and_assign_unchanged() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    src := "a: i32; b:: i32; c := 1; d :== 2"
+    res := lexer.tokenize(a, src, "colon_test.sib")
+    assertEq(res.errors.len(), usize(0))
+
+    let sawColon: i32 = 0
+    let sawColonColon: i32 = 0
+    let sawAssign: i32 = 0
+    let sawConstAssign: i32 = 0
+    let i: usize = 0
+    while i < res.tokens.len() {
+        tk := res.tokens.get(i) as *lexer.Token
+        if tk.kind == lexer.TOK_COLON { sawColon = sawColon + 1 }
+        if tk.kind == lexer.TOK_COLONCOLON { sawColonColon = sawColonColon + 1 }
+        if tk.kind == lexer.TOK_ASSIGN { sawAssign = sawAssign + 1 }
+        if tk.kind == lexer.TOK_CONST_ASSIGN { sawConstAssign = sawConstAssign + 1 }
+        i = i + 1
+    }
+    assertEq(sawColon, 1)
+    assertEq(sawColonColon, 1)
+    assertEq(sawAssign, 1)
+    assertEq(sawConstAssign, 1)
+    a.destroy()
+}
+
+@test
+func test_parser_param_ownership_markers() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    src := "func f(a: i32, b: *i32, c:: i32) {\n    x := 1\n    y :== 2\n}\n"
+    prog := parser.parseProgram(a, src, "own_parse.sib")
+    assertEq(prog.errors.len(), usize(0))
+    assertEq(prog.funcs.len(), usize(1))
+
+    fn := prog.funcs.get(0) as *ast.FuncDecl
+    assertEq(fn.params.len(), usize(3))
+    p0 := fn.params.get(0) as *ast.ParamDecl
+    p1 := fn.params.get(1) as *ast.ParamDecl
+    p2 := fn.params.get(2) as *ast.ParamDecl
+    assert(!p0.isOwned, "a: i32 should borrow")
+    assert(!p1.isOwned, "b: *i32 should borrow mutably")
+    assert(p2.isOwned, "c:: i32 should take ownership")
+    a.destroy()
+}

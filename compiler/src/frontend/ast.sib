@@ -133,6 +133,7 @@ pub {
     struct ParamDecl {
         pub name: string,
         pub ty: ?*TypeNode,
+        pub isOwned: bool,
         pub defaultVal: ?*ExprNode,
         pub line: usize,
         pub col: usize
