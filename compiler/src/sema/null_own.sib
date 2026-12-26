@@ -46,6 +46,7 @@ pub {
         pub isMut: bool,
         pub isExported: bool,
         pub isBuiltin: bool,
+        pub isRawPtr: bool,
         pub scopeDepth: i32
     }
 
@@ -103,8 +104,13 @@ pub {
         pub ty: ?*types.Type,
         pub state: i32,
         pub scopeDepth: i32,
+        pub isRawPtr: bool,
+        pub moveFunc: string,
+        pub moveParam: string,
+        pub moveLine: usize,
         pub aliasTarget: ?*Symbol,
-        pub aliases: *arena_list.ArenaList
+        pub aliases: *arena_list.ArenaList,
+        pub borrowedFrom: *arena_list.ArenaList
     }
 
     struct OwnSnapEntry {
@@ -423,6 +429,8 @@ pub impl OwnershipTracker {
         vo.scopeDepth = ot.scopeDepth
         vo.aliasTarget = alias
         vo.aliases = arena_list.newArenaList(ot.arena, 4)
+        vo.borrowedFrom = arena_list.newArenaList(ot.arena, 4)
+        vo.isRawPtr = sym.isRawPtr
         if alias != null {
             let ap: *Symbol = alias
             vo.aliases.push(ap as *u8)
@@ -447,6 +455,12 @@ pub impl OwnershipTracker {
         if vOpt == null { return }
         vo := vOpt as *VarOwnership
         if vo.state == OWN_MOVED {
+            if bytes.strLen(vo.moveFunc) > 0 {
+                msg := arena_list.arenaConcat(ot.arena, "cannot use '", arena_list.arenaConcat(ot.arena, sym.name, arena_list.arenaConcat(ot.arena, "' after passing it to '", arena_list.arenaConcat(ot.arena, vo.moveFunc, "'"))))
+                help := arena_list.arenaConcat(ot.arena, vo.moveFunc, arena_list.arenaConcat(ot.arena, "(", arena_list.arenaConcat(ot.arena, sym.name, ".copy())")))
+                pushOwnErr(ot, line, col, "E0620", msg, help)
+                return
+            }
             pushOwnErr(ot, line, col, "E0602", arena_list.arenaConcat(ot.arena, "use of moved value ", sym.name), "borrow with '&' or avoid moving it before this use")
             return
         }
@@ -487,7 +501,7 @@ pub impl OwnershipTracker {
             return
         }
         if isMut && !sym.isMut {
-            pushOwnErr(ot, line, col, "E0603", arena_list.arenaConcat(ot.arena, "cannot borrow immutable variable as mutable: ", sym.name), "declare with 'let'")
+            pushOwnErr(ot, line, col, "E0621", arena_list.arenaConcat(ot.arena, "cannot mutate immutable value '", arena_list.arenaConcat(ot.arena, sym.name, "'")), arena_list.arenaConcat(ot.arena, "declare '", arena_list.arenaConcat(ot.arena, sym.name, "' with ':=' or 'let' instead of ':==' or 'const'")))
             return
         }
         let i: usize = 0
@@ -531,6 +545,41 @@ pub impl OwnershipTracker {
                 vo.aliases.push(ap as *u8)
             }
         }
+    }
+
+    func markMovedByParam(ot: *OwnershipTracker, sym: *Symbol, fnName: string, paramName: string, line: usize) {
+        vOpt := ot.vars.get(sym as *u8)
+        if vOpt == null { return }
+        vo := vOpt as *VarOwnership
+        if vo.ty != null && !types.isCopyType(vo.ty) {
+            vo.state = OWN_MOVED
+            vo.moveFunc = fnName
+            vo.moveParam = paramName
+            vo.moveLine = line
+        }
+    }
+
+    func addBorrowedFrom(ot: *OwnershipTracker, sym: *Symbol, src: *Symbol) {
+        vOpt := ot.vars.get(sym as *u8)
+        if vOpt == null { return }
+        vo := vOpt as *VarOwnership
+        if vo.borrowedFrom == null {
+            vo.borrowedFrom = arena_list.newArenaList(ot.arena, 4)
+        }
+        let i: usize = 0
+        while i < vo.borrowedFrom.len() {
+            if vo.borrowedFrom.get(i) as *Symbol == src { return }
+            i = i + 1
+        }
+        vo.borrowedFrom.push(src as *u8)
+    }
+
+    func setRawPtr(ot: *OwnershipTracker, sym: *Symbol, isRaw: bool) {
+        sym.isRawPtr = isRaw
+        vOpt := ot.vars.get(sym as *u8)
+        if vOpt == null { return }
+        vo := vOpt as *VarOwnership
+        vo.isRawPtr = isRaw
     }
 
     func setAliases(ot: *OwnershipTracker, sym: *Symbol, list: *arena_list.ArenaList) {

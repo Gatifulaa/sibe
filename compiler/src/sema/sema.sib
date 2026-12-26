@@ -877,7 +877,7 @@ impl Analyzer {
                     if vOpt != null {
                         vo := vOpt as *null_own.VarOwnership
                         if s.kind != null_own.SYM_PARAM && vo.scopeDepth >= minDepth {
-                            a.addDiag(line, col, "E0605", "ownership", arena_list.arenaConcat(a.arena, "cannot return reference to local variable ", s.name), "dangling reference", "return by value instead")
+                            a.addDiag(line, col, "E0623", "ownership", arena_list.arenaConcat(a.arena, "cannot return a reference to local variable '", arena_list.arenaConcat(a.arena, s.name, "'")), "reference escapes its scope", "return by value and update the function return type to remove '*'")
                         }
                     }
                 }
@@ -934,6 +934,54 @@ impl Analyzer {
                 i = i + 1
             }
         }
+    }
+
+    func isVerifiedRefExpr(a: *Analyzer, exprOpt: ?*ast.ExprNode) bool {
+        if exprOpt == null { return false }
+        let e: *ast.ExprNode = exprOpt
+        if e.kind == ast.EXPR_PREFIX && e.op == "&" {
+            rid := rootIdent(e.right)
+            if rid == null { return false }
+            let id: *ast.ExprNode = rid
+            sOpt := a.scope.resolve(id.text)
+            if sOpt == null { return false }
+            let s: *null_own.Symbol = sOpt
+            return !s.isRawPtr
+        }
+        false
+    }
+
+    func isRawPtrExpr(a: *Analyzer, exprOpt: ?*ast.ExprNode) bool {
+        if exprOpt == null { return false }
+        let e: *ast.ExprNode = exprOpt
+        if e.kind == ast.EXPR_PREFIX && e.op == "&" {
+            return false
+        }
+        if e.kind == ast.EXPR_IDENT {
+            sOpt := a.scope.resolve(e.text)
+            if sOpt != null {
+                let s: *null_own.Symbol = sOpt
+                return s.isRawPtr
+            }
+            return true
+        }
+        if e.kind == ast.EXPR_CAST {
+            if e.ty != null {
+                let tn: *ast.TypeNode = e.ty
+                if tn.kind == ast.TY_POINTER { return true }
+            }
+        }
+        if e.kind == ast.EXPR_CALL && e.left != null {
+            let callee: *ast.ExprNode = e.left
+            if callee.kind == ast.EXPR_IDENT {
+                fnOpt := a.funcDecls.get(mangleName(a.arena, a.pkgName, callee.text))
+                if fnOpt != null {
+                    fn := fnOpt as *ast.FuncDecl
+                    if fn.isExtern { return true }
+                }
+            }
+        }
+        false
     }
 
     func checkReturnEscape(a: *Analyzer, exprOpt: ?*ast.ExprNode, line: usize, col: usize) {
@@ -1800,13 +1848,13 @@ impl Analyzer {
             let ri: usize = 0
             while ri < args.len() {
                 arg := args.get(ri) as *ast.ExprNode
-                let moveArg: bool = true
+                let moveArg: bool = false
                 let pTypeOpt: ?*types.Type = null
                 if ri + startParam < fn.params.len() {
                     pd := fn.params.get(ri + startParam) as *ast.ParamDecl
                     pt := a.resolveAstTypeInPkg(pd.ty, pkg)
                     pTypeOpt = pt
-                    if pt.kind == types.KIND_POINTER { moveArg = false }
+                    moveArg = pd.isOwned
                 }
                 argType := a.analyzeExpr(arg, moveArg)
                 if pTypeOpt != null {
@@ -1826,7 +1874,7 @@ impl Analyzer {
             while si < expectedCount {
                 pd := fn.params.get(si + startParam) as *ast.ParamDecl
                 pt := a.resolveAstTypeInPkg(pd.ty, pkg)
-                let moveArg: bool = pt.kind != types.KIND_POINTER
+                let moveArg: bool = pd.isOwned
                 slotPtr := slotExprs.get(si)
                 if slotPtr == sentinel {
                     if pd.defaultVal != null {
@@ -1840,6 +1888,26 @@ impl Analyzer {
                 } else {
                     arg := slotPtr as *ast.ExprNode
                     argType := a.analyzeExpr(arg, moveArg)
+                    if pt.kind == types.KIND_POINTER && arg.kind == ast.EXPR_PREFIX && arg.op == "&" {
+                        rid := rootIdent(arg.right)
+                        if rid != null {
+                            let id: *ast.ExprNode = rid
+                            sOpt := a.scope.resolve(id.text)
+                            if sOpt != null {
+                                let s: *null_own.Symbol = sOpt
+                                if s.kind == null_own.SYM_CONST && !s.isMut {
+                                    a.addDiag(arg.line, arg.col, "E0621", "ownership", arena_list.arenaConcat(a.arena, "cannot mutate immutable value '", arena_list.arenaConcat(a.arena, s.name, "'")), "value is declared as immutable", arena_list.arenaConcat(a.arena, "declare '", arena_list.arenaConcat(a.arena, s.name, "' with ':=' or 'let' instead of ':==' or 'const'")))
+                                }
+                            }
+                        }
+                    }
+                    if pd.isOwned && arg.kind == ast.EXPR_IDENT {
+                        sOpt := a.scope.resolve(arg.text)
+                        if sOpt != null {
+                            let s: *null_own.Symbol = sOpt
+                            a.own.markMovedByParam(s, fn.name, pd.name, arg.line)
+                        }
+                    }
                     if !types.areTypesCompatible(pt, argType) {
                         if argType.kind == types.KIND_OPTIONAL && pt.kind != types.KIND_OPTIONAL {
                             a.addDiag(call.line, call.col, "E0301", "null-safety", arena_list.arenaConcat(a.arena, "passing nullable value to non-optional param in ", fn.name), "null check required", "")
@@ -2342,6 +2410,9 @@ impl Analyzer {
         while fi < fields.len() {
             fInit := fields.get(fi) as *ast.FieldInitNode
             vt := a.analyzeExpr(fInit.val, true)
+            if a.isVerifiedRefExpr(fInit.val) {
+                a.addDiag(fInit.line, fInit.col, "E0624", "ownership", arena_list.arenaConcat(a.arena, "cannot store a borrowed reference in struct field '", arena_list.arenaConcat(a.arena, fInit.name, "'")), "borrowed references cannot be stored in structs", "copy the value or take ownership with '::' before storing it")
+            }
             if sdOpt != null {
                 let sd: *ast.StructDecl = sdOpt
                 let foundF: bool = false
@@ -2666,8 +2737,16 @@ impl Analyzer {
 
         let firstAlias: ?*null_own.Symbol = if aliases.len() > 0 : aliases.get(0) as *null_own.Symbol ? null
         a.own.declare(sym, finalT, st.expr != null, isNullLit, firstAlias)
+        if st.expr != null && finalT.kind == types.KIND_POINTER {
+            a.own.setRawPtr(sym, a.isRawPtrExpr(st.expr))
+        }
         if aliases.len() > 0 {
             a.own.setAliases(sym, aliases)
+            let bi: usize = 0
+            while bi < aliases.len() {
+                a.own.addBorrowedFrom(sym, aliases.get(bi) as *null_own.Symbol)
+                bi = bi + 1
+            }
         }
         if finalT.kind == types.KIND_OPTIONAL {
             let nState: i32 = null_own.NULL_MAYBE
