@@ -2319,7 +2319,16 @@ impl Analyzer {
                 let mNm: string = fnE.text
                 let ai: usize = 0
                 while ai < args.len() {
-                    _ := a.analyzeExpr(args.get(ai) as *ast.ExprNode, false)
+                    let argExpr: *ast.ExprNode = args.get(ai) as *ast.ExprNode
+                    let shouldMove: bool = (isList && mNm == "push" && ai == 0) || (!isList && mNm == "set" && ai == 1)
+                    _ := a.analyzeExpr(argExpr, shouldMove)
+                    if shouldMove && argExpr.kind == ast.EXPR_IDENT {
+                        msOpt := a.scope.resolve(argExpr.text)
+                        if msOpt != null {
+                            let ms: *null_own.Symbol = msOpt
+                            a.own.markMovedByParam(ms, mNm, "val", argExpr.line)
+                        }
+                    }
                     ai = ai + 1
                 }
                 if mNm == "len" { return a.usizeType() }

@@ -200,5 +200,9 @@ func test_map_generic_e0622_noncopy_borrow() {
     assertHasErr(a, "struct Obj { pub v: i32 }\nfunc main() {\n    let m: Map<Obj> = []\n    p := m.get(\"a\")\n    m.set(\"b\", Obj { v: 1 })\n}\n", "map_get_set.sib", "E0622")
     assertHasErr(a, "struct Obj { pub v: i32 }\nfunc main() {\n    let m: Map<Obj> = []\n    p := m.get(\"a\")\n    _ := m.remove(\"a\")\n}\n", "map_get_remove.sib", "E0622")
 
+    // Map<Struct>.set moves non-Copy value (including overwrite): reuse fails with E0620
+    assertHasErr(a, "struct Obj { pub v: i32 }\nfunc main() {\n    let m: Map<Obj> = []\n    o := Obj { v: 1 }\n    m.set(\"a\", o)\n    _ := o.v\n}\n", "map_set_move.sib", "E0620")
+    assertHasErr(a, "struct Obj { pub v: i32 }\nfunc main() {\n    let m: Map<Obj> = []\n    o1 := Obj { v: 1 }\n    m.set(\"a\", o1)\n    o2 := Obj { v: 2 }\n    m.set(\"a\", o2)\n    _ := o2.v\n}\n", "map_overwrite_move.sib", "E0620")
+
     a.destroy()
 }
