@@ -382,9 +382,12 @@ jobs:
             file "stage1/sibe" | grep -E '${{ matrix.file_re }}'
             "stage1/sibe" version
           else
-            "${RUNNER_TEMP}/run-target.sh" << 'EOF'
-          git worktree add --detach intermediate-src "${INTERMEDIATE_SHA}"
-          mkdir -p intermediate
+            git worktree add --detach intermediate-src "${INTERMEDIATE_SHA}"
+            mkdir -p intermediate
+            RC=0
+            "${RUNNER_TEMP}/run-target.sh" << 'EOF' || RC=$?
+          set -e
+          test -d intermediate-src/compiler
           (
             cd intermediate-src/compiler
             "../../bootstrap/sibe${{ matrix.ext }}" build . --verify-ir --no-cache -o "../../intermediate/sibe${{ matrix.ext }}"
@@ -393,9 +396,10 @@ jobs:
             cd compiler
             "../intermediate/sibe${{ matrix.ext }}" build . --verify-ir --no-cache -o "../stage1/sibe${{ matrix.ext }}"
           )
-          git worktree remove --force intermediate-src
-          rm -rf intermediate
           EOF
+            git worktree remove --force intermediate-src || true
+            rm -rf intermediate
+            exit "$RC"
           fi
 
       - name: Build Stage 2 compiler (stage1 -> stage2/sibe)
