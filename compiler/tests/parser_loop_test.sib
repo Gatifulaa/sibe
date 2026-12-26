@@ -1,0 +1,30 @@
+import {
+    std/bytes
+    std/mem
+    std/time
+    frontend/ast
+    frontend/parser
+}
+
+@test
+func test_parser_go_style_array_type_no_loop() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    t0 := time.nowMs()
+    src := "func main() {\n    let arr: [2]*i32 = [null as *i32, null as *i32]\n}\n"
+    prog := parser.parseProgram(a, src, "arr_loop.sib")
+    elapsed := time.nowMs() - t0
+    assert(elapsed < 1000, "parser took too long on [2]*i32")
+    assert(prog.errors.len() >= 1, "expected parse error for [2]*i32")
+    let foundTry: bool = false
+    let i: usize = 0
+    while i < prog.errors.len() {
+        pe := prog.errors.get(i) as *ast.ParseError
+        if bytes.strContains(pe.msg, "[*i32; 2]") {
+            foundTry = true
+        }
+        i = i + 1
+    }
+    assert(foundTry, "expected suggestion [*i32; 2] in parse error")
+    a.destroy()
+}

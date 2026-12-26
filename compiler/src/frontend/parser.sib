@@ -232,6 +232,29 @@ impl Parser {
         }
         if tok.kind == lexer.TOK_LBRACKET {
             p.advance()
+            // Detect Go-style [N]T and report a clear error instead of looping
+            if p.atKind(lexer.TOK_INT) && p.peekKind(lexer.TOK_RBRACKET) {
+                nTok := p.advance()
+                _ := p.advance()
+                el := p.parseType()
+                let elemTxt: string = if el != null : (if el.kind == ast.TY_POINTER : "*T" ? (if bytes.strLen(el.name) > 0 : el.name ? "T")) ? "T"
+                if el != null && el.kind == ast.TY_POINTER && el.elem != null {
+                    let inn: *ast.TypeNode = el.elem
+                    if bytes.strLen(inn.name) > 0 {
+                        elemTxt = arena_list.arenaConcat(p.arena, "*", inn.name)
+                    }
+                }
+                msg := arena_list.arenaConcat(p.arena, "array size must come after the element type; try: [", arena_list.arenaConcat(p.arena, elemTxt, arena_list.arenaConcat(p.arena, "; ", arena_list.arenaConcat(p.arena, nTok.lexeme, "]"))))
+                p.addErr(tok, msg)
+                p.depth = p.depth - 1
+                tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode
+                tn.kind = ast.TY_ARRAY
+                tn.elem = el
+                tn.arrSize = -1
+                tn.line = tok.line
+                tn.col = tok.col
+                return tn
+            }
             el := p.parseType()
             let sz: i64 = -1
             if p.atKind(lexer.TOK_SEMICOLON) {
@@ -318,6 +341,9 @@ impl Parser {
         }
         p.depth = p.depth - 1
         p.addErr(tok, "expected type")
+        if !p.atKind(lexer.TOK_EOF) {
+            p.advance()
+        }
         null
     }
 
