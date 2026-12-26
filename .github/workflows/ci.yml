@@ -102,8 +102,7 @@ jobs:
             ptr_bytes: 8
             file_re: "ELF 64-bit.*aarch64"
           - label: macos-arm64
-            # Use macos-15 because macos-latest arm64 runners timed out in queue (15m, no runner acquired).
-            os: macos-15
+            os: macos-latest
             timeout_minutes: 25
             target: aarch64-apple-darwin
             asset: sibe-macos-aarch64
