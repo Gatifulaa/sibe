@@ -1328,8 +1328,12 @@ impl Analyzer {
         } else if expr.kind == ast.EXPR_INDEX {
             res = a.analyzeIndexExpr(expr)
         } else if expr.kind == ast.EXPR_CAST {
-            _ := a.analyzeExpr(expr.left, true)
-            res = if expr.ty != null : a.resolveAstTypeInPkg(expr.ty, a.pkgName) ? a.unknownType()
+            srcTy := a.analyzeExpr(expr.left, true)
+            dstTy := if expr.ty != null : a.resolveAstTypeInPkg(expr.ty, a.pkgName) ? a.unknownType()
+            if srcTy.kind == types.KIND_INT && dstTy.kind == types.KIND_POINTER && a.unsafeDepth == 0 {
+                a.addDiag(expr.line, expr.col, "E0625", "unsafe", "cannot cast integer to raw pointer outside an 'unsafe' block", "integer-to-pointer cast is not verified", "use 'unsafe p := n as *u8'")
+            }
+            res = dstTy
         } else if expr.kind == ast.EXPR_SIZEOF {
             if expr.ty != null && a.resolveAstTypeOpt(expr.ty, a.pkgName) == null {
                 a.addDiag(expr.line, expr.col, "E0201", "type", "unknown type in sizeof", "unknown type", "")
@@ -1573,6 +1577,9 @@ impl Analyzer {
             if rt.kind != types.KIND_POINTER {
                 a.addDiag(pe.line, pe.col, "E0207", "type", "cannot dereference non-pointer type", "not pointer", "")
                 return a.unknownType()
+            }
+            if a.isRawPtrExpr(pe.right) && a.unsafeDepth == 0 {
+                a.addDiag(pe.line, pe.col, "E0625", "unsafe", "cannot dereference raw pointer outside an 'unsafe' block", "raw pointer dereference is not verified", "use 'unsafe v := *raw'")
             }
             if rt.elem != null {
                 let el: *types.Type = rt.elem
@@ -1937,8 +1944,9 @@ impl Analyzer {
             hasReorderErr = true
         }
 
-        if fn.isUnsafe && a.unsafeDepth == 0 {
-            a.addDiag(call.line, call.col, "E0625", "unsafe", arena_list.arenaConcat(a.arena, "cannot call unsafe function '", arena_list.arenaConcat(a.arena, fn.name, "' outside an 'unsafe' block")), "unsafe call requires explicit opt-in", arena_list.arenaConcat(a.arena, "unsafe ", arena_list.arenaConcat(a.arena, fn.name, "(...)")))
+        if (fn.isUnsafe || fn.isExtern) && a.unsafeDepth == 0 {
+            kindMsg := if fn.isExtern : "cannot call extern \"C\" function '" ? "cannot call unsafe function '"
+            a.addDiag(call.line, call.col, "E0625", "unsafe", arena_list.arenaConcat(a.arena, kindMsg, arena_list.arenaConcat(a.arena, fn.name, "' outside an 'unsafe' block")), "unsafe call requires explicit opt-in", arena_list.arenaConcat(a.arena, "unsafe ", arena_list.arenaConcat(a.arena, fn.name, "(...)")))
         }
         if hasReorderErr && !sawNamed && args.len() > expectedCount {
             let ri: usize = 0
@@ -2466,6 +2474,9 @@ impl Analyzer {
         }
         if lt.kind == types.KIND_STRING { return a.u8Type() }
         if (lt.kind == types.KIND_ARRAY || lt.kind == types.KIND_POINTER) && lt.elem != null {
+            if lt.kind == types.KIND_POINTER && a.isRawPtrExpr(ie.left) && a.unsafeDepth == 0 {
+                a.addDiag(ie.line, ie.col, "E0625", "unsafe", "cannot index raw pointer outside an 'unsafe' block", "raw pointer indexing is not verified", "use 'unsafe v := raw[i]'")
+            }
             let el: *types.Type = lt.elem
             return el
         }
@@ -2529,7 +2540,7 @@ impl Analyzer {
         while fi < fields.len() {
             fInit := fields.get(fi) as *ast.FieldInitNode
             vt := a.analyzeExpr(fInit.val, true)
-            if a.isVerifiedRefExpr(fInit.val) {
+            if a.unsafeDepth == 0 && a.isVerifiedRefExpr(fInit.val) {
                 a.addDiag(fInit.line, fInit.col, "E0624", "ownership", arena_list.arenaConcat(a.arena, "cannot store a borrowed reference in struct field '", arena_list.arenaConcat(a.arena, fInit.name, "'")), "borrowed references cannot be stored in structs", "copy the value or take ownership with '::' before storing it")
             }
             if sdOpt != null {
@@ -2931,10 +2942,10 @@ impl Analyzer {
                 a.addDiag(st.line, st.col, "E0204", "mutability", arena_list.arenaConcat(a.arena, "cannot assign to constant ", sym.name), "immutable", "")
             }
             vt := a.analyzeExpr(st.expr, true)
-        if tgt.kind == ast.EXPR_FIELD && a.isVerifiedRefExpr(st.expr) {
+        if tgt.kind == ast.EXPR_FIELD && a.unsafeDepth == 0 && a.isVerifiedRefExpr(st.expr) {
             a.addDiag(st.line, st.col, "E0624", "ownership", arena_list.arenaConcat(a.arena, "cannot store a borrowed reference in struct field '", arena_list.arenaConcat(a.arena, tgt.text, "'")), "borrowed references cannot be stored in structs", "copy the value or take ownership with '::' before storing it")
         }
-        if tgt.kind == ast.EXPR_INDEX && a.isVerifiedRefExpr(st.expr) {
+        if tgt.kind == ast.EXPR_INDEX && a.unsafeDepth == 0 && a.isVerifiedRefExpr(st.expr) {
             a.addDiag(st.line, st.col, "E0624", "ownership", "cannot store a borrowed reference in a collection", "borrowed references cannot be stored in lists or maps", "copy the value or take ownership with '::' before storing it")
         }
             let dt: *types.Type = if sym.resolvedType != null : sym.resolvedType ? a.unknownType()
@@ -3011,10 +3022,10 @@ impl Analyzer {
             }
         }
         vt := a.analyzeExpr(st.expr, true)
-        if tgt.kind == ast.EXPR_FIELD && a.isVerifiedRefExpr(st.expr) {
+        if tgt.kind == ast.EXPR_FIELD && a.unsafeDepth == 0 && a.isVerifiedRefExpr(st.expr) {
             a.addDiag(st.line, st.col, "E0624", "ownership", arena_list.arenaConcat(a.arena, "cannot store a borrowed reference in struct field '", arena_list.arenaConcat(a.arena, tgt.text, "'")), "borrowed references cannot be stored in structs", "copy the value or take ownership with '::' before storing it")
         }
-        if tgt.kind == ast.EXPR_INDEX && a.isVerifiedRefExpr(st.expr) {
+        if tgt.kind == ast.EXPR_INDEX && a.unsafeDepth == 0 && a.isVerifiedRefExpr(st.expr) {
             a.addDiag(st.line, st.col, "E0624", "ownership", "cannot store a borrowed reference in a collection", "borrowed references cannot be stored in lists or maps", "copy the value or take ownership with '::' before storing it")
         }
         if !types.areTypesCompatible(targetType, vt) {

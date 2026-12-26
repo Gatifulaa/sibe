@@ -1,0 +1,55 @@
+import {
+    std/bytes
+    std/mem
+    frontend/parser
+    sema/sema
+}
+
+func assertHasErr(a: *mem.Arena, src: string, name: string, code: string) {
+    prog := parser.parseProgram(a, src, name)
+    assertEq(prog.errors.len(), usize(0))
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assert(an.errors.len() >= 1, name)
+    assert(bytes.strContains(__ptr_to_str(an.errors.get(0)), code), name)
+}
+
+func assertOk(a: *mem.Arena, src: string, name: string) {
+    prog := parser.parseProgram(a, src, name)
+    assertEq(prog.errors.len(), usize(0))
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assertEq(an.errors.len(), usize(0))
+}
+
+@test
+func test_unsafe_strict_user_failures_and_try_fixes() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // 1. Deref of raw pointer
+    assertHasErr(a, "func f(n: usize) i32 {\n    unsafe p := n as *i32\n    return *p\n}\n", "raw_deref_err.sib", "E0625")
+    assertOk(a, "func f(n: usize) i32 {\n    unsafe p := n as *i32\n    unsafe v := *p\n    return v\n}\n", "raw_deref_ok.sib")
+
+    // 2. Call to extern "C"
+    assertHasErr(a, "extern \"C\" func c_get() i32\nfunc f() i32 { return c_get() }\n", "extern_call_err.sib", "E0625")
+    assertOk(a, "extern \"C\" func c_get() i32\nfunc f() i32 {\n    unsafe v := c_get()\n    return v\n}\n", "extern_call_ok.sib")
+
+    // 3. Integer to pointer cast
+    assertHasErr(a, "func f(n: usize) *u8 { return n as *u8 }\n", "int_to_ptr_err.sib", "E0625")
+    assertOk(a, "func f(n: usize) *u8 {\n    unsafe p := n as *u8\n    return p\n}\n", "int_to_ptr_ok.sib")
+
+    // 4. Raw pointer indexing
+    assertHasErr(a, "func f(n: usize) u8 {\n    unsafe p := n as *u8\n    return p[0]\n}\n", "raw_index_err.sib", "E0625")
+    assertOk(a, "func f(n: usize) u8 {\n    unsafe p := n as *u8\n    unsafe b := p[0]\n    return b\n}\n", "raw_index_ok.sib")
+
+    // 5. Verified &x stored in struct
+    assertHasErr(a, "struct H { pub p: *i32 }\nfunc f() H {\n    x := 1\n    return H { p: &x }\n}\n", "struct_ref_err.sib", "E0624")
+    assertOk(a, "struct H { pub p: *i32 }\nfunc f() H {\n    x := 1\n    unsafe h := H { p: &x }\n    return h\n}\n", "struct_ref_ok.sib")
+
+    // 6. Cast between different pointer types produces a raw pointer; deref requires unsafe
+    assertHasErr(a, "func f() u8 {\n    x := 65\n    p := &x as *u8\n    return *p\n}\n", "ptr_cast_deref_err.sib", "E0625")
+    assertOk(a, "func f() u8 {\n    x := 65\n    p := &x as *u8\n    unsafe b := *p\n    return b\n}\n", "ptr_cast_deref_ok.sib")
+
+    a.destroy()
+}
