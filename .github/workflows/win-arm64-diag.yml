@@ -57,25 +57,47 @@ jobs:
           mkdir -p "${SHIM_DIR}" "${UNIX_TMP}/maps" "${UNIX_TMP}/stage1-bins"
 
           cat > "${UNIX_TMP}/lld_shim.c" << 'CSHIM'
+          #define _CRT_SECURE_NO_WARNINGS
+          #include <windows.h>
           #include <stdlib.h>
           #include <stdio.h>
           #include <string.h>
-          #include <process.h>
-          int main(int argc, char **argv) {
+          int main(void) {
               const char *real = getenv("REAL_LLD_LINK_WIN");
               const char *map = getenv("SIBE_DIAG_MAP");
               if (!real || !*real) { fprintf(stderr, "REAL_LLD_LINK_WIN unset\n"); return 1; }
-              int extra = (map && *map) ? 1 : 0;
-              char **nargv = (char**)calloc((size_t)(argc + extra + 1), sizeof(char*));
-              nargv[0] = (char*)real;
-              for (int i = 1; i < argc; i++) nargv[i] = argv[i];
-              char mapbuf[1024];
-              if (extra) {
-                  snprintf(mapbuf, sizeof(mapbuf), "/map:%s", map);
-                  nargv[argc] = mapbuf;
+              const char *orig = GetCommandLineA();
+              // Skip argv[0] (quoted or unquoted)
+              const char *rest = orig;
+              if (*rest == '"') {
+                  rest++;
+                  while (*rest && *rest != '"') rest++;
+                  if (*rest == '"') rest++;
+              } else {
+                  while (*rest && *rest != ' ' && *rest != '\t') rest++;
               }
-              nargv[argc + extra] = NULL;
-              return (int)_spawnv(_P_WAIT, real, (const char * const *)nargv);
+              size_t need = strlen(real) + strlen(rest) + (map ? strlen(map) : 0) + 64;
+              char *cmd = (char*)malloc(need);
+              if (map && *map) {
+                  snprintf(cmd, need, "\"%s\"%s \"/map:%s\"", real, rest, map);
+              } else {
+                  snprintf(cmd, need, "\"%s\"%s", real, rest);
+              }
+              STARTUPINFOA si;
+              PROCESS_INFORMATION pi;
+              ZeroMemory(&si, sizeof(si));
+              si.cb = sizeof(si);
+              ZeroMemory(&pi, sizeof(pi));
+              if (!CreateProcessA(real, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
+                  fprintf(stderr, "CreateProcessA failed: %lu\n", GetLastError());
+                  return 1;
+              }
+              WaitForSingleObject(pi.hProcess, INFINITE);
+              DWORD code = 1;
+              GetExitCodeProcess(pi.hProcess, &code);
+              CloseHandle(pi.hProcess);
+              CloseHandle(pi.hThread);
+              return (int)code;
           }
           CSHIM
           REAL_LLD_WIN="$(cygpath -w "${UNIX_TMP}/llvm-target/bin/lld-link.exe")"
