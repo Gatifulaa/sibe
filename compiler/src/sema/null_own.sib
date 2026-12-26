@@ -39,7 +39,7 @@ pub {
     struct Symbol {
         pub name: string,
         pub kind: i32,
-        pub astTy: ?*ast.TypeNode,
+        pub astTy: ast.TypeId,
         pub resolvedType: ?*types.Type,
         pub node: ?*u8,
         pub pkg: string,

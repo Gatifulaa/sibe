@@ -102,6 +102,7 @@ pub {
         pub enumTypes: *arena_map.ArenaStrMap,
         pub impls: *arena_map.ArenaStrMap,
         pub importedPkgs: *arena_map.ArenaStrMap,
+        pub astArenas: *arena_list.ArenaList,
         pub nodeTypes: *arena_map.ArenaPtrMap,
         pub formatPlans: *arena_map.ArenaPtrMap,
         pub panicPlans: *arena_map.ArenaPtrMap,
@@ -222,6 +223,7 @@ pub {
         cg.enumTypes = arena_map.newArenaStrMap(a, 32)
         cg.impls = arena_map.newArenaStrMap(a, 64)
         cg.importedPkgs = arena_map.newArenaStrMap(a, 32)
+        cg.astArenas = arena_list.newArenaList(a, 16)
         cg.nodeTypes = arena_map.newArenaPtrMap(a, 256)
         cg.formatPlans = arena_map.newArenaPtrMap(a, 64)
         cg.panicPlans = arena_map.newArenaPtrMap(a, 32)
@@ -551,16 +553,16 @@ pub impl CodeGen {
         null
     }
 
-    func resolveSibeType(cg: *CodeGen, astType: ?*ast.TypeNode) *types.Type {
+    func resolveSibeType(cg: *CodeGen, astType: ast.TypeId) *types.Type {
         cg.resolveSibeTypeInPkg(astType, cg.packageName)
     }
 
-    func resolveSibeTypeInPkg(cg: *CodeGen, astType: ?*ast.TypeNode, pkgIn: string) *types.Type {
+    func resolveSibeTypeInPkg(cg: *CodeGen, astType: ast.TypeId, pkgIn: string) *types.Type {
         pkg := if bytes.strLen(pkgIn) == 0 : cg.packageName ? pkgIn
-        if astType == null {
+        if ast.isNoType(astType) {
             return types.makePrimType(cg.arena, types.KIND_VOID, "void", 0, false, false, false)
         }
-        let tn: *ast.TypeNode = astType
+        let tn: *ast.TypeNode = ast.getTypeFromArenas(cg.astArenas, astType)
         if tn.kind == ast.TY_OPTIONAL {
             elem := cg.resolveSibeTypeInPkg(tn.elem, pkg)
             return types.wrapOptional(cg.arena, elem)
@@ -585,10 +587,10 @@ pub impl CodeGen {
         if tn.kind == ast.TY_FUNC {
             ptypes := arena_list.newArenaList(cg.arena, 4)
             if tn.items != null {
-                rawPs := tn.items as *arena_list.ArenaList
+                rawPs := tn.items as *ast.TypeIdList
                 let pi: usize = 0
-                while pi < rawPs.len() {
-                    ptn := rawPs.get(pi) as *ast.TypeNode
+                while pi < ast.typeIdListLen(rawPs) {
+                    ptn := ast.getTypeId(rawPs, pi)
                     ptypes.push(cg.resolveSibeTypeInPkg(ptn, pkg) as *u8)
                     pi = pi + 1
                 }
@@ -837,8 +839,8 @@ pub impl CodeGen {
             let off: i64 = 0
             let va: i64 = 1
             let ti: usize = 0
-            while ti < v.tupleTypes.len() {
-                tt := v.tupleTypes.get(ti) as *ast.TypeNode
+            while ti < ast.typeIdListLen(v.tupleTypes) {
+                tt := ast.getTypeId(v.tupleTypes, ti)
                 let fa: i64 = 1
                 fs := cg.sibeTypeSizeAndAlign(cg.resolveSibeTypeInPkg(tt, pkg), depth + 1, &fa)
                 off = alignUp(off, fa) + fs
@@ -982,8 +984,8 @@ pub impl CodeGen {
             let off: i64 = 0
             let va: i64 = 1
             let ti: usize = 0
-            while ti < v.tupleTypes.len() {
-                tt := v.tupleTypes.get(ti) as *ast.TypeNode
+            while ti < ast.typeIdListLen(v.tupleTypes) {
+                tt := ast.getTypeId(v.tupleTypes, ti)
                 st := cg.resolveSibeTypeInPkg(tt, pkg)
                 fieldLLVM.push(__str_to_ptr(cg.llvmTypeFromSibe(st)))
                 let fa: i64 = 1
@@ -1082,8 +1084,8 @@ pub impl CodeGen {
             while vi < en.variants.len() {
                 v := en.variants.get(vi) as *ast.VariantDecl
                 let ti: usize = 0
-                while ti < v.tupleTypes.len() {
-                    tt := v.tupleTypes.get(ti) as *ast.TypeNode
+                while ti < ast.typeIdListLen(v.tupleTypes) {
+                    tt := ast.getTypeId(v.tupleTypes, ti)
                     cg.visitDepType(cg.resolveSibeTypeInPkg(tt, ent.pkg), ent.pkg, entries, visited)
                     ti = ti + 1
                 }

@@ -796,8 +796,8 @@ pub {
                     let off: i64 = 0
                     let va: i64 = 1
                     let ti: usize = 0
-                    while ti < v.tupleTypes.len() {
-                        tt := v.tupleTypes.get(ti) as *ast.TypeNode
+                    while ti < ast.typeIdListLen(v.tupleTypes) {
+                        tt := ast.getTypeId(v.tupleTypes, ti)
                         let fa: i64 = 1
                         fs := cg.sibeTypeSizeAndAlign(cg.resolveSibeTypeInPkg(tt, pkg), 0, &fa)
                         off = codegen_types.alignUp(off, fa) + fs
@@ -1193,7 +1193,7 @@ pub {
 
     func emitTopLevelLetStmt(cg: *codegen_types.CodeGen, pkg: string, st: *ast.StmtNode) string {
         let sibeTy: *types.Type = tyI32(cg.arena)
-        if st.ty != null {
+        if !ast.isNoType(st.ty) {
             sibeTy = cg.resolveSibeType(st.ty)
         } else {
             ntPtr := cg.nodeTypes.get(st as *u8)

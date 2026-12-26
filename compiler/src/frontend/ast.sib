@@ -52,8 +52,8 @@ pub {
         pub kind: i32,
         pub pkg: string,
         pub name: string,
-        pub elem: ?*TypeNode,
-        pub items: ?*arena_list.ArenaList,
+        pub elem: TypeId,
+        pub items: ?*TypeIdList,
         pub arrSize: i64,
         pub line: usize,
         pub col: usize
@@ -69,7 +69,7 @@ pub {
         pub left: ?*ExprNode,
         pub right: ?*ExprNode,
         pub cond: ?*ExprNode,
-        pub ty: ?*TypeNode,
+        pub ty: TypeId,
         pub items: ?*arena_list.ArenaList,
         pub fnDecl: ?*FuncDecl,
         pub captures: ?*arena_list.ArenaList,
@@ -106,7 +106,7 @@ pub {
         pub isShort: bool,
         pub isUnsafe: bool,
         pub hasSemi: bool,
-        pub ty: ?*TypeNode,
+        pub ty: TypeId,
         pub target: ?*ExprNode,
         pub expr: ?*ExprNode,
         pub cond: ?*ExprNode,
@@ -134,7 +134,7 @@ pub {
 
     struct ParamDecl {
         pub name: string,
-        pub ty: ?*TypeNode,
+        pub ty: TypeId,
         pub isOwned: bool,
         pub defaultVal: ?*ExprNode,
         pub line: usize,
@@ -144,7 +144,7 @@ pub {
     struct FieldDecl {
         pub name: string,
         pub isPub: bool,
-        pub ty: ?*TypeNode,
+        pub ty: TypeId,
         pub line: usize,
         pub col: usize
     }
@@ -160,7 +160,7 @@ pub {
 
     struct VariantDecl {
         pub name: string,
-        pub tupleTypes: *arena_list.ArenaList,
+        pub tupleTypes: *TypeIdList,
         pub fields: *arena_list.ArenaList,
         pub line: usize,
         pub col: usize
@@ -184,7 +184,7 @@ pub {
         pub isTest: bool,
         pub doc: string,
         pub params: *arena_list.ArenaList,
-        pub retTy: ?*TypeNode,
+        pub retTy: TypeId,
         pub body: ?*StmtNode,
         pub line: usize,
         pub col: usize,
@@ -213,6 +213,7 @@ pub {
         pub packageName: string,
         pub filename: string,
         pub source: string,
+        pub astArena: *AstArena,
         pub imports: *arena_list.ArenaList,
         pub structs: *arena_list.ArenaList,
         pub enums: *arena_list.ArenaList,
@@ -227,6 +228,7 @@ pub {
         p.packageName = "Main"
         p.filename = filename
         p.source = src
+        p.astArena = newAstArena(a, __next_arena_id())
         p.imports = arena_list.newArenaList(a, 8)
         p.structs = arena_list.newArenaList(a, 16)
         p.enums = arena_list.newArenaList(a, 8)
@@ -283,6 +285,84 @@ pub {
     func noExpr(arenaId: u32) ExprId { ExprId { idx: NO_EXPR, arenaId: arenaId } }
     func noStmt(arenaId: u32) StmtId { StmtId { idx: NO_STMT, arenaId: arenaId } }
     func noType(arenaId: u32) TypeId { TypeId { idx: NO_TYPE, arenaId: arenaId } }
+    func isNoType(id: TypeId) bool { id.idx == NO_TYPE }
+
+    struct TypeIdList {
+        pub arena: *mem.Arena,
+        pub data: *TypeId,
+        pub count: usize,
+        pub cap: usize
+    }
+
+    func newTypeIdList(a: *mem.Arena, initialCap: usize) *TypeIdList {
+        let c: usize = if initialCap > 0 : initialCap ? 4
+        tl := arena_list.arenaAllocZeroed(a, sizeof(TypeIdList)) as *TypeIdList
+        tl.arena = a
+        tl.cap = c
+        tl.count = 0
+        tl.data = arena_list.arenaAllocZeroed(a, c * sizeof(TypeId)) as *TypeId
+        tl
+    }
+
+    func pushTypeId(tl: *TypeIdList, id: TypeId) {
+        if tl.count >= tl.cap {
+            let nCap: usize = if tl.cap > 0 : tl.cap * 2 ? 4
+            nd := arena_list.arenaAllocZeroed(tl.arena, nCap * sizeof(TypeId)) as *TypeId
+            let i: usize = 0
+            while i < tl.count {
+                nd[i] = tl.data[i]
+                i = i + 1
+            }
+            tl.data = nd
+            tl.cap = nCap
+        }
+        tl.data[tl.count] = id
+        tl.count = tl.count + 1
+    }
+
+    func getTypeId(tl: *TypeIdList, i: usize) TypeId {
+        if i >= tl.count {
+            panic("TypeIdList: index out of bounds")
+        }
+        tl.data[i]
+    }
+
+    func typeIdListLen(tl: *TypeIdList) usize {
+        tl.count
+    }
+
+    func registerAstArena(arenas: *arena_list.ArenaList, aa: *AstArena) {
+        let i: usize = 0
+        while i < arenas.len() {
+            existing := arenas.get(i) as *AstArena
+            if existing.arenaId == aa.arenaId { return }
+            i = i + 1
+        }
+        arenas.push(aa as *u8)
+    }
+
+    func lookupAstArena(arenas: *arena_list.ArenaList, arenaId: u32) ?*AstArena {
+        if arenaId == 0 { return null }
+        let i: usize = 0
+        while i < arenas.len() {
+            aa := arenas.get(i) as *AstArena
+            if aa.arenaId == arenaId { return aa }
+            i = i + 1
+        }
+        null
+    }
+
+    func getTypeFromArenas(arenas: *arena_list.ArenaList, id: TypeId) *TypeNode {
+        if id.idx == NO_TYPE {
+            panic("TypeId is NO_TYPE sentinel")
+        }
+        aaOpt := lookupAstArena(arenas, id.arenaId)
+        if aaOpt == null {
+            panic("NodeId belongs to another AstArena")
+        }
+        let aa: *AstArena = aaOpt
+        getType(aa, id)
+    }
 
     func pushExpr(aa: *AstArena, n: *ExprNode) ExprId {
         idx := u32(aa.exprs.len())
@@ -323,10 +403,13 @@ pub {
     }
 
     func getType(aa: *AstArena, id: TypeId) *TypeNode {
+        if id.idx == NO_TYPE {
+            panic("TypeId is NO_TYPE sentinel")
+        }
         if id.arenaId != aa.arenaId {
             panic("NodeId belongs to another AstArena")
         }
-        if id.idx == NO_TYPE || usize(id.idx) >= aa.types.len() {
+        if usize(id.idx) >= aa.types.len() {
             panic("TypeId out of bounds or sentinel")
         }
         aa.types.get(usize(id.idx)) as *TypeNode

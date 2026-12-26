@@ -190,11 +190,11 @@ impl Parser {
         k == lexer.TOK_QUESTION || k == lexer.TOK_BANG || k == lexer.TOK_ASTERISK || k == lexer.TOK_LBRACKET || k == lexer.TOK_IDENT || (k == lexer.TOK_FUNC && p.peekKind(lexer.TOK_LPAREN))
     }
 
-    func parseType(p: *Parser) ?*ast.TypeNode {
+    func parseType(p: *Parser) ast.TypeId {
         if p.depth >= MAX_PARSE_DEPTH {
             p.addErr(p.cur(), "maximum type nesting depth exceeded")
             p.advance()
-            return null
+            return ast.noType(p.prog.astArena.arenaId)
         }
         p.depth = p.depth + 1
         tok := p.cur()
@@ -207,7 +207,7 @@ impl Parser {
             tn.elem = el
             tn.line = tok.line
             tn.col = tok.col
-            return tn
+            return ast.pushType(p.prog.astArena, tn)
         }
         if tok.kind == lexer.TOK_BANG {
             p.advance()
@@ -218,7 +218,7 @@ impl Parser {
             tn.elem = el
             tn.line = tok.line
             tn.col = tok.col
-            return tn
+            return ast.pushType(p.prog.astArena, tn)
         }
         if tok.kind == lexer.TOK_ASTERISK {
             p.advance()
@@ -229,7 +229,7 @@ impl Parser {
             tn.elem = el
             tn.line = tok.line
             tn.col = tok.col
-            return tn
+            return ast.pushType(p.prog.astArena, tn)
         }
         if tok.kind == lexer.TOK_LBRACKET {
             p.advance()
@@ -238,11 +238,19 @@ impl Parser {
                 nTok := p.advance()
                 _ := p.advance()
                 el := p.parseType()
-                let elemTxt: string = if el != null : (if el.kind == ast.TY_POINTER : "*T" ? (if bytes.strLen(el.name) > 0 : el.name ? "T")) ? "T"
-                if el != null && el.kind == ast.TY_POINTER && el.elem != null {
-                    let inn: *ast.TypeNode = el.elem
-                    if bytes.strLen(inn.name) > 0 {
-                        elemTxt = arena_list.arenaConcat(p.arena, "*", inn.name)
+                let elemTxt: string = "T"
+                if !ast.isNoType(el) {
+                    elNode := ast.getType(p.prog.astArena, el)
+                    if elNode.kind == ast.TY_POINTER {
+                        elemTxt = "*T"
+                        if !ast.isNoType(elNode.elem) {
+                            inn := ast.getType(p.prog.astArena, elNode.elem)
+                            if bytes.strLen(inn.name) > 0 {
+                                elemTxt = arena_list.arenaConcat(p.arena, "*", inn.name)
+                            }
+                        }
+                    } else if bytes.strLen(elNode.name) > 0 {
+                        elemTxt = elNode.name
                     }
                 }
                 msg := arena_list.arenaConcat(p.arena, "array size must come after the element type; try: [", arena_list.arenaConcat(p.arena, elemTxt, arena_list.arenaConcat(p.arena, "; ", arena_list.arenaConcat(p.arena, nTok.lexeme, "]"))))
@@ -254,7 +262,7 @@ impl Parser {
                 tn.arrSize = -1
                 tn.line = tok.line
                 tn.col = tok.col
-                return tn
+                return ast.pushType(p.prog.astArena, tn)
             }
             if p.atKind(lexer.TOK_SEMICOLON) {
                 p.addErr(p.cur(), "expected element type before ';'")
@@ -263,7 +271,7 @@ impl Parser {
                 }
                 if p.atKind(lexer.TOK_RBRACKET) { p.advance() }
                 p.depth = p.depth - 1
-                return null
+                return ast.noType(p.prog.astArena.arenaId)
             }
             el := p.parseType()
             let sz: i64 = -1
@@ -290,11 +298,11 @@ impl Parser {
             tn.arrSize = sz
             tn.line = tok.line
             tn.col = tok.col
-            return tn
+            return ast.pushType(p.prog.astArena, tn)
         }
         if tok.kind == lexer.TOK_FUNC {
             p.advance()
-            ptypes := arena_list.newArenaList(p.arena, 4)
+            ptypes := ast.newTypeIdList(p.arena, 4)
             p.expectKind(lexer.TOK_LPAREN, "expected '(' in function type")
             while !p.atKind(lexer.TOK_RPAREN) && !p.atKind(lexer.TOK_EOF) {
                 bp := p.pos
@@ -303,9 +311,8 @@ impl Parser {
                     p.advance()
                 }
                 pt := p.parseType()
-                if pt != null {
-                    let ptPtr: *ast.TypeNode = pt
-                    ptypes.push(ptPtr as *u8)
+                if !ast.isNoType(pt) {
+                    ast.pushTypeId(ptypes, pt)
                 }
                 if p.atKind(lexer.TOK_COMMA) {
                     p.advance()
@@ -315,7 +322,7 @@ impl Parser {
                 if p.pos == bp { p.advance() }
             }
             p.expectKind(lexer.TOK_RPAREN, "expected ')' in function type")
-            let retTy: ?*ast.TypeNode = null
+            let retTy: ast.TypeId = ast.noType(p.prog.astArena.arenaId)
             if !p.atKind(lexer.TOK_RPAREN) && !p.atKind(lexer.TOK_COMMA) && !p.atKind(lexer.TOK_RBRACE) &&
                !p.atKind(lexer.TOK_LBRACE) && !p.atKind(lexer.TOK_ASSIGN_SINGLE) && !p.atKind(lexer.TOK_SEMICOLON) && p.isTypeStart() {
                 retTy = p.parseType()
@@ -327,7 +334,7 @@ impl Parser {
             tn.elem = retTy
             tn.line = tok.line
             tn.col = tok.col
-            return tn
+            return ast.pushType(p.prog.astArena, tn)
         }
         if tok.kind == lexer.TOK_IDENT {
             p.advance()
@@ -341,7 +348,7 @@ impl Parser {
             }
             if p.atKind(lexer.TOK_LT) {
                 p.advance()
-                typeArgs := arena_list.newArenaList(p.arena, 2)
+                typeArgs := ast.newTypeIdList(p.arena, 2)
                 if p.atKind(lexer.TOK_GT) {
                     p.addErr(p.cur(), "expected type argument inside '<...>'")
                     p.advance()
@@ -349,9 +356,8 @@ impl Parser {
                     while !p.atKind(lexer.TOK_GT) && !p.atKind(lexer.TOK_SHR) && !p.pendingGt && !p.atKind(lexer.TOK_EOF) {
                         bp := p.pos
                         ta := p.parseType()
-                        if ta != null {
-                            let tap: *ast.TypeNode = ta
-                            typeArgs.push(tap as *u8)
+                        if !ast.isNoType(ta) {
+                            ast.pushTypeId(typeArgs, ta)
                         }
                         if p.atKind(lexer.TOK_COMMA) {
                             p.advance()
@@ -375,13 +381,13 @@ impl Parser {
                 tn.pkg = pkgName
                 tn.name = tyName
                 tn.items = typeArgs
-                if typeArgs.len() > 0 {
-                    tn.elem = typeArgs.get(0) as *ast.TypeNode
+                if ast.typeIdListLen(typeArgs) > 0 {
+                    tn.elem = ast.getTypeId(typeArgs, 0)
                 }
                 tn.arrSize = -1
                 tn.line = tok.line
                 tn.col = tok.col
-                return tn
+                return ast.pushType(p.prog.astArena, tn)
             }
             p.depth = p.depth - 1
             tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode
@@ -391,14 +397,14 @@ impl Parser {
             tn.arrSize = -1
             tn.line = tok.line
             tn.col = tok.col
-            return tn
+            return ast.pushType(p.prog.astArena, tn)
         }
         p.depth = p.depth - 1
         p.addErr(tok, "expected type")
         if !p.atKind(lexer.TOK_EOF) {
             p.advance()
         }
-        null
+        ast.noType(p.prog.astArena.arenaId)
     }
 
     func parseCondExpr(p: *Parser) ?*ast.ExprNode {
@@ -563,7 +569,7 @@ impl Parser {
             vt := p.advance()
             vd := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.VariantDecl)) as *ast.VariantDecl
             vd.name = vt.lexeme
-            vd.tupleTypes = arena_list.newArenaList(p.arena, 4)
+            vd.tupleTypes = ast.newTypeIdList(p.arena, 4)
             vd.fields = arena_list.newArenaList(p.arena, 4)
             vd.line = vt.line
             vd.col = vt.col
@@ -572,9 +578,8 @@ impl Parser {
                 while !p.atKind(lexer.TOK_RPAREN) && !p.atKind(lexer.TOK_EOF) {
                     bp := p.pos
                     ty := p.parseType()
-                    if ty != null {
-                        let tp: *ast.TypeNode = ty
-                        vd.tupleTypes.push(tp as *u8)
+                    if !ast.isNoType(ty) {
+                        ast.pushTypeId(vd.tupleTypes, ty)
                     }
                     if p.atKind(lexer.TOK_COMMA) {
                         p.advance()

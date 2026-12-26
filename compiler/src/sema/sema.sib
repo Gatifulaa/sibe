@@ -33,6 +33,7 @@ pub {
         pub errors: *arena_list.ArenaList,
         pub warnings: *arena_list.ArenaList,
         pub importedPkgs: *arena_map.ArenaStrMap,
+        pub astArenas: *arena_list.ArenaList,
         pub structTypes: *arena_map.ArenaStrMap,
         pub enumTypes: *arena_map.ArenaStrMap,
         pub funcDecls: *arena_map.ArenaStrMap,
@@ -93,6 +94,7 @@ pub {
         an.errors = arena_list.newArenaList(a, 16)
         an.warnings = arena_list.newArenaList(a, 16)
         an.importedPkgs = arena_map.newArenaStrMap(a, 16)
+        an.astArenas = arena_list.newArenaList(a, 8)
         an.structTypes = arena_map.newArenaStrMap(a, 32)
         an.enumTypes = arena_map.newArenaStrMap(a, 16)
         an.funcDecls = arena_map.newArenaStrMap(a, 64)
@@ -371,7 +373,7 @@ impl Analyzer {
             if bytes.strLen(fn.name) > 0 {
                 key := mangleName(a.arena, a.pkgName, fn.name)
                 a.funcDecls.set(key, fn as *u8)
-                retTy := if fn.retTy != null : a.resolveAstTypeOpt(fn.retTy, a.pkgName) ? a.voidType()
+                retTy := if !ast.isNoType(fn.retTy) : a.resolveAstTypeOpt(fn.retTy, a.pkgName) ? a.voidType()
                 sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
                 sym.name = fn.name
                 sym.kind = null_own.SYM_FUNC
@@ -387,9 +389,9 @@ impl Analyzer {
         }
     }
 
-    func resolveAstTypeOpt(a: *Analyzer, tnOpt: ?*ast.TypeNode, pkgCtx: string) ?*types.Type {
-        if tnOpt == null { return null }
-        let tn: *ast.TypeNode = tnOpt
+    func resolveAstTypeOpt(a: *Analyzer, tid: ast.TypeId, pkgCtx: string) ?*types.Type {
+        if ast.isNoType(tid) { return null }
+        let tn: *ast.TypeNode = ast.getTypeFromArenas(a.astArenas, tid)
         pkg := if bytes.strLen(pkgCtx) == 0 : a.pkgName ? pkgCtx
         if tn.kind == ast.TY_OPTIONAL {
             el := a.resolveAstTypeOpt(tn.elem, pkg)
@@ -407,7 +409,7 @@ impl Analyzer {
                 a.addDiag(tn.line, tn.col, "E0201", "type", arena_list.arenaConcat(a.arena, "unknown generic type '", arena_list.arenaConcat(a.arena, tn.name, "'")), "only List<T> and Map<T> are supported", "")
                 return null
             }
-            if tn.items == null || (tn.items as *arena_list.ArenaList).len() != 1 {
+            if tn.items == null || ast.typeIdListLen(tn.items as *ast.TypeIdList) != 1 {
                 a.addDiag(tn.line, tn.col, "E0201", "type", arena_list.arenaConcat(a.arena, "generic type '", arena_list.arenaConcat(a.arena, tn.name, "' expects exactly 1 type argument")), "invalid generic arity", "")
                 return null
             }
@@ -442,10 +444,10 @@ impl Analyzer {
         if tn.kind == ast.TY_FUNC {
             ptypes := arena_list.newArenaList(a.arena, 4)
             if tn.items != null {
-                rawPs := tn.items as *arena_list.ArenaList
+                rawPs := tn.items as *ast.TypeIdList
                 let pi: usize = 0
-                while pi < rawPs.len() {
-                    ptn := rawPs.get(pi) as *ast.TypeNode
+                while pi < ast.typeIdListLen(rawPs) {
+                    ptn := ast.getTypeId(rawPs, pi)
                     ptOpt := a.resolveAstTypeOpt(ptn, pkg)
                     if ptOpt == null { return null }
                     let ptp: *types.Type = ptOpt
@@ -454,7 +456,7 @@ impl Analyzer {
                 }
             }
             let rt: *types.Type = a.voidType()
-            if tn.elem != null {
+            if !ast.isNoType(tn.elem) {
                 rOpt := a.resolveAstTypeOpt(tn.elem, pkg)
                 if rOpt == null { return null }
                 let rtp: *types.Type = rOpt
@@ -534,8 +536,8 @@ impl Analyzer {
         null
     }
 
-    func resolveAstTypeInPkg(a: *Analyzer, tnOpt: ?*ast.TypeNode, pkgCtx: string) *types.Type {
-        r := a.resolveAstTypeOpt(tnOpt, pkgCtx)
+    func resolveAstTypeInPkg(a: *Analyzer, tid: ast.TypeId, pkgCtx: string) *types.Type {
+        r := a.resolveAstTypeOpt(tid, pkgCtx)
         if r == null { return a.unknownType() }
         let t: *types.Type = r
         t
@@ -603,9 +605,10 @@ impl Analyzer {
             while vi < ed.variants.len() {
                 vd := ed.variants.get(vi) as *ast.VariantDecl
                 let ti: usize = 0
-                while ti < vd.tupleTypes.len() {
-                    tn := vd.tupleTypes.get(ti) as *ast.TypeNode
-                    if a.resolveAstTypeOpt(tn, a.pkgName) == null {
+                while ti < ast.typeIdListLen(vd.tupleTypes) {
+                    tid := ast.getTypeId(vd.tupleTypes, ti)
+                    tn := ast.getTypeFromArenas(a.astArenas, tid)
+                    if a.resolveAstTypeOpt(tid, a.pkgName) == null {
                         a.addDiag(tn.line, tn.col, "E0201", "type", "unknown type in enum tuple variant", "unknown type", "")
                     }
                     ti = ti + 1
@@ -1072,8 +1075,8 @@ impl Analyzer {
             return true
         }
         if e.kind == ast.EXPR_CAST {
-            if e.ty != null {
-                let tn: *ast.TypeNode = e.ty
+            if !ast.isNoType(e.ty) {
+                tn := ast.getTypeFromArenas(a.astArenas, e.ty)
                 if tn.kind == ast.TY_POINTER { return true }
             }
         }
@@ -1344,9 +1347,9 @@ impl Analyzer {
             res = a.analyzeIndexExpr(expr)
         } else if expr.kind == ast.EXPR_CAST {
             _ := a.analyzeExpr(expr.left, true)
-            res = if expr.ty != null : a.resolveAstTypeInPkg(expr.ty, a.pkgName) ? a.unknownType()
+            res = if !ast.isNoType(expr.ty) : a.resolveAstTypeInPkg(expr.ty, a.pkgName) ? a.unknownType()
         } else if expr.kind == ast.EXPR_SIZEOF {
-            if expr.ty != null && a.resolveAstTypeOpt(expr.ty, a.pkgName) == null {
+            if !ast.isNoType(expr.ty) && a.resolveAstTypeOpt(expr.ty, a.pkgName) == null {
                 a.addDiag(expr.line, expr.col, "E0201", "type", "unknown type in sizeof", "unknown type", "")
             }
             res = a.usizeType()
@@ -1383,7 +1386,7 @@ impl Analyzer {
             ptypes.push(pt as *u8)
             pi = pi + 1
         }
-        rt := if fn.retTy != null : a.resolveAstTypeInPkg(fn.retTy, pkg) ? a.voidType()
+        rt := if !ast.isNoType(fn.retTy) : a.resolveAstTypeInPkg(fn.retTy, pkg) ? a.voidType()
         types.makeFuncType(a.arena, ptypes, rt)
     }
 
@@ -1425,7 +1428,7 @@ impl Analyzer {
         a.closureStack.push(fr as *u8)
 
         let retType: *types.Type = a.voidType()
-        if fn.retTy != null {
+        if !ast.isNoType(fn.retTy) {
             rtOpt := a.resolveAstTypeOpt(fn.retTy, a.pkgName)
             if rtOpt == null {
                 a.addDiag(fn.line, fn.col, "E0201", "type", "unknown return type in function expression", "unknown type", "")
@@ -2035,7 +2038,7 @@ impl Analyzer {
                 call.items = slotExprs
             }
         }
-        if fn.retTy == null { return a.voidType() }
+        if ast.isNoType(fn.retTy) { return a.voidType() }
         a.resolveAstTypeInPkg(fn.retTy, pkg)
     }
 
@@ -2708,8 +2711,8 @@ impl Analyzer {
                         let bi: usize = 0
                         while bi < arm.binds.len() {
                             bName := __ptr_to_str(arm.binds.get(bi))
-                            if bName != "_" && bi < vd.tupleTypes.len() {
-                                bt := a.resolveAstTypeInPkg(vd.tupleTypes.get(bi) as *ast.TypeNode, enumPkg)
+                            if bName != "_" && bi < ast.typeIdListLen(vd.tupleTypes) {
+                                bt := a.resolveAstTypeInPkg(ast.getTypeId(vd.tupleTypes, bi), enumPkg)
                                 sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
                                 sym.name = bName
                                 sym.kind = null_own.SYM_CONST
@@ -2819,7 +2822,7 @@ impl Analyzer {
         }
 
         let declTypeOpt: ?*types.Type = null
-        if st.ty != null {
+        if !ast.isNoType(st.ty) {
             resolved := a.resolveAstTypeOpt(st.ty, a.pkgName)
             if resolved == null {
                 a.addDiag(st.line, st.col, "E0201", "type", arena_list.arenaConcat(a.arena, "unknown type for variable ", st.name), "unknown type", "")
@@ -3546,7 +3549,7 @@ impl Analyzer {
         a.fnScopeDepth = a.own.scopeDepth
 
         let retType: *types.Type = a.voidType()
-        if fn.retTy != null {
+        if !ast.isNoType(fn.retTy) {
             rtOpt := a.resolveAstTypeOpt(fn.retTy, a.pkgName)
             if rtOpt == null {
                 a.addDiag(fn.line, fn.col, "E0201", "type", arena_list.arenaConcat(a.arena, "unknown return type for ", fn.name), "unknown type", "")
@@ -3701,6 +3704,7 @@ impl Analyzer {
 
 pub {
     func analyzeProgram(a: *Analyzer, prog: *ast.Program) {
+        ast.registerAstArena(a.astArenas, prog.astArena)
         a.source = prog.source
         a.filename = prog.filename
         if bytes.strLen(a.pkgName) == 0 {

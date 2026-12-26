@@ -120,3 +120,46 @@ func test_arena_id_unique_across_threads() {
     assert(id1 != id2 && id1 != id3, "id1 unique")
     assert(id2 != id3, "id2 unique")
 }
+
+@test
+func test_type_id_generic_func_and_cross_package() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // Generic type + function type resolved through TypeId and TypeIdList
+    src := "struct Pair { pub a: i32, pub b: i32 }\nfunc apply(f: func(i32, string) bool, xs: List<i32>, m: Map<Pair>) bool { f(1, \"ok\") }\nfunc main() { }\n"
+    prog := parser.parseProgram(a, src, "typeid_gen_fn.sib")
+    assertEq(prog.errors.len(), usize(0))
+    assert(prog.astArena.arenaId >= u32(1), "program astArena must have atomic id >= 1")
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assertEq(an.errors.len(), usize(0))
+
+    // Cross-package TypeId: type node created in pkgA's AstArena resolved while analyzing pkgB
+    srcA := "pub struct ForeignItem { pub v: i32 }\n"
+    progA := parser.parseProgram(a, srcA, "pkgA.sib")
+    progA.packageName = "pkgA"
+    assertEq(progA.errors.len(), usize(0))
+    assert(progA.astArena.arenaId != prog.astArena.arenaId, "distinct programs must have distinct arenaId")
+
+    anA := sema.newAnalyzer(a, "pkgA")
+    sema.analyzeProgram(anA, progA)
+    assertEq(anA.errors.len(), usize(0))
+
+    // Resolve ForeignItem's field TypeId from progA inside anB using only arenaId lookup
+    anB := sema.newAnalyzer(a, "pkgB")
+    ast.registerAstArena(anB.astArenas, progA.astArena)
+    sd := progA.structs.get(0) as *ast.StructDecl
+    fd := sd.fields.get(0) as *ast.FieldDecl
+    assert(!ast.isNoType(fd.ty), "field ty must be valid TypeId")
+    assertEq(fd.ty.arenaId, progA.astArena.arenaId)
+    tnFromArena := ast.getTypeFromArenas(anB.astArenas, fd.ty)
+    assertEq(tnFromArena.name, "i32")
+
+    // NO_TYPE sentinel is detected before arena lookup
+    noTid := ast.noType(u32(0))
+    assert(ast.isNoType(noTid), "NO_TYPE sentinel must be recognized")
+    assert(ast.isNoType(ast.noType(progA.astArena.arenaId)), "NO_TYPE with any arenaId is still NO_TYPE")
+
+    a.destroy()
+}

@@ -628,6 +628,12 @@ func visitUnit(
             sema.mergeImpl(a, unit.analyzer.impls, sema.mangleName(a, depUnit.pkgName, ib.typeName), ib)
             j = j + 1
         }
+        ast.registerAstArena(unit.analyzer.astArenas, depUnit.prog.astArena)
+        let ai: usize = 0
+        while ai < depUnit.analyzer.astArenas.len() {
+            ast.registerAstArena(unit.analyzer.astArenas, depUnit.analyzer.astArenas.get(ai) as *ast.AstArena)
+            ai = ai + 1
+        }
         unit.analyzer.importedPkgs.set(depUnit.pkgName, info as *u8)
         ii = ii + 1
     }

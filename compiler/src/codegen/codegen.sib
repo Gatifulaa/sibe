@@ -2303,7 +2303,7 @@ b.appendStr(" to ")
         cg.emitStore(cg.curBB(), tb.toString(), tagPtr, "i32")
         if varOpt != null {
             let v: *ast.VariantDecl = varOpt
-            if v.tupleTypes.len() > 0 {
+            if ast.typeIdListLen(v.tupleTypes) > 0 {
                 vb := arena_list.newArenaBuf(cg.arena, 48)
                 vb.push('%')
 vb.appendStr(pkg)
@@ -2313,8 +2313,8 @@ vb.appendStr("__")
                 vb.appendStr(v.name)
                 varLLVM := vb.toString()
                 let i: usize = 0
-                while i < v.tupleTypes.len() && i < rawArgs.len() {
-                    tt := v.tupleTypes.get(i) as *ast.TypeNode
+                while i < ast.typeIdListLen(v.tupleTypes) && i < rawArgs.len() {
+                    tt := ast.getTypeId(v.tupleTypes, i)
                     fSibe := cg.resolveSibeTypeInPkg(tt, pkg)
                     fLLVM := cg.llvmTypeFromSibe(fSibe)
                     val := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(i) as *ast.ExprNode, fSibe), fSibe)
@@ -3143,10 +3143,10 @@ vb.appendStr("__")
                     vb.appendStr(v.name)
                     varLLVM := vb.toString()
                     let tbi: usize = 0
-                    while tbi < arm.binds.len() && tbi < v.tupleTypes.len() {
+                    while tbi < arm.binds.len() && tbi < ast.typeIdListLen(v.tupleTypes) {
                         bName := __ptr_to_str(arm.binds.get(tbi))
                         if bName != "_" {
-                            fSibe := cg.resolveSibeTypeInPkg(v.tupleTypes.get(tbi) as *ast.TypeNode, pkg)
+                            fSibe := cg.resolveSibeTypeInPkg(ast.getTypeId(v.tupleTypes, tbi), pkg)
                             fLLVM := cg.llvmTypeFromSibe(fSibe)
                             fp := codegen_ops.enumPayloadFieldPtr(cg, enumLLVM, enumPtr, varLLVM, tbi)
                             loaded := cg.newTemp()
@@ -5131,7 +5131,7 @@ lv.sibeType = fSibe
             return
         }
         let varSibe: *types.Type = codegen_ops.tyI32(cg.arena)
-        if st.ty != null {
+        if !ast.isNoType(st.ty) {
             varSibe = cg.resolveSibeType(st.ty)
         } else {
             ntPtr := cg.nodeTypes.get(st as *u8)
@@ -6174,6 +6174,7 @@ out.appendStr(retLLVM)
         let pi: usize = 0
         while pi < programs.len() {
             prog := programs.get(pi) as *ast.Program
+            ast.registerAstArena(cg.astArenas, prog.astArena)
             p := if bytes.strLen(prog.packageName) == 0 : pkg ? prog.packageName
             let si: usize = 0
             while si < prog.structs.len() {
@@ -6264,7 +6265,7 @@ out.appendStr(retLLVM)
                         ls := lsPtr as *ast.StmtNode
                         if ls.isPub && !ls.isMut {
                             let sibeTy: *types.Type = codegen_ops.tyI32(cg.arena)
-                            if ls.ty != null {
+                            if !ast.isNoType(ls.ty) {
                                 sibeTy = cg.resolveSibeTypeInPkg(ls.ty, impName)
                             } else {
                                 ntPtr := cg.nodeTypes.get(ls as *u8)
@@ -6451,6 +6452,7 @@ out.appendStr(cg.tgt.triple)
         let pi: usize = 0
         while pi < programs.len() {
             prog := programs.get(pi) as *ast.Program
+            ast.registerAstArena(cg.astArenas, prog.astArena)
             pkg := if bytes.strLen(prog.packageName) == 0 : entryPkg ? prog.packageName
             let si: usize = 0
             while si < prog.structs.len() {
@@ -6494,6 +6496,7 @@ out.appendStr(cg.tgt.triple)
         pi = 0
         while pi < programs.len() {
             prog := programs.get(pi) as *ast.Program
+            ast.registerAstArena(cg.astArenas, prog.astArena)
             pkg := if bytes.strLen(prog.packageName) == 0 : entryPkg ? prog.packageName
             cg.packageName = pkg
             let sti: usize = 0
