@@ -593,3 +593,38 @@ func test_std_net_nul_bytes_and_read_bytes() {
     cli.close()
     ln.close()
 }
+
+@test
+func test_std_net_dns_resolve() {
+    // Non-existent / empty domain must return null without panicking.
+    assert(net.connect("nonexistent.invalid", 80) == null, "nonexistent.invalid must return null")
+    assert(net.connect("", 80) == null, "empty host must return null")
+
+    // Exercise the actual getaddrinfo/freeaddrinfo path directly (no external internet required).
+    buf := __alloc(64)
+    assertEq(__net_resolve_ipv4("nonexistent.invalid", buf, 16), 0)
+    cnt := __net_resolve_ipv4("localhost", buf, 16)
+    assert(cnt >= 1, "localhost must resolve via getaddrinfo to at least one IPv4")
+    let b0: u32 = u32(buf[0])
+    let b1: u32 = u32(buf[1])
+    let b2: u32 = u32(buf[2])
+    let b3: u32 = u32(buf[3])
+    ip := b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+    assertEq(ip, u32(0x7F000001))
+
+    // Connect via hostname to local loopback listener.
+    lnOpt := net.listen("127.0.0.1", 0, 8)
+    assert(lnOpt != null, "dns loopback listen failed")
+    if lnOpt == null {
+        return
+    }
+    let ln: net.TcpListener = lnOpt
+    port := ln.localPort()
+    cOpt := net.connect("localhost", port)
+    assert(cOpt != null, "net.connect(localhost, port) failed")
+    if cOpt != null {
+        let c: net.TcpStream = cOpt
+        c.close()
+    }
+    ln.close()
+}

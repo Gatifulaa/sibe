@@ -36,6 +36,8 @@ pub {
             raw.push("declare i32 @getsockname(i64, {P}, {P32})" as *u8)
         }
         raw.push("declare {WCC}i32 @WSAGetLastError()" as *u8)
+        raw.push("declare {WCC}i32 @getaddrinfo({P}, {P}, {P}, {PP})" as *u8)
+        raw.push("declare {WCC}void @freeaddrinfo({P})" as *u8)
     }
 
     func appendNetGlobals(b: *mem.ArenaBuf, tgt: target.Target) {
@@ -59,6 +61,11 @@ pub {
         t.appendLine("declare i32 @__sibe_net_close(i64)")
         t.appendLine("declare i32 @__sibe_net_set_timeout(i64, i32, i64)")
         t.appendLine("declare i16 @__sibe_net_local_port(i64)")
+        t.appendStr("declare i32 @__sibe_net_resolve_ipv4(")
+        t.appendStr(p)
+        t.appendStr(", ")
+        t.appendStr(p)
+        t.appendLine(", i32)")
     }
 }
 
@@ -798,9 +805,163 @@ pub {
             t.appendLine("")
         }
 
+        // DNS IPv4 resolution via getaddrinfo + freeaddrinfo (Windows WSAStartup guard included).
+        // Stores up to %max_ips host-order u32 IPv4 addresses into %out_ips; returns count (0 on error).
+        is64 := tgt.arch != "x86"
+        hintsSz := if is64 : "48" ? "32"
+        aiAddrOff := if is64 :
+            if tgt.os == "windows" || tgt.os == "darwin" : "32" ? "24" ?
+            if tgt.os == "windows" : "24" ? "20"
+        aiNextOff := if is64 : "40" ? "28"
+        paHints := if opaquePtrs : "ptr" ? (if is64 : "[48 x i8]*" ? "[32 x i8]*")
+        pp := if opaquePtrs : "ptr" ? arena_list.arenaConcat(a, p, "*")
+
+        t.appendLine("define internal i32 @__sibe_net_resolve_ipv4({P} %host, {P} %out_ips, i32 %max_ips) nounwind {")
+        t.appendLine("entry:")
+        t.appendStr("  %hints = alloca [")
+        t.appendStr(hintsSz)
+        t.appendLine(" x i8], align 8")
+        t.appendLine("  %res_p = alloca {P}, align 8")
+        t.appendLine("  store {P} null, {PP} %res_p, align 8")
+        t.appendLine("  %bad_max = icmp sle i32 %max_ips, 0")
+        t.appendLine("  br i1 %bad_max, label %ret0, label %chk_wsa")
+        t.appendLine("chk_wsa:")
+        if tgt.os == "windows" {
+            t.appendLine("  %inited = load i32, {P32} @__sibe_wsa_init, align 4")
+            t.appendLine("  %is_init = icmp ne i32 %inited, 0")
+            t.appendLine("  br i1 %is_init, label %zero_hints, label %do_wsa")
+            t.appendLine("do_wsa:")
+            t.appendStr("  %wd_p = getelementptr inbounds [512 x i8], ")
+            t.appendStr(pa512)
+            t.appendLine(" @__sibe_wsa_data, i32 0, i32 0")
+            t.appendLine("  %werr = call {WCC}i32 @WSAStartup(i16 514, {P} %wd_p)")
+            t.appendLine("  %w_ok = icmp eq i32 %werr, 0")
+            t.appendLine("  br i1 %w_ok, label %wsa_ok, label %ret0")
+            t.appendLine("wsa_ok:")
+            t.appendLine("  store i32 1, {P32} @__sibe_wsa_init, align 4")
+            t.appendLine("  br label %zero_hints")
+        } else {
+            t.appendLine("  br label %zero_hints")
+        }
+        t.appendLine("zero_hints:")
+        t.appendStr("  %hp = getelementptr inbounds [")
+        t.appendStr(hintsSz)
+        t.appendStr(" x i8], ")
+        t.appendStr(paHints)
+        t.appendLine(" %hints, i32 0, i32 0")
+        t.appendLine("  br label %zloop")
+        t.appendLine("zloop:")
+        t.appendLine("  %zi = phi i32 [ 0, %zero_hints ], [ %zn, %zloop ]")
+        t.appendLine("  %zp = getelementptr inbounds i8, {P} %hp, i32 %zi")
+        t.appendLine("  store i8 0, {P} %zp, align 1")
+        t.appendLine("  %zn = add i32 %zi, 1")
+        t.appendStr("  %zdone = icmp eq i32 %zn, ")
+        t.appendLine(hintsSz)
+        t.appendLine("  br i1 %zdone, label %call_gai, label %zloop")
+        t.appendLine("call_gai:")
+        t.appendLine("  %hfam_p = getelementptr inbounds i8, {P} %hp, i32 4")
+        t.appendLine("  %hst_p = getelementptr inbounds i8, {P} %hp, i32 8")
+        t.appendLine("  %hpr_p = getelementptr inbounds i8, {P} %hp, i32 12")
+        if opaquePtrs {
+            t.appendLine("  store i32 2, ptr %hfam_p, align 4")
+            t.appendLine("  store i32 1, ptr %hst_p, align 4")
+            t.appendLine("  store i32 6, ptr %hpr_p, align 4")
+        } else {
+            t.appendLine("  %hfam32 = bitcast {P} %hfam_p to {P32}")
+            t.appendLine("  %hst32 = bitcast {P} %hst_p to {P32}")
+            t.appendLine("  %hpr32 = bitcast {P} %hpr_p to {P32}")
+            t.appendLine("  store i32 2, {P32} %hfam32, align 4")
+            t.appendLine("  store i32 1, {P32} %hst32, align 4")
+            t.appendLine("  store i32 6, {P32} %hpr32, align 4")
+        }
+        t.appendLine("  %grc = call {WCC}i32 @getaddrinfo({P} %host, {P} null, {P} %hp, {PP} %res_p)")
+        t.appendLine("  %g_ok = icmp eq i32 %grc, 0")
+        t.appendLine("  br i1 %g_ok, label %load_head, label %ret0")
+        t.appendLine("load_head:")
+        t.appendLine("  %head = load {P}, {PP} %res_p, align 8")
+        t.appendLine("  %h_null = icmp eq {P} %head, null")
+        t.appendLine("  br i1 %h_null, label %ret0, label %walk")
+        t.appendLine("walk:")
+        t.appendLine("  %cur = phi {P} [ %head, %load_head ], [ %nxt, %walk_next ]")
+        t.appendLine("  %cnt = phi i32 [ 0, %load_head ], [ %ncnt, %walk_next ]")
+        t.appendLine("  %cur_null = icmp eq {P} %cur, null")
+        t.appendLine("  %cnt_full = icmp sge i32 %cnt, %max_ips")
+        t.appendLine("  %stop = or i1 %cur_null, %cnt_full")
+        t.appendLine("  br i1 %stop, label %done, label %check_fam")
+        t.appendLine("check_fam:")
+        t.appendLine("  %fam_p = getelementptr inbounds i8, {P} %cur, i32 4")
+        if opaquePtrs {
+            t.appendLine("  %fam = load i32, ptr %fam_p, align 4")
+        } else {
+            t.appendLine("  %fam32 = bitcast {P} %fam_p to {P32}")
+            t.appendLine("  %fam = load i32, {P32} %fam32, align 4")
+        }
+        t.appendLine("  %is_v4 = icmp eq i32 %fam, 2")
+        t.appendLine("  br i1 %is_v4, label %read_addr, label %walk_skip")
+        t.appendLine("read_addr:")
+        t.appendStr("  %ap_p = getelementptr inbounds i8, {P} %cur, i32 ")
+        t.appendLine(aiAddrOff)
+        if opaquePtrs {
+            t.appendLine("  %sa = load ptr, ptr %ap_p, align 4")
+        } else {
+            t.appendLine("  %ap_pp = bitcast {P} %ap_p to {PP}")
+            t.appendLine("  %sa = load {P}, {PP} %ap_pp, align 4")
+        }
+        t.appendLine("  %sa_null = icmp eq {P} %sa, null")
+        t.appendLine("  br i1 %sa_null, label %walk_skip, label %store_ip")
+        t.appendLine("store_ip:")
+        t.appendLine("  %ip_b0_p = getelementptr inbounds i8, {P} %sa, i32 4")
+        t.appendLine("  %ip_b1_p = getelementptr inbounds i8, {P} %sa, i32 5")
+        t.appendLine("  %ip_b2_p = getelementptr inbounds i8, {P} %sa, i32 6")
+        t.appendLine("  %ip_b3_p = getelementptr inbounds i8, {P} %sa, i32 7")
+        t.appendLine("  %b0 = load i8, {P} %ip_b0_p, align 1")
+        t.appendLine("  %b1 = load i8, {P} %ip_b1_p, align 1")
+        t.appendLine("  %b2 = load i8, {P} %ip_b2_p, align 1")
+        t.appendLine("  %b3 = load i8, {P} %ip_b3_p, align 1")
+        t.appendLine("  %z0 = zext i8 %b0 to i32")
+        t.appendLine("  %z1 = zext i8 %b1 to i32")
+        t.appendLine("  %z2 = zext i8 %b2 to i32")
+        t.appendLine("  %z3 = zext i8 %b3 to i32")
+        t.appendLine("  %s0 = shl i32 %z0, 24")
+        t.appendLine("  %s1 = shl i32 %z1, 16")
+        t.appendLine("  %s2 = shl i32 %z2, 8")
+        t.appendLine("  %t01 = or i32 %s0, %s1")
+        t.appendLine("  %t23 = or i32 %s2, %z3")
+        t.appendLine("  %ipv4 = or i32 %t01, %t23")
+        t.appendLine("  %out_off = mul i32 %cnt, 4")
+        t.appendLine("  %out_bp = getelementptr inbounds i8, {P} %out_ips, i32 %out_off")
+        if opaquePtrs {
+            t.appendLine("  store i32 %ipv4, ptr %out_bp, align 4")
+        } else {
+            t.appendLine("  %out_ip32 = bitcast {P} %out_bp to {P32}")
+            t.appendLine("  store i32 %ipv4, {P32} %out_ip32, align 4")
+        }
+        t.appendLine("  %cnt1 = add i32 %cnt, 1")
+        t.appendLine("  br label %walk_next")
+        t.appendLine("walk_skip:")
+        t.appendLine("  br label %walk_next")
+        t.appendLine("walk_next:")
+        t.appendLine("  %ncnt = phi i32 [ %cnt1, %store_ip ], [ %cnt, %walk_skip ]")
+        t.appendStr("  %np_p = getelementptr inbounds i8, {P} %cur, i32 ")
+        t.appendLine(aiNextOff)
+        if opaquePtrs {
+            t.appendLine("  %nxt = load ptr, ptr %np_p, align 4")
+        } else {
+            t.appendLine("  %np_pp = bitcast {P} %np_p to {PP}")
+            t.appendLine("  %nxt = load {P}, {PP} %np_pp, align 4")
+        }
+        t.appendLine("  br label %walk")
+        t.appendLine("done:")
+        t.appendLine("  call {WCC}void @freeaddrinfo({P} %head)")
+        t.appendLine("  ret i32 %cnt")
+        t.appendLine("ret0:")
+        t.appendLine("  ret i32 0")
+        t.appendLine("}")
+        t.appendLine("")
+
         wcc := if tgt.os == "windows" && tgt.arch == "x86" : "x86_stdcallcc " ? ""
         out := arena_list.newArenaBuf(a, 4096)
-        syscalls_exec.appendSubstEx(out, t.toString(), p, p32, p64, "", "", "", wcc)
+        syscalls_exec.appendSubstEx(out, t.toString(), p, p32, p64, pp, "", "", wcc)
         out.toString()
     }
 }

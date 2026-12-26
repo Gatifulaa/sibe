@@ -1577,6 +1577,14 @@ pub {
             cg.sc.needNet = true
             return codegen_ops.emitTypedCall(cg, "@__sibe_net_socket", arena_list.newArenaList(cg.arena, 1), "i64", tI64)
         }
+        if name == "__net_resolve_ipv4" {
+            cg.sc.needNet = true
+            al := arena_list.newArenaList(cg.arena, 4)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tStr), tStr) as *u8)
+            al.push(generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, ptrU8) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(2) as *ast.ExprNode, tI32), tI32) as *u8)
+            return codegen_ops.emitTypedCall(cg, "@__sibe_net_resolve_ipv4", al, "i32", tI32)
+        }
         if name == "__net_connect" {
             cg.sc.needNet = true
             al := arena_list.newArenaList(cg.arena, 4)

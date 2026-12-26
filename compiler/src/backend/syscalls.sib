@@ -211,6 +211,22 @@ pub impl SyscallGen {
                     decls.push(sF as *u8)
                 }
             }
+            if g.needNet {
+                bG1 := arena_list.newArenaBuf(g.arena, 64)
+                syscalls_exec.appendSubst(bG1, "declare i32 @getaddrinfo({P}, {P}, {P}, {PP})", p, "", "", pp, "", "")
+                sG1 := bG1.toString()
+                if !seen.has(sG1) {
+                    seen.set(sG1, sG1 as *u8)
+                    decls.push(sG1 as *u8)
+                }
+                bG2 := arena_list.newArenaBuf(g.arena, 64)
+                syscalls_exec.appendSubst(bG2, "declare void @freeaddrinfo({P})", p, "", "", pp, "", "")
+                sG2 := bG2.toString()
+                if !seen.has(sG2) {
+                    seen.set(sG2, sG2 as *u8)
+                    decls.push(sG2 as *u8)
+                }
+            }
             if g.needThread {
                 posixRaw := arena_list.newArenaList(g.arena, 8)
                 syscalls_thread.pushThreadExternalDecls(posixRaw, g.target)

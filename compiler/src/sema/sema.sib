@@ -1606,7 +1606,7 @@ impl Analyzer {
         else if name == "__sys_close" || name == "__sys_exec" || name == "__sys_exec_io" || name == "__sys_setenv" || name == "__sys_chdir" ||
            name == "__sys_mtime" || name == "__sys_mkdir" || name == "__sys_unlink" || name == "__sys_rmdir" || name == "__sys_rename" ||
            name == "__sys_getpid" || name == "__stdin_poll" || name == "__net_connect" || name == "__net_bind_listen" ||
-           name == "__net_close" || name == "__net_set_timeout" {
+           name == "__net_close" || name == "__net_set_timeout" || name == "__net_resolve_ipv4" {
             ret = a.i32Type()
         }
         else if name == "__clock_ms" || name == "__clock_ns" || name == "__net_socket" || name == "__net_accept" {
