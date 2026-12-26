@@ -367,7 +367,7 @@ func dupRawCStr(a: *mem.Arena, p: *u8) string {
 }
 
 func emitParsedModuleViaFFI(a: *mem.Arena, tc: *Toolchain, ctx: *u8, mod: *u8, objPath: string, tgt: *target.Target, opts: *BuildOptions, forceVerify: bool, errOut: *string) bool {
-    if (forceVerify || opts.optLevel == 0) && opts.verifyIr {
+    if opts.verifyIr {
         let vErrOpt: ?*u8 = null
         vrc := llvm_ffi.LLVMVerifyModule(mod, llvm_ffi.LLVM_RETURN_STATUS_ACTION, &vErrOpt)
         if vrc != 0 {

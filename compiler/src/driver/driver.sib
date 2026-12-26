@@ -1069,7 +1069,7 @@ pub {
             }
             ltoKey := hashPartsHex(a, ltoParts)
             ltoObjPath := arena_list.arenaConcat(a, os.joinPath(cacheDir, ltoKey), tgtObjExt)
-            ltoMiss := cfg.forceRebuild || !io.fileExists(ltoObjPath)
+            ltoMiss := cfg.forceRebuild || opts.verifyIr || !io.fileExists(ltoObjPath)
             if ltoMiss {
                 irMods := arena_list.newArenaList(a, graph.order.len() + 2)
                 rtIr := syscalls.newSyscallGen(a, target.parseSpec(a, cfg.targetSpec), opaque).emitRuntimeModule()
@@ -1118,7 +1118,7 @@ pub {
             rtParts.push(__str_to_ptr(formatOptTag(a, opts, tc.llvmMajorVersion, false, false)))
             rtKey := hashPartsHex(a, rtParts)
             rtObjPath := arena_list.arenaConcat(a, os.joinPath(cacheDir, rtKey), tgtObjExt)
-            if cfg.forceRebuild || !io.fileExists(rtObjPath) {
+            if cfg.forceRebuild || opts.verifyIr || !io.fileExists(rtObjPath) {
                 rtOpts := toolchain.defaultBuildOptions(a)
                 rtOpts.optLevel = opts.optLevel
                 rtOpts.lto = opts.lto
@@ -1173,7 +1173,7 @@ pub {
                 pkKey := hashPartsHex(a, pkParts)
                 pkObjPath := arena_list.arenaConcat(a, os.joinPath(cacheDir, pkKey), tgtObjExt)
 
-                if cfg.forceRebuild || !io.fileExists(pkObjPath) {
+                if cfg.forceRebuild || opts.verifyIr || !io.fileExists(pkObjPath) {
                     pkgOpts := toolchain.defaultBuildOptions(a)
                     pkgOpts.optLevel = opts.optLevel
                     pkgOpts.lto = opts.lto
