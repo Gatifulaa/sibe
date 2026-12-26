@@ -61,6 +61,130 @@ jobs:
           path: stage1-macos-x86_64.o
           retention-days: 1
 
+  macos-x86_64-lld-diag:
+    # TEMPORARY DIAGNOSTIC:
+    # Measure ONLY the stage2 ld64.lld link on macos-15-intel with stderr redirected
+    # to a file (bypassing os.exec pipes) to separate deadlock from slowness.
+    # Remove after diagnosing.
+    name: macos-x86_64 (lld diag)
+    needs: [macos-x86_64-stage1]
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LLVM and LLD (macOS x86_64)
+        shell: bash
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+        run: |
+          LLVM_DIR="${RUNNER_TEMP}/llvm-macos"
+          curl -fSL -o "${RUNNER_TEMP}/llvm-macos.tar.xz" \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-macOS-X64.tar.xz"
+          mkdir -p "${LLVM_DIR}"
+          tar -xf "${RUNNER_TEMP}/llvm-macos.tar.xz" -C "${LLVM_DIR}" --strip-components=1
+          rm -f "${LLVM_DIR}/lib/libc++"*.dylib "${LLVM_DIR}/lib/libunwind"*.dylib "${RUNNER_TEMP}/llvm-macos.tar.xz"
+          if [ ! -x "${LLVM_DIR}/bin/ld64.lld" ] && [ ! -x "${LLVM_DIR}/bin/lld" ]; then
+            brew install lld
+            echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
+          fi
+          if "${LLVM_DIR}/bin/llvm-config" --ldflags --system-libs | grep -q -- '-Wl,'; then
+            mv "${LLVM_DIR}/bin/llvm-config" "${LLVM_DIR}/bin/llvm-config.real"
+            cat > "${LLVM_DIR}/bin/llvm-config" << 'SHIM'
+          #!/usr/bin/env bash
+          "$(dirname "$0")/llvm-config.real" "$@" | sed 's/-Wl,//g'
+          SHIM
+            chmod +x "${LLVM_DIR}/bin/llvm-config"
+          fi
+          echo "${LLVM_DIR}/bin" >> "$GITHUB_PATH"
+          echo "LLVM_PREFIX=${LLVM_DIR}" >> "$GITHUB_ENV"
+          echo "LLVM_HOME=${LLVM_DIR}" >> "$GITHUB_ENV"
+          echo "SDKROOT=$(xcrun --show-sdk-path)" >> "$GITHUB_ENV"
+      - name: Download Stage 1 object
+        uses: actions/download-artifact@v4
+        with:
+          name: stage1-macos-x86_64-obj
+          path: stage1-obj
+      - name: Link Stage 1 and wrap ld64.lld for Stage 2 timing
+        shell: bash
+        run: |
+          mkdir -p stage1 stage2 "${RUNNER_TEMP}/lld-shim"
+          LLVM_CFG="${LLVM_PREFIX}/bin/llvm-config.real"
+          if [ ! -x "${LLVM_CFG}" ]; then
+            LLVM_CFG="${LLVM_PREFIX}/bin/llvm-config"
+          fi
+          /usr/bin/clang++ -fuse-ld=lld -isysroot "$(xcrun --show-sdk-path)" "stage1-obj/stage1-macos-x86_64.o" \
+            $(${LLVM_CFG} --ldflags --libs core irreader passes target linker x86 aarch64 --system-libs) \
+            -lc++ -lc++abi -o "stage1/sibe"
+          chmod +x "stage1/sibe"
+          REAL_LLD="$(command -v ld64.lld || command -v lld)"
+          echo "REAL_LLD=${REAL_LLD}"
+          echo "REAL_LLD=${REAL_LLD}" >> "$GITHUB_ENV"
+          cat > "${RUNNER_TEMP}/lld-shim/ld64.lld" << SHIM
+          #!/usr/bin/env bash
+          set -euo pipefail
+          OUT_DIR="${RUNNER_TEMP}/lld-diag"
+          mkdir -p "\$OUT_DIR"
+          START_TS=\$(date +%s)
+          echo "\$START_TS" > "\$OUT_DIR/start.ts"
+          printf '%s\n' "\$@" > "\$OUT_DIR/args.txt"
+          echo "=== ld64.lld started at \$START_TS ===" >> "\$OUT_DIR/meta.log"
+          set +e
+          if [[ "\$(basename "${REAL_LLD}")" == "lld" ]]; then
+            "${REAL_LLD}" -flavor darwin "\$@" 2>"\$OUT_DIR/lld.err"
+          else
+            "${REAL_LLD}" "\$@" 2>"\$OUT_DIR/lld.err"
+          fi
+          RC=\$?
+          set -e
+          END_TS=\$(date +%s)
+          echo "\$END_TS" > "\$OUT_DIR/end.ts"
+          echo "rc=\$RC elapsed=\$((END_TS - START_TS))s" >> "\$OUT_DIR/meta.log"
+          ERR_BYTES=\$(wc -c < "\$OUT_DIR/lld.err" | tr -d ' ')
+          echo "stderr_bytes=\$ERR_BYTES" >> "\$OUT_DIR/meta.log"
+          exit \$RC
+          SHIM
+          chmod +x "${RUNNER_TEMP}/lld-shim/ld64.lld"
+          export SIBE_STD="${GITHUB_WORKSPACE}/std"
+          export PATH="${RUNNER_TEMP}/lld-shim:${PATH}"
+          cd compiler
+          ../stage1/sibe build . --verify-ir --no-cache -o ../stage2/sibe
+      - name: Report ld64.lld timing and stderr bytes
+        if: always()
+        shell: bash
+        run: |
+          OUT_DIR="${RUNNER_TEMP}/lld-diag"
+          NOW_TS=$(date +%s)
+          echo "=== lld diagnostic report (now=$NOW_TS) ==="
+          if [ -f "$OUT_DIR/start.ts" ]; then
+            START_TS=$(cat "$OUT_DIR/start.ts")
+            if [ -f "$OUT_DIR/end.ts" ]; then
+              END_TS=$(cat "$OUT_DIR/end.ts")
+              echo "lld_status=finished elapsed=$((END_TS - START_TS))s"
+            else
+              echo "lld_status=still_running_or_killed elapsed=$((NOW_TS - START_TS))s"
+            fi
+          else
+            echo "lld_status=never_started"
+          fi
+          if [ -f "$OUT_DIR/meta.log" ]; then
+            echo "--- meta.log ---"
+            cat "$OUT_DIR/meta.log"
+          fi
+          if [ -f "$OUT_DIR/lld.err" ]; then
+            echo "--- lld.err bytes ---"
+            wc -c "$OUT_DIR/lld.err"
+            echo "--- lld.err head (80) ---"
+            head -n 80 "$OUT_DIR/lld.err"
+            echo "--- lld.err tail (40) ---"
+            tail -n 40 "$OUT_DIR/lld.err"
+          fi
+          if [ -f "$OUT_DIR/args.txt" ]; then
+            echo "--- lld args count ---"
+            wc -l "$OUT_DIR/args.txt"
+          fi
+
   test-and-bootstrap:
     name: ${{ matrix.label }}
     needs: [macos-x86_64-stage1]
