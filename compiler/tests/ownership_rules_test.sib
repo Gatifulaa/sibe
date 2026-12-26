@@ -1,0 +1,68 @@
+import {
+    std/bytes
+    std/mem
+    frontend/parser
+    sema/sema
+}
+
+func assertHasErr(a: *mem.Arena, src: string, name: string, code: string) {
+    prog := parser.parseProgram(a, src, name)
+    assertEq(prog.errors.len(), usize(0))
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assert(an.errors.len() >= 1, name)
+    assert(bytes.strContains(__ptr_to_str(an.errors.get(0)), code), name)
+}
+
+func assertOk(a: *mem.Arena, src: string, name: string) {
+    prog := parser.parseProgram(a, src, name)
+    assertEq(prog.errors.len(), usize(0))
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assertEq(an.errors.len(), usize(0))
+}
+
+@test
+func test_e0624_field_list_map_global() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // Field assignment
+    assertHasErr(a, "struct H { pub p: *i32 }\nfunc main() {\n    x := 1\n    y := 2\n    h := H { p: null as *i32 }\n    h.p = &x\n}\n", "field_assign.sib", "E0624")
+
+    // List push of &x
+    assertHasErr(a, "struct L { pub n: i32 }\nimpl L { func push(self: *L, p: *i32) { } }\nfunc main() {\n    x := 1\n    l := L { n: 0 }\n    l.push(&x)\n}\n", "list_push.sib", "E0624")
+
+    // Map set of &x
+    assertHasErr(a, "struct M { pub n: i32 }\nimpl M { func set(self: *M, k: string, p: *i32) { } }\nfunc main() {\n    x := 1\n    m := M { n: 0 }\n    m.set(\"k\", &x)\n}\n", "map_set.sib", "E0624")
+
+    a.destroy()
+}
+
+@test
+func test_e0622_borrowed_slice_and_get_mutations() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    assertHasErr(a, "struct Buf { pub n: i32 }\nimpl Buf {\n    func slice(self: *Buf, s: i32, e: i32) i32 { self.n }\n    func push(self: *Buf, v: i32) { }\n}\nfunc main() {\n    data := Buf { n: 1 }\n    part := data.slice(0, 1)\n    data.push(2)\n}\n", "slice_push.sib", "E0622")
+    assertHasErr(a, "struct Buf { pub n: i32 }\nimpl Buf {\n    func slice(self: *Buf, s: i32, e: i32) i32 { self.n }\n    func resize(self: *Buf, n: i32) { }\n}\nfunc main() {\n    data := Buf { n: 1 }\n    part := data.slice(0, 1)\n    data.resize(10)\n}\n", "slice_resize.sib", "E0622")
+    assertHasErr(a, "struct Item { pub v: i32 }\nstruct Buf { pub n: i32 }\nimpl Buf {\n    func get(self: *Buf, i: i32) Item { Item { v: self.n } }\n    func clear(self: *Buf) { }\n}\nfunc main() {\n    data := Buf { n: 1 }\n    part := data.get(0)\n    data.clear()\n}\n", "get_clear.sib", "E0622")
+    assertHasErr(a, "struct Buf { pub n: i32 }\nimpl Buf {\n    func slice(self: *Buf, s: i32, e: i32) i32 { self.n }\n}\nfunc main() {\n    data := Buf { n: 1 }\n    part := data.slice(0, 1)\n    data = Buf { n: 2 }\n}\n", "slice_reassign.sib", "E0622")
+    assertHasErr(a, "struct Buf { pub n: i32 }\nimpl Buf {\n    func slice(self: *Buf, s: i32, e: i32) i32 { self.n }\n}\nfunc take(b:: Buf) i32 { b.n }\nfunc main() {\n    data := Buf { n: 1 }\n    part := data.slice(0, 1)\n    _ := take(data)\n}\n", "slice_move.sib", "E0602")
+
+    a.destroy()
+}
+
+@test
+func test_return_borrowed_from_one_and_two_params() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // One parameter borrow return is allowed
+    assertOk(a, "func first(a: *i32) *i32 { return a }\n", "ret_one_param.sib")
+
+    // Two parameter borrow return (conservative union) is allowed
+    assertOk(a, "func pick(cond: bool, a: *i32, b: *i32) *i32 {\n    if cond { return a }\n    return b\n}\n", "ret_two_params.sib")
+
+    a.destroy()
+}

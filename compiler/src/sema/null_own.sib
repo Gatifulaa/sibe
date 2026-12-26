@@ -438,6 +438,28 @@ pub impl OwnershipTracker {
         ot.vars.set(sym as *u8, vo as *u8)
     }
 
+    func isBorrowedSource(ot: *OwnershipTracker, src: *Symbol) bool {
+        let i: usize = 0
+        while i < ot.vars.keys.len() {
+            k := ot.vars.keys.get(i)
+            vOpt := ot.vars.get(k)
+            if vOpt != null {
+                vo := vOpt as *VarOwnership
+                if vo.scopeDepth <= ot.scopeDepth && vo.state == OWN_OWNED && vo.borrowedFrom != null {
+                    let bi: usize = 0
+                    while bi < vo.borrowedFrom.len() {
+                        if vo.borrowedFrom.get(bi) as *Symbol == src {
+                            return true
+                        }
+                        bi = bi + 1
+                    }
+                }
+            }
+            i = i + 1
+        }
+        false
+    }
+
     func hasActiveBorrows(ot: *OwnershipTracker, sym: *Symbol) bool {
         let i: usize = 0
         while i < ot.borrows.len() {
@@ -447,7 +469,7 @@ pub impl OwnershipTracker {
             }
             i = i + 1
         }
-        false
+        ot.isBorrowedSource(sym)
     }
 
     func checkUse(ot: *OwnershipTracker, sym: *Symbol, line: usize, col: usize, moveIfNonCopy: bool) {
