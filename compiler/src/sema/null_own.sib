@@ -47,6 +47,7 @@ pub {
         pub isExported: bool,
         pub isBuiltin: bool,
         pub isRawPtr: bool,
+        pub isVerifiedRef: bool,
         pub scopeDepth: i32
     }
 
@@ -105,6 +106,7 @@ pub {
         pub state: i32,
         pub scopeDepth: i32,
         pub isRawPtr: bool,
+        pub isVerifiedRef: bool,
         pub moveFunc: string,
         pub moveParam: string,
         pub moveLine: usize,
@@ -431,6 +433,7 @@ pub impl OwnershipTracker {
         vo.aliases = arena_list.newArenaList(ot.arena, 4)
         vo.borrowedFrom = arena_list.newArenaList(ot.arena, 4)
         vo.isRawPtr = sym.isRawPtr
+        vo.isVerifiedRef = sym.isVerifiedRef
         if alias != null {
             let ap: *Symbol = alias
             vo.aliases.push(ap as *u8)
@@ -602,6 +605,14 @@ pub impl OwnershipTracker {
         if vOpt == null { return }
         vo := vOpt as *VarOwnership
         vo.isRawPtr = isRaw
+    }
+
+    func setVerifiedRef(ot: *OwnershipTracker, sym: *Symbol, isVer: bool) {
+        sym.isVerifiedRef = isVer
+        vOpt := ot.vars.get(sym as *u8)
+        if vOpt == null { return }
+        vo := vOpt as *VarOwnership
+        vo.isVerifiedRef = isVer
     }
 
     func setAliases(ot: *OwnershipTracker, sym: *Symbol, list: *arena_list.ArenaList) {

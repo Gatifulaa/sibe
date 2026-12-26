@@ -910,6 +910,41 @@ impl Analyzer {
             }
             return
         }
+        if e.kind == ast.EXPR_CALL && e.items != null {
+            // Conservative: if a call returns a pointer and receives a local verified ref, treat as escaping
+            if a.curRetType != null {
+                let crt: *types.Type = a.curRetType
+                if crt.kind == types.KIND_POINTER {
+                    args := e.items as *arena_list.ArenaList
+                    let ci: usize = 0
+                    while ci < args.len() {
+                        arg := args.get(ci) as *ast.ExprNode
+                        if arg.kind == ast.EXPR_PREFIX && arg.op == "&" {
+                            rid := rootIdent(arg.right)
+                            if rid != null {
+                                let id: *ast.ExprNode = rid
+                                sOpt := a.scope.resolve(id.text)
+                                if sOpt != null {
+                                    let s: *null_own.Symbol = sOpt
+                                    vOpt := a.own.vars.get(s as *u8)
+                                    if vOpt != null {
+                                        vo := vOpt as *null_own.VarOwnership
+                                        if s.kind != null_own.SYM_PARAM && vo.scopeDepth >= minDepth {
+                                            a.addDiag(line, col, "E0623", "ownership", arena_list.arenaConcat(a.arena, "cannot return a reference to local variable '", arena_list.arenaConcat(a.arena, s.name, "'")), "reference escapes its scope through function return", "return by value and update the function return type to remove '*'")
+                                            return
+                                        }
+                                    }
+                                }
+                            }
+                        } else if arg.kind == ast.EXPR_IDENT {
+                            a.checkReturnEscapeAt(arg, minDepth, line, col)
+                        }
+                        ci = ci + 1
+                    }
+                }
+            }
+            return
+        }
         if e.kind == ast.EXPR_IF {
             a.checkReturnEscapeAt(e.left, minDepth, line, col)
             a.checkReturnEscapeAt(e.right, minDepth, line, col)
@@ -947,6 +982,61 @@ impl Analyzer {
             if sOpt == null { return false }
             let s: *null_own.Symbol = sOpt
             return !s.isRawPtr
+        }
+        if e.kind == ast.EXPR_IDENT {
+            sOpt := a.scope.resolve(e.text)
+            if sOpt == null { return false }
+            let s: *null_own.Symbol = sOpt
+            return s.isVerifiedRef
+        }
+        if e.kind == ast.EXPR_FIELD {
+            etOpt := a.nodeTypes.get(e as *u8)
+            if etOpt != null {
+                let et: *types.Type = etOpt as *types.Type
+                if et.kind != types.KIND_POINTER { return false }
+            }
+            return a.isVerifiedRefExpr(e.left)
+        }
+        if e.kind == ast.EXPR_IF {
+            return a.isVerifiedRefExpr(e.left) || a.isVerifiedRefExpr(e.right)
+        }
+        if e.kind == ast.EXPR_MATCH && e.items != null {
+            arms := e.items as *arena_list.ArenaList
+            let i: usize = 0
+            while i < arms.len() {
+                arm := arms.get(i) as *ast.MatchArmNode
+                if arm.body != null {
+                    let b: *ast.StmtNode = arm.body
+                    if b.kind == ast.STMT_EXPR && a.isVerifiedRefExpr(b.expr) { return true }
+                    if b.kind == ast.STMT_BLOCK && b.stmts != null {
+                        sl := b.stmts as *arena_list.ArenaList
+                        if sl.len() > 0 {
+                            ls := sl.get(sl.len() - 1) as *ast.StmtNode
+                            if ls.kind == ast.STMT_EXPR && a.isVerifiedRefExpr(ls.expr) { return true }
+                        }
+                    }
+                }
+                i = i + 1
+            }
+            return false
+        }
+        if e.kind == ast.EXPR_CALL && e.items != null {
+            etOpt := a.nodeTypes.get(e as *u8)
+            if etOpt == null { return false }
+            let et: *types.Type = etOpt as *types.Type
+            if et.kind != types.KIND_POINTER { return false }
+            args := e.items as *arena_list.ArenaList
+            let i: usize = 0
+            while i < args.len() {
+                arg := args.get(i) as *ast.ExprNode
+                if a.isVerifiedRefExpr(arg) {
+                    atOpt := a.nodeTypes.get(arg as *u8)
+                    if atOpt != null && types.areTypesCompatible(et, atOpt as *types.Type) {
+                        return true
+                    }
+                }
+                i = i + 1
+            }
         }
         false
     }
@@ -2762,6 +2852,7 @@ impl Analyzer {
         a.own.declare(sym, finalT, st.expr != null, isNullLit, firstAlias)
         if st.expr != null && finalT.kind == types.KIND_POINTER {
             a.own.setRawPtr(sym, a.isRawPtrExpr(st.expr))
+            a.own.setVerifiedRef(sym, a.isVerifiedRefExpr(st.expr))
         }
         if st.expr != null && a.scope.depth == 0 && a.isVerifiedRefExpr(st.expr) {
             a.addDiag(st.line, st.col, "E0624", "ownership", arena_list.arenaConcat(a.arena, "cannot store a borrowed reference in global variable '", arena_list.arenaConcat(a.arena, sym.name, "'")), "borrowed references cannot be stored in globals", "copy the value or store an owned value instead")
@@ -2871,6 +2962,7 @@ impl Analyzer {
                 let rhs: *ast.ExprNode = st.expr
                 if rhs.kind == ast.EXPR_NULL { isNullLit = true }
             }
+            a.own.setVerifiedRef(sym, dt.kind == types.KIND_POINTER && a.isVerifiedRefExpr(st.expr))
             if a.isVerifiedRefExpr(st.expr) && sym.scopeDepth == 0 {
                 a.addDiag(st.line, st.col, "E0624", "ownership", arena_list.arenaConcat(a.arena, "cannot store a borrowed reference in global variable '", arena_list.arenaConcat(a.arena, sym.name, "'")), "borrowed references cannot be stored in globals", "copy the value or store an owned value instead")
             }

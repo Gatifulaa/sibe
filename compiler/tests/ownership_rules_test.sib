@@ -66,3 +66,23 @@ func test_return_borrowed_from_one_and_two_params() {
 
     a.destroy()
 }
+
+@test
+func test_verified_ref_origin_propagation_and_escapes() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // 1. p := &x; arr[0] = p
+    assertHasErr(a, "func main() {\n    x := 7\n    let p: *i32 = &x\n    let a0: *i32 = null as *i32\n    let arr: [*i32; 2] = [a0, a0]\n    arr[0] = p\n}\n", "arr_indirect.sib", "E0624")
+
+    // 2. p := &x; q := p; h.p = q
+    assertHasErr(a, "struct H { pub p: *i32 }\nfunc main() {\n    x := 7\n    let p: *i32 = &x\n    let q: *i32 = p\n    h := H { p: null as *i32 }\n    h.p = q\n}\n", "field_indirect.sib", "E0624")
+
+    // 3. p := &x; return p
+    assertHasErr(a, "func bad() *i32 {\n    x := 7\n    let p: *i32 = &x\n    return p\n}\n", "ret_indirect.sib", "E0605")
+
+    // 4. return identidade(&x)
+    assertHasErr(a, "func id(p: *i32) *i32 { return p }\nfunc bad() *i32 {\n    x := 7\n    return id(&x)\n}\n", "ret_id_call.sib", "E0623")
+
+    a.destroy()
+}
