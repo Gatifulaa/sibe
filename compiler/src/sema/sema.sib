@@ -2166,7 +2166,7 @@ impl Analyzer {
                 return a.unknownType()
             }
             if objType.kind == types.KIND_OPTIONAL || objType.kind == types.KIND_NULL {
-                a.addDiag(fnE.line, fnE.col, "E0301", "null-safety", arena_list.arenaConcat(a.arena, "cannot call method on nullable type: ", fnE.text), "may be null", "check != null first")
+                a.addDiag(fnE.line, fnE.col, "E0301", "null-safety", arena_list.arenaConcat(a.arena, "cannot use nullable value '", arena_list.arenaConcat(a.arena, fnE.text, "' without checking for null")), "value may be null", "handle null first with 'if value == null { ... }'")
                 let i: usize = 0
                 while i < args.len() {
                     _ := a.analyzeExpr(args.get(i) as *ast.ExprNode, true)
