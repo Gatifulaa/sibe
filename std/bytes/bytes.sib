@@ -89,6 +89,11 @@ pub impl Bytes {
         b.len
     }
 
+    func setLen(b: *Bytes, newLen: usize) {
+        if newLen > b.cap : panic("bytes.setLen: length {} exceeds capacity {}", newLen, b.cap)
+        b.len = newLen
+    }
+
     func cap(b: *Bytes) usize {
         b.cap
     }

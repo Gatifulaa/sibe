@@ -206,20 +206,15 @@ pub impl TcpStream {
             return NetBytesResult{ok: true, eof: false, errCode: 0, data: emptyNetBytes()}
         }
         cap := if maxBytes > MAX_NET_READ : MAX_NET_READ ? maxBytes
-        scratch := __alloc(cap)
-        if __ptr_to_usize(scratch) == 0 {
-            return NetBytesResult{ok: false, eof: false, errCode: 12, data: emptyNetBytes()}
-        }
-        n := __net_read(s.fd, scratch, cap)
+        let out: bytes.Bytes = bytes.withCap(cap + 1)
+        n := __net_read(s.fd, out.dataPtr(), cap)
         if n < 0 {
             return NetBytesResult{ok: false, eof: false, errCode: i32(0 - n), data: emptyNetBytes()}
         }
         if n == 0 {
             return NetBytesResult{ok: true, eof: true, errCode: 0, data: emptyNetBytes()}
         }
-        un := usize(n)
-        let out: bytes.Bytes = bytes.withCap(un + 1)
-        out.appendRaw(scratch, un)
+        out.setLen(usize(n))
         NetBytesResult{ok: true, eof: false, errCode: 0, data: out}
     }
 
@@ -231,11 +226,9 @@ pub impl TcpStream {
             return NetIntoResult{ok: true, eof: false, errCode: 0, count: 0}
         }
         cap := if maxBytes > MAX_NET_READ : MAX_NET_READ ? maxBytes
-        scratch := __alloc(cap)
-        if __ptr_to_usize(scratch) == 0 {
-            return NetIntoResult{ok: false, eof: false, errCode: 12, count: 0}
-        }
-        n := __net_read(s.fd, scratch, cap)
+        curLen := dst.len()
+        dst.ensureCap(curLen + cap)
+        n := __net_read(s.fd, __ptr_add(dst.dataPtr(), curLen), cap)
         if n < 0 {
             return NetIntoResult{ok: false, eof: false, errCode: i32(0 - n), count: 0}
         }
@@ -243,7 +236,7 @@ pub impl TcpStream {
             return NetIntoResult{ok: true, eof: true, errCode: 0, count: 0}
         }
         un := usize(n)
-        dst.appendRaw(scratch, un)
+        dst.setLen(curLen + un)
         NetIntoResult{ok: true, eof: false, errCode: 0, count: un}
     }
 
