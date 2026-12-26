@@ -236,4 +236,99 @@ pub {
         p.errors = arena_list.newArenaList(a, 8)
         p
     }
+
+    // Etapa G3: Additive NodeId types and AstArena with runtime arenaId check.
+    // Existing *ExprNode / *StmtNode / *TypeNode pointers remain untouched until G4.
+    const NO_EXPR: u32 = 0
+    const NO_STMT: u32 = 0
+    const NO_TYPE: u32 = 0
+
+    struct ExprId {
+        pub idx: u32,
+        pub arenaId: u32
+    }
+
+    struct StmtId {
+        pub idx: u32,
+        pub arenaId: u32
+    }
+
+    struct TypeId {
+        pub idx: u32,
+        pub arenaId: u32
+    }
+
+    struct AstArena {
+        pub arena: *mem.Arena,
+        pub arenaId: u32,
+        pub exprs: *arena_list.ArenaList,
+        pub stmts: *arena_list.ArenaList,
+        pub types: *arena_list.ArenaList
+    }
+
+    func newAstArena(a: *mem.Arena, id: u32) *AstArena {
+        aa := arena_list.arenaAllocZeroed(a, sizeof(AstArena)) as *AstArena
+        aa.arena = a
+        aa.arenaId = id
+        aa.exprs = arena_list.newArenaList(a, 32)
+        aa.stmts = arena_list.newArenaList(a, 32)
+        aa.types = arena_list.newArenaList(a, 16)
+        // Reserve index 0 as sentinel ("no node")
+        aa.exprs.push(null as *u8)
+        aa.stmts.push(null as *u8)
+        aa.types.push(null as *u8)
+        aa
+    }
+
+    func noExpr(arenaId: u32) ExprId { ExprId { idx: NO_EXPR, arenaId: arenaId } }
+    func noStmt(arenaId: u32) StmtId { StmtId { idx: NO_STMT, arenaId: arenaId } }
+    func noType(arenaId: u32) TypeId { TypeId { idx: NO_TYPE, arenaId: arenaId } }
+
+    func pushExpr(aa: *AstArena, n: *ExprNode) ExprId {
+        idx := u32(aa.exprs.len())
+        aa.exprs.push(n as *u8)
+        ExprId { idx: idx, arenaId: aa.arenaId }
+    }
+
+    func pushStmt(aa: *AstArena, n: *StmtNode) StmtId {
+        idx := u32(aa.stmts.len())
+        aa.stmts.push(n as *u8)
+        StmtId { idx: idx, arenaId: aa.arenaId }
+    }
+
+    func pushType(aa: *AstArena, n: *TypeNode) TypeId {
+        idx := u32(aa.types.len())
+        aa.types.push(n as *u8)
+        TypeId { idx: idx, arenaId: aa.arenaId }
+    }
+
+    func getExpr(aa: *AstArena, id: ExprId) *ExprNode {
+        if id.arenaId != aa.arenaId {
+            panic("NodeId belongs to another AstArena")
+        }
+        if id.idx == NO_EXPR || usize(id.idx) >= aa.exprs.len() {
+            panic("ExprId out of bounds or sentinel")
+        }
+        aa.exprs.get(usize(id.idx)) as *ExprNode
+    }
+
+    func getStmt(aa: *AstArena, id: StmtId) *StmtNode {
+        if id.arenaId != aa.arenaId {
+            panic("NodeId belongs to another AstArena")
+        }
+        if id.idx == NO_STMT || usize(id.idx) >= aa.stmts.len() {
+            panic("StmtId out of bounds or sentinel")
+        }
+        aa.stmts.get(usize(id.idx)) as *StmtNode
+    }
+
+    func getType(aa: *AstArena, id: TypeId) *TypeNode {
+        if id.arenaId != aa.arenaId {
+            panic("NodeId belongs to another AstArena")
+        }
+        if id.idx == NO_TYPE || usize(id.idx) >= aa.types.len() {
+            panic("TypeId out of bounds or sentinel")
+        }
+        aa.types.get(usize(id.idx)) as *TypeNode
+    }
 }

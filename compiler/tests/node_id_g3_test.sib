@@ -1,0 +1,64 @@
+import {
+    std/bytes
+    std/mem
+    std/time
+    frontend/ast
+    frontend/parser
+    sema/sema
+}
+
+@test
+func test_node_id_distinct_types_and_sentinel_zero() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    aa := ast.newAstArena(a, 1)
+
+    // Index 0 reserved as sentinel
+    assertEq(aa.exprs.len(), usize(1))
+    assertEq(aa.stmts.len(), usize(1))
+    assertEq(aa.types.len(), usize(1))
+    assertEq(ast.noExpr(1).idx, ast.NO_EXPR)
+    assertEq(ast.noStmt(1).idx, ast.NO_STMT)
+    assertEq(ast.noType(1).idx, ast.NO_TYPE)
+
+    // Real nodes start at index 1
+    let e: ast.ExprNode = ast.ExprNode { kind: ast.EXPR_INT, op: "", text: "42", argName: "", line: 1, col: 1 }
+    let s: ast.StmtNode = ast.StmtNode { kind: ast.STMT_EXPR, name: "", line: 1, col: 1 }
+    let t: ast.TypeNode = ast.TypeNode { kind: ast.TY_NAMED, pkg: "", name: "i32", arrSize: -1, line: 1, col: 1 }
+    eid := ast.pushExpr(aa, &e)
+    sid := ast.pushStmt(aa, &s)
+    tid := ast.pushType(aa, &t)
+    assertEq(eid.idx, u32(1))
+    assertEq(sid.idx, u32(1))
+    assertEq(tid.idx, u32(1))
+    assertEq(eid.arenaId, u32(1))
+    assertEq(ast.getExpr(aa, eid).text, "42")
+    assertEq(ast.getStmt(aa, sid).kind, ast.STMT_EXPR)
+    assertEq(ast.getType(aa, tid).name, "i32")
+
+    // Mixing ExprId and StmtId must fail at compile time with E0202
+    mixSrc := "struct ExprId { pub idx: u32 }\nstruct StmtId { pub idx: u32 }\nfunc takeExpr(e: ExprId) u32 { e.idx }\nfunc main() {\n    s := StmtId { idx: 1 }\n    _ := takeExpr(s)\n}\n"
+    prog := parser.parseProgram(a, mixSrc, "mix_id.sib")
+    assertEq(prog.errors.len(), usize(0))
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assert(an.errors.len() >= 1, "mixing ExprId and StmtId must fail")
+    assert(bytes.strContains(__ptr_to_str(an.errors.get(0)), "E0202"), "expected E0202")
+
+    // Size verification: ExprId with arenaId is 8 bytes (idx: u32 + arenaId: u32)
+    assertEq(sizeof(ast.ExprId), usize(8))
+    assertEq(sizeof(ast.StmtId), usize(8))
+    assertEq(sizeof(ast.TypeId), usize(8))
+
+    // Timing micro-benchmark: 100k checked getExpr calls
+    let t0: i64 = time.nowMs()
+    let i: i32 = 0
+    while i < 100000 {
+        _ := ast.getExpr(aa, eid)
+        i = i + 1
+    }
+    let elapsed: i64 = time.nowMs() - t0
+    assert(elapsed < 2000, "100k arenaId-checked lookups should be fast")
+
+    a.destroy()
+}
