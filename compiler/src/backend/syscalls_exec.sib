@@ -175,6 +175,7 @@ pub {
             t.appendLine("define internal i32 @__sibe_sys_exec({P} %exe, {P64} %argv, {P64} %envp) nounwind {")
             t.appendLine("entry:")
             t.appendLine("  %tot = alloca i64, align 8")
+            t.appendLine("  %code = alloca i32, align 4")
             t.appendLine("  store i64 2, {P64} %tot, align 8")
             t.appendLine("  br label %len_loop")
             t.appendLine("len_loop:")
@@ -273,7 +274,6 @@ pub {
                 t.appendLine("  %hthr = load {P}, {PP} %hthr_pp, align 4")
             }
             t.appendLine("  %ig1 = call {WCC}i32 @WaitForSingleObject({P} %hproc, i32 -1)")
-            t.appendLine("  %code = alloca i32, align 4")
             t.appendLine("  store i32 -1, {P32} %code, align 4")
             t.appendLine("  %ig2 = call {WCC}i32 @GetExitCodeProcess({P} %hproc, {P32} %code)")
             t.appendLine("  %ig3 = call {WCC}i32 @CloseHandle({P} %hproc)")
@@ -525,6 +525,15 @@ pub {
             t.appendLine("  store i64 0, {P64} %out_stdout, align 8")
             t.appendLine("  store i64 0, {P64} %out_stderr, align 8")
             t.appendLine("  %tot = alloca i64, align 8")
+            t.appendLine("  %warg = alloca [3 x i64], align 8")
+            t.appendLine("  %wthr_slot = alloca {P}, align 8")
+            t.appendLine("  %obuf = alloca {P}, align 8")
+            t.appendLine("  %olen = alloca i64, align 8")
+            t.appendLine("  %ocap = alloca i64, align 8")
+            t.appendLine("  %ebuf = alloca {P}, align 8")
+            t.appendLine("  %elen = alloca i64, align 8")
+            t.appendLine("  %ecap = alloca i64, align 8")
+            t.appendLine("  %code = alloca i32, align 4")
             t.appendLine("  store i64 2, {P64} %tot, align 8")
             t.appendLine("  br label %len_loop")
             t.appendLine("len_loop:")
@@ -678,13 +687,11 @@ pub {
             t.appendLine("  %created = icmp ne i32 %ok, 0")
             t.appendLine("  br i1 %created, label %start_io, label %fail_close")
             t.appendLine("start_io:")
-            t.appendLine("  %warg = alloca [3 x i64], align 8")
             if opaque {
                 t.appendLine("  %warg_p = bitcast ptr %warg to ptr")
             } else {
                 t.appendLine("  %warg_p = bitcast [3 x i64]* %warg to {P}")
             }
-            t.appendLine("  %wthr_slot = alloca {P}, align 8")
             t.appendLine("  store {P} null, {PP} %wthr_slot, align 8")
             t.appendLine("  %has_in = icmp ugt i64 %in_len, 0")
             t.appendLine("  br i1 %has_in, label %spawn_wr, label %close_in_now")
@@ -702,7 +709,11 @@ pub {
             } else {
                 t.appendLine("  %wfn = bitcast {WCC}i32 ({P})* @__sibe_win_write_thread to {P}")
             }
-            t.appendLine("  %wth = call {WCC}{P} @CreateThread({P} null, i64 0, {P} %wfn, {P} %warg_p, i32 0, {P32} null)")
+            if tgt.arch == "x86" {
+                t.appendLine("  %wth = call {WCC}{P} @CreateThread({P} null, i32 0, {P} %wfn, {P} %warg_p, i32 0, {P32} null)")
+            } else {
+                t.appendLine("  %wth = call {WCC}{P} @CreateThread({P} null, i64 0, {P} %wfn, {P} %warg_p, i32 0, {P32} null)")
+            }
             t.appendLine("  store {P} %wth, {PP} %wthr_slot, align 8")
             t.appendLine("  %wth_null = icmp eq {P} %wth, null")
             t.appendLine("  br i1 %wth_null, label %close_in_now, label %init_drains")
@@ -710,16 +721,10 @@ pub {
             t.appendLine("  %ig_cin0 = call {WCC}i32 @CloseHandle({P} %in_w)")
             t.appendLine("  br label %init_drains")
             t.appendLine("init_drains:")
-            t.appendLine("  %obuf = alloca {P}, align 8")
-            t.appendLine("  %olen = alloca i64, align 8")
-            t.appendLine("  %ocap = alloca i64, align 8")
             t.appendLine("  %oinit = call {P} @__sibe_alloc(i64 4096)")
             t.appendLine("  store {P} %oinit, {PP} %obuf, align 8")
             t.appendLine("  store i64 0, {P64} %olen, align 8")
             t.appendLine("  store i64 4096, {P64} %ocap, align 8")
-            t.appendLine("  %ebuf = alloca {P}, align 8")
-            t.appendLine("  %elen = alloca i64, align 8")
-            t.appendLine("  %ecap = alloca i64, align 8")
             t.appendLine("  %einit = call {P} @__sibe_alloc(i64 4096)")
             t.appendLine("  store {P} %einit, {PP} %ebuf, align 8")
             t.appendLine("  store i64 0, {P64} %elen, align 8")
@@ -795,7 +800,6 @@ pub {
                 t.appendLine("  %hthr = load {P}, {PP} %hthr_pp, align 4")
             }
             t.appendLine("  %ig1 = call {WCC}i32 @WaitForSingleObject({P} %hproc, i32 -1)")
-            t.appendLine("  %code = alloca i32, align 4")
             t.appendLine("  store i32 -1, {P32} %code, align 4")
             t.appendLine("  %ig2 = call {WCC}i32 @GetExitCodeProcess({P} %hproc, {P32} %code)")
             t.appendLine("  %ig3 = call {WCC}i32 @CloseHandle({P} %hproc)")

@@ -310,7 +310,11 @@ pub impl SyscallGen {
             raw.push("declare {WCC}i32 @CreatePipe({PP}, {PP}, {P}, i32)" as *u8)
             raw.push("declare {WCC}i32 @SetHandleInformation({P}, i32, i32)" as *u8)
             raw.push("declare {WCC}i32 @CreateProcessA({P}, {P}, {P}, {P}, i32, i32, {P}, {P}, {P}, {P})" as *u8)
-            raw.push("declare {WCC}{P} @CreateThread({P}, i64, {P}, {P}, i32, {P32})" as *u8)
+            if g.target.arch == "x86" {
+                raw.push("declare {WCC}{P} @CreateThread({P}, i32, {P}, {P}, i32, {P32})" as *u8)
+            } else {
+                raw.push("declare {WCC}{P} @CreateThread({P}, i64, {P}, {P}, i32, {P32})" as *u8)
+            }
             raw.push("declare {WCC}i32 @PeekNamedPipe({P}, {P}, i32, {P32}, {P32}, {P32})" as *u8)
             raw.push("declare {WCC}void @Sleep(i32)" as *u8)
             raw.push("declare {WCC}i32 @WriteFile({P}, {P}, i32, {P32}, {P})" as *u8)
