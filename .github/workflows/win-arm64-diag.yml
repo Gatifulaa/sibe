@@ -56,15 +56,33 @@ jobs:
           SHIM_DIR="${UNIX_TMP}/lld-shim"
           mkdir -p "${SHIM_DIR}" "${UNIX_TMP}/maps" "${UNIX_TMP}/stage1-bins"
 
-          cat > "${SHIM_DIR}/lld-link.exe" << 'SHIM'
-          #!/usr/bin/env bash
-          if [ -n "${SIBE_DIAG_MAP:-}" ]; then
-            exec "${REAL_LLD_LINK}" "$@" "/map:${SIBE_DIAG_MAP}"
-          else
-            exec "${REAL_LLD_LINK}" "$@"
-          fi
-          SHIM
-          chmod +x "${SHIM_DIR}/lld-link.exe"
+          cat > "${UNIX_TMP}/lld_shim.c" << 'CSHIM'
+          #include <stdlib.h>
+          #include <stdio.h>
+          #include <string.h>
+          #include <process.h>
+          int main(int argc, char **argv) {
+              const char *real = getenv("REAL_LLD_LINK_WIN");
+              const char *map = getenv("SIBE_DIAG_MAP");
+              if (!real || !*real) { fprintf(stderr, "REAL_LLD_LINK_WIN unset\n"); return 1; }
+              int extra = (map && *map) ? 1 : 0;
+              char **nargv = (char**)calloc((size_t)(argc + extra + 1), sizeof(char*));
+              nargv[0] = (char*)real;
+              for (int i = 1; i < argc; i++) nargv[i] = argv[i];
+              char mapbuf[1024];
+              if (extra) {
+                  snprintf(mapbuf, sizeof(mapbuf), "/map:%s", map);
+                  nargv[argc] = mapbuf;
+              }
+              nargv[argc + extra] = NULL;
+              return (int)_spawnv(_P_WAIT, real, (const char * const *)nargv);
+          }
+          CSHIM
+          REAL_LLD_WIN="$(cygpath -w "${UNIX_TMP}/llvm-target/bin/lld-link.exe")"
+          echo "REAL_LLD_LINK_WIN=${REAL_LLD_WIN}" >> "$GITHUB_ENV"
+          export REAL_LLD_LINK_WIN="${REAL_LLD_WIN}"
+          "${UNIX_TMP}/llvm-target/bin/clang.exe" -O1 "$(cygpath -w "${UNIX_TMP}/lld_shim.c")" -o "$(cygpath -w "${SHIM_DIR}/lld-link.exe")"
+          ls -lh "${SHIM_DIR}/lld-link.exe"
 
           # Python helper to map runtime frame RVAs to symbols in an lld-link .map file
           cat > "${UNIX_TMP}/sym_lookup.py" << 'PY'
