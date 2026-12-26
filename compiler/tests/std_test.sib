@@ -368,3 +368,45 @@ func test_std_os_modtime_files_and_exec() {
     assertEq(eres.exitCode, 0)
     assert(bytes.strContains(eres.stdout, "sibe-exec-ok"), "os.exec stdout matches")
 }
+
+@test
+func test_std_os_exec_large_stderr_and_stdin() {
+    // 1. Child writes 1 MiB to stderr, then writes "OK-OUT" to stdout.
+    //    Previously deadlocked when stderr filled the OS pipe buffer before stdout hit EOF.
+    let args1: list.StrList = list.newStrList()
+    let cmd1: string = "/bin/sh"
+    if os.isWindows() {
+        cmd1 = "powershell.exe"
+        args1.push("-NoProfile")
+        args1.push("-Command")
+        args1.push("[Console]::Error.Write('E' * 1048576); [Console]::Out.Write('OK-OUT')")
+    } else {
+        args1.push("-c")
+        args1.push("head -c 1048576 /dev/zero | tr '\\0' 'E' >&2; printf 'OK-OUT'")
+    }
+    r1 := os.exec(cmd1, args1)
+    assertEq(r1.exitCode, 0)
+    assertEq(bytes.strLen(r1.stderr), usize(1048576))
+    assert(bytes.strContains(r1.stdout, "OK-OUT"), "stdout intact after 1 MiB stderr")
+
+    // 2. Parent sends 256 KiB via execInput while child echoes it back to stdout.
+    //    Previously deadlocked when stdin pipe filled before parent started draining stdout.
+    let bigBuf: bytes.Bytes = bytes.withCap(262144)
+    let bi: usize = 0
+    while bi < 262144 {
+        bigBuf.push(u8('X'))
+        bi = bi + 1
+    }
+    bigIn := bigBuf.toString()
+    let args2: list.StrList = list.newStrList()
+    let cmd2: string = "/bin/cat"
+    if os.isWindows() {
+        cmd2 = "powershell.exe"
+        args2.push("-NoProfile")
+        args2.push("-Command")
+        args2.push("$s=[Console]::In.ReadToEnd(); [Console]::Out.Write($s)")
+    }
+    r2 := os.execInput(cmd2, args2, bigIn)
+    assertEq(r2.exitCode, 0)
+    assert(bytes.strLen(r2.stdout) >= usize(262144), "large stdin echoed completely")
+}

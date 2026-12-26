@@ -196,6 +196,21 @@ pub impl SyscallGen {
                     decls.push(s3 as *u8)
                 }
             }
+            if g.needExec {
+                bP := arena_list.newArenaBuf(g.arena, 64)
+                pollDecl := if g.target.arch == "x86" : "declare i32 @poll({P}, i32, i32)" ? "declare i32 @poll({P}, i64, i32)"
+                syscalls_exec.appendSubst(bP, pollDecl, p, "", "", "", "", "")
+                sP := bP.toString()
+                if !seen.has(sP) {
+                    seen.set(sP, sP as *u8)
+                    decls.push(sP as *u8)
+                }
+                sF := "declare i32 @fcntl(i32, i32, ...)"
+                if !seen.has(sF) {
+                    seen.set(sF, sF as *u8)
+                    decls.push(sF as *u8)
+                }
+            }
             if g.needThread {
                 posixRaw := arena_list.newArenaList(g.arena, 8)
                 syscalls_thread.pushThreadExternalDecls(posixRaw, g.target)
@@ -295,6 +310,9 @@ pub impl SyscallGen {
             raw.push("declare {WCC}i32 @CreatePipe({PP}, {PP}, {P}, i32)" as *u8)
             raw.push("declare {WCC}i32 @SetHandleInformation({P}, i32, i32)" as *u8)
             raw.push("declare {WCC}i32 @CreateProcessA({P}, {P}, {P}, {P}, i32, i32, {P}, {P}, {P}, {P})" as *u8)
+            raw.push("declare {WCC}{P} @CreateThread({P}, i64, {P}, {P}, i32, {P32})" as *u8)
+            raw.push("declare {WCC}i32 @PeekNamedPipe({P}, {P}, i32, {P32}, {P32}, {P32})" as *u8)
+            raw.push("declare {WCC}void @Sleep(i32)" as *u8)
             raw.push("declare {WCC}i32 @WriteFile({P}, {P}, i32, {P32}, {P})" as *u8)
             raw.push("declare {WCC}i32 @ReadFile({P}, {P}, i32, {P32}, {P})" as *u8)
             raw.push("declare {WCC}i32 @WaitForSingleObject({P}, i32)" as *u8)
