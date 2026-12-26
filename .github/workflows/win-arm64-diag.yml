@@ -1,7 +1,11 @@
 name: Windows ARM64 Diagnostic (temporary)
 
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - 'feat/**'
+    paths:
+      - '.github/workflows/win-arm64-diag.yml'
 
 permissions:
   contents: read
