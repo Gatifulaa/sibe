@@ -17,7 +17,7 @@ env:
   BOOTSTRAP_VERSION: "0.1.1"
   # Etapa G2: intermediate bootstrap built from this pinned commit (starting from 0.1.1)
   # before any future std/ or compiler/ migration uses <T> generics.
-  INTERMEDIATE_SHA: "3dafd46fec2e0a5ced6979b00d8eb3591ced3c53"
+  INTERMEDIATE_SHA: "899bfb7c4460260165206e4b0461967fb27a7ddd"
 
 jobs:
   macos-x86_64-stage1:
