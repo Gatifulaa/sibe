@@ -61,3 +61,64 @@ func test_generic_type_parsing_and_invalid_no_hang() {
 
     a.destroy()
 }
+
+struct InnerData { pub a: i32, pub b: i32 }
+struct OuterData { pub tag: i32, pub inner: InnerData }
+
+@test
+func test_list_generic_runtime_push_get_getopt_remove() {
+    let xs: List<i32> = []
+    let i: i32 = 0
+    while i < 12 {
+        xs.push(i * 10)
+        i = i + 1
+    }
+    assertEq(xs.len(), usize(12))
+    assertEq(xs.get(0), 0)
+    assertEq(xs.get(5), 50)
+    assertEq(xs.get(11), 110)
+
+    hit := xs.getOpt(3)
+    assert(hit != null, "getOpt hit")
+    assertEq(hit, 30)
+    miss := xs.getOpt(99)
+    assert(miss == null, "getOpt miss")
+
+    rem := xs.remove(1)
+    assertEq(rem, 10)
+    assertEq(xs.len(), usize(11))
+    assertEq(xs.get(1), 20)
+    assertEq(xs.get(10), 110)
+}
+
+@test
+func test_list_generic_nested_structs_and_list_of_lists() {
+    let objs: List<OuterData> = []
+    objs.push(OuterData { tag: 7, inner: InnerData { a: 1, b: 2 } })
+    objs.push(OuterData { tag: 9, inner: InnerData { a: 3, b: 4 } })
+    assertEq(objs.len(), usize(2))
+    {
+        o0 := objs.get(0)
+        assertEq(o0.tag, 7)
+        assertEq(o0.inner.a, 1)
+        assertEq(o0.inner.b, 2)
+    }
+    o1 := objs.remove(1)
+    assertEq(o1.tag, 9)
+    assertEq(o1.inner.b, 4)
+
+    let inner1: List<i32> = []
+    inner1.push(11)
+    inner1.push(22)
+    let inner2: List<i32> = []
+    inner2.push(33)
+    let matrix: List<List<i32>> = []
+    matrix.push(inner1)
+    matrix.push(inner2)
+    assertEq(matrix.len(), usize(2))
+    let r0: List<i32> = matrix.get(0)
+    assertEq(r0.len(), usize(2))
+    assertEq(r0.get(1), 22)
+    let r1: List<i32> = matrix.get(1)
+    assertEq(r1.get(0), 33)
+}

@@ -2313,6 +2313,29 @@ impl Analyzer {
                 let el: *types.Type = recvT.elem
                 recvT = el
             }
+            if recvT.kind == types.KIND_GENERIC && recvT.elem != null {
+                let elemT: *types.Type = recvT.elem
+                let isList: bool = bytes.strStartsWith(recvT.name, "List<")
+                let mNm: string = fnE.text
+                let ai: usize = 0
+                while ai < args.len() {
+                    _ := a.analyzeExpr(args.get(ai) as *ast.ExprNode, false)
+                    ai = ai + 1
+                }
+                if mNm == "len" { return a.usizeType() }
+                if isList {
+                    if mNm == "push" { return a.voidType() }
+                    if mNm == "get" { return elemT }
+                    if mNm == "getOpt" { return types.wrapOptional(a.arena, elemT) }
+                    if mNm == "remove" { return elemT }
+                } else {
+                    if mNm == "set" { return a.voidType() }
+                    if mNm == "get" { return types.wrapOptional(a.arena, elemT) }
+                    if mNm == "remove" { return types.wrapOptional(a.arena, elemT) }
+                }
+                a.addDiag(fnE.line, fnE.col, "E0503", "method", arena_list.arenaConcat(a.arena, "unknown method '", arena_list.arenaConcat(a.arena, mNm, arena_list.arenaConcat(a.arena, "' on ", recvT.name))), "method not found", "")
+                return a.unknownType()
+            }
             if recvT.kind != types.KIND_STRUCT && recvT.kind != types.KIND_ENUM {
                 a.addDiag(fnE.line, fnE.col, "E0503", "method", arena_list.arenaConcat(a.arena, "cannot call method on non-struct/enum: ", fnE.text), "not a struct or enum", "")
                 return a.unknownType()

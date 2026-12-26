@@ -71,6 +71,9 @@ pub {
         if t.kind == KIND_FALLIBLE {
             return arena_list.arenaConcat(a, "!", typeString(a, t.elem))
         }
+        if t.kind == KIND_GENERIC {
+            return t.name
+        }
         if t.kind == KIND_ERROR {
             return "Error"
         }
@@ -248,6 +251,9 @@ pub {
         if a.kind == KIND_OPTIONAL || a.kind == KIND_FALLIBLE || a.kind == KIND_POINTER || a.kind == KIND_RANGE {
             return typesEqual(a.elem, b.elem)
         }
+        if a.kind == KIND_GENERIC {
+            return a.name == b.name && typesEqual(a.elem, b.elem)
+        }
         if a.kind == KIND_ARRAY {
             return a.size == b.size && typesEqual(a.elem, b.elem)
         }
@@ -299,6 +305,10 @@ pub {
                 return areTypesCompatible(target.elem, val.elem)
             }
             return areTypesCompatible(target.elem, val)
+        }
+        if target.kind == KIND_GENERIC {
+            if val.kind == KIND_ARRAY && val.size == 0 { return true }
+            return target.name == val.name && typesEqual(target.elem, val.elem)
         }
         if target.kind == KIND_POINTER && val.kind == KIND_POINTER {
             return areTypesCompatible(target.elem, val.elem)

@@ -2771,6 +2771,11 @@ vb.appendStr("__")
                     let el: *types.Type = structType.elem
                     structType = el
                 }
+                // Monomorphized generic container methods: List<T> and Map<T>
+                if structType.kind == types.KIND_GENERIC && structType.elem != null {
+                    return emitGenericContainerMethod(cg, obj, structType, fnE.text, rawArgs)
+                }
+
                 pkg := if bytes.strLen(structType.pkg) == 0 : cg.packageName ? structType.pkg
                 mangledMethod := cg.mangleName(pkg, arena_list.arenaConcat(cg.arena, arena_list.arenaConcat(cg.arena, structType.name, "_"), fnE.text))
                 mPtr := cg.funcDecls.get(mangledMethod)
@@ -3221,6 +3226,411 @@ lv.sibeType = fSibe
         codegen_types.newIRVal(cg.arena, res, phiLLVMType, phiSibeOpt)
     }
 
+    func emitGenericMemcpy(cg: *codegen_types.CodeGen, dstPtr: string, srcPtr: string, byteCount: string) {
+        let lpBB: *codegen_types.BasicBlock = cg.newBasicBlock("gen.cp.lp")
+        let bdBB: *codegen_types.BasicBlock = cg.newBasicBlock("gen.cp.bd")
+        let dnBB: *codegen_types.BasicBlock = cg.newBasicBlock("gen.cp.dn")
+        idxPtr := cg.newTemp()
+        cg.emitAllocaInEntry(idxPtr, "i64")
+        cg.emitStore(cg.curBB(), "0", idxPtr, "i64")
+        cg.emitBr(cg.curBB(), lpBB.name)
+        if cg.currentFunc == null { return }
+        let fc: *codegen_types.FunctionContext = cg.currentFunc
+        fc.blocks.push(lpBB as *u8)
+        fc.currentBB = lpBB
+        iv := cg.newTemp()
+        cg.emitLoad(cg.curBB(), iv, idxPtr, "i64")
+        cmp := cg.newTemp()
+        cb := arena_list.newArenaBuf(cg.arena, 64)
+        cb.appendStr(cmp)
+        cb.appendStr(" = icmp ult i64 ")
+        cb.appendStr(iv)
+        cb.appendStr(", ")
+        cb.appendStr(byteCount)
+        cg.pushInstr(cg.curBB(), cb.toString())
+        cg.emitCondBr(cg.curBB(), cmp, bdBB.name, dnBB.name)
+        fc.blocks.push(bdBB as *u8)
+        fc.currentBB = bdBB
+        sp := cg.newTemp()
+        sb := arena_list.newArenaBuf(cg.arena, 64)
+        sb.appendStr(sp)
+        sb.appendStr(" = getelementptr i8, ptr ")
+        sb.appendStr(srcPtr)
+        sb.appendStr(", i64 ")
+        sb.appendStr(iv)
+        cg.pushInstr(cg.curBB(), sb.toString())
+        bv := cg.newTemp()
+        cg.emitLoad(cg.curBB(), bv, sp, "i8")
+        dp := cg.newTemp()
+        db := arena_list.newArenaBuf(cg.arena, 64)
+        db.appendStr(dp)
+        db.appendStr(" = getelementptr i8, ptr ")
+        db.appendStr(dstPtr)
+        db.appendStr(", i64 ")
+        db.appendStr(iv)
+        cg.pushInstr(cg.curBB(), db.toString())
+        cg.emitStore(cg.curBB(), bv, dp, "i8")
+        ni := cg.newTemp()
+        nb := arena_list.newArenaBuf(cg.arena, 48)
+        nb.appendStr(ni)
+        nb.appendStr(" = add i64 ")
+        nb.appendStr(iv)
+        nb.appendStr(", 1")
+        cg.pushInstr(cg.curBB(), nb.toString())
+        cg.emitStore(cg.curBB(), ni, idxPtr, "i64")
+        cg.emitBr(cg.curBB(), lpBB.name)
+        fc.blocks.push(dnBB as *u8)
+        fc.currentBB = dnBB
+    }
+
+    func emitGenericOobPanic(cg: *codegen_types.CodeGen, msg: string) {
+        codegen_ops.emitWriteLiteral(cg, "2", msg)
+        cg.sc.needExit = true
+        cg.pushInstr(cg.curBB(), "call void @__sibe_sys_exit(i32 1)")
+        cg.curBB().terminator = "unreachable"
+    }
+
+    func emitGenericWrapOpt(cg: *codegen_types.CodeGen, elemT: *types.Type, elemLLVM: string, valReg: string, isPresent: bool) *codegen_types.IRValue {
+        optT := types.wrapOptional(cg.arena, elemT)
+        optLLVM := cg.llvmTypeFromSibe(optT)
+        if codegen_types.isPointerBackedOptional(optT) {
+            if isPresent {
+                return codegen_types.newIRVal(cg.arena, valReg, optLLVM, optT)
+            }
+            return codegen_types.newIRVal(cg.arena, "null", optLLVM, optT)
+        }
+        if !isPresent {
+            return codegen_types.newIRVal(cg.arena, "zeroinitializer", optLLVM, optT)
+        }
+        r0 := cg.newTemp()
+        b0 := arena_list.newArenaBuf(cg.arena, 96)
+        b0.appendStr(r0)
+        b0.appendStr(" = insertvalue ")
+        b0.appendStr(optLLVM)
+        b0.appendStr(" zeroinitializer, i1 true, 0")
+        cg.pushInstr(cg.curBB(), b0.toString())
+        r1 := cg.newTemp()
+        b1 := arena_list.newArenaBuf(cg.arena, 96)
+        b1.appendStr(r1)
+        b1.appendStr(" = insertvalue ")
+        b1.appendStr(optLLVM)
+        b1.appendStr(" ")
+        b1.appendStr(r0)
+        b1.appendStr(", ")
+        b1.appendStr(elemLLVM)
+        b1.appendStr(" ")
+        b1.appendStr(valReg)
+        b1.appendStr(", 1")
+        cg.pushInstr(cg.curBB(), b1.toString())
+        codegen_types.newIRVal(cg.arena, r1, optLLVM, optT)
+    }
+
+    func emitGenericContainerMethod(cg: *codegen_types.CodeGen, obj: *ast.ExprNode, cType: *types.Type, mName: string, rawArgs: *arena_list.ArenaList) *codegen_types.IRValue {
+        if cg.currentFunc == null || cType.elem == null {
+            return codegen_ops.voidIRVal(cg)
+        }
+        let fc: *codegen_types.FunctionContext = cg.currentFunc
+        let elemT: *types.Type = cType.elem
+        elemLLVM := cg.llvmTypeFromSibe(elemT)
+        let ea: i64 = 1
+        let elemSz: i64 = cg.sibeTypeSizeAndAlign(elemT, 0, &ea)
+        if elemSz < 1 { elemSz = 1 }
+        let dummy: ?*types.Type = null
+        let recvPtr: string = generateLValueAddress(cg, obj, &dummy)
+        let isList: bool = bytes.strStartsWith(cType.name, "List<")
+        let cLLVM: string = cg.llvmTypeFromSibe(cType)
+
+        if !isList {
+            // Map<T>: { ptr keys, ptr vals, i64 len, i64 cap }
+            if mName == "len" {
+                lp := cg.newTemp()
+                b := arena_list.newArenaBuf(cg.arena, 96)
+                b.appendStr(lp)
+                b.appendStr(" = getelementptr inbounds ")
+                b.appendStr(cLLVM)
+                b.appendStr(", ptr ")
+                b.appendStr(recvPtr)
+                b.appendStr(", i32 0, i32 2")
+                cg.pushInstr(cg.curBB(), b.toString())
+                lv := cg.newTemp()
+                cg.emitLoad(cg.curBB(), lv, lp, "i64")
+                return codegen_types.newIRVal(cg.arena, lv, "i64", types.makePrimType(cg.arena, types.KIND_INT, "usize", 64, false, false, false))
+            }
+            if mName == "get" || mName == "remove" {
+                optT := types.wrapOptional(cg.arena, elemT)
+                return codegen_types.newIRVal(cg.arena, "zeroinitializer", cg.llvmTypeFromSibe(optT), optT)
+            }
+            return codegen_ops.voidIRVal(cg)
+        }
+
+        // List<T>: { ptr data, i64 len, i64 cap }
+        dataPtrFld := cg.newTemp()
+        bdp := arena_list.newArenaBuf(cg.arena, 96)
+        bdp.appendStr(dataPtrFld)
+        bdp.appendStr(" = getelementptr inbounds ")
+        bdp.appendStr(cLLVM)
+        bdp.appendStr(", ptr ")
+        bdp.appendStr(recvPtr)
+        bdp.appendStr(", i32 0, i32 0")
+        cg.pushInstr(cg.curBB(), bdp.toString())
+
+        lenPtrFld := cg.newTemp()
+        blp := arena_list.newArenaBuf(cg.arena, 96)
+        blp.appendStr(lenPtrFld)
+        blp.appendStr(" = getelementptr inbounds ")
+        blp.appendStr(cLLVM)
+        blp.appendStr(", ptr ")
+        blp.appendStr(recvPtr)
+        blp.appendStr(", i32 0, i32 1")
+        cg.pushInstr(cg.curBB(), blp.toString())
+
+        capPtrFld := cg.newTemp()
+        bcp := arena_list.newArenaBuf(cg.arena, 96)
+        bcp.appendStr(capPtrFld)
+        bcp.appendStr(" = getelementptr inbounds ")
+        bcp.appendStr(cLLVM)
+        bcp.appendStr(", ptr ")
+        bcp.appendStr(recvPtr)
+        bcp.appendStr(", i32 0, i32 2")
+        cg.pushInstr(cg.curBB(), bcp.toString())
+
+        if mName == "len" {
+            lv := cg.newTemp()
+            cg.emitLoad(cg.curBB(), lv, lenPtrFld, "i64")
+            return codegen_types.newIRVal(cg.arena, lv, "i64", types.makePrimType(cg.arena, types.KIND_INT, "usize", 64, false, false, false))
+        }
+
+        if mName == "push" {
+            val := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, elemT), elemT)
+            curLen := cg.newTemp()
+            cg.emitLoad(cg.curBB(), curLen, lenPtrFld, "i64")
+            curCap := cg.newTemp()
+            cg.emitLoad(cg.curBB(), curCap, capPtrFld, "i64")
+            curData := cg.newTemp()
+            cg.emitLoad(cg.curBB(), curData, dataPtrFld, "ptr")
+            needGrow := cg.newTemp()
+            ngb := arena_list.newArenaBuf(cg.arena, 64)
+            ngb.appendStr(needGrow)
+            ngb.appendStr(" = icmp uge i64 ")
+            ngb.appendStr(curLen)
+            ngb.appendStr(", ")
+            ngb.appendStr(curCap)
+            cg.pushInstr(cg.curBB(), ngb.toString())
+            growBB := cg.newBasicBlock("list.grow")
+            okBB := cg.newBasicBlock("list.pushok")
+            cg.emitCondBr(cg.curBB(), needGrow, growBB.name, okBB.name)
+            fc.blocks.push(growBB as *u8)
+            fc.currentBB = growBB
+            isZero := cg.newTemp()
+            zb := arena_list.newArenaBuf(cg.arena, 48)
+            zb.appendStr(isZero)
+            zb.appendStr(" = icmp eq i64 ")
+            zb.appendStr(curCap)
+            zb.appendStr(", 0")
+            cg.pushInstr(cg.curBB(), zb.toString())
+            dbl := cg.newTemp()
+            db := arena_list.newArenaBuf(cg.arena, 48)
+            db.appendStr(dbl)
+            db.appendStr(" = shl i64 ")
+            db.appendStr(curCap)
+            db.appendStr(", 1")
+            cg.pushInstr(cg.curBB(), db.toString())
+            newCap := cg.newTemp()
+            ncb := arena_list.newArenaBuf(cg.arena, 64)
+            ncb.appendStr(newCap)
+            ncb.appendStr(" = select i1 ")
+            ncb.appendStr(isZero)
+            ncb.appendStr(", i64 8, i64 ")
+            ncb.appendStr(dbl)
+            cg.pushInstr(cg.curBB(), ncb.toString())
+            newBytes := cg.newTemp()
+            nbb := arena_list.newArenaBuf(cg.arena, 64)
+            nbb.appendStr(newBytes)
+            nbb.appendStr(" = mul i64 ")
+            nbb.appendStr(newCap)
+            nbb.appendStr(", ")
+            nbb.appendI64(elemSz)
+            cg.pushInstr(cg.curBB(), nbb.toString())
+            newData := cg.newTemp()
+            cg.sc.needAlloc = true
+            alb := arena_list.newArenaBuf(cg.arena, 64)
+            alb.appendStr(newData)
+            alb.appendStr(" = call ptr @__sibe_alloc(i64 ")
+            alb.appendStr(newBytes)
+            alb.appendStr(")")
+            cg.pushInstr(cg.curBB(), alb.toString())
+            oldBytes := cg.newTemp()
+            obb := arena_list.newArenaBuf(cg.arena, 64)
+            obb.appendStr(oldBytes)
+            obb.appendStr(" = mul i64 ")
+            obb.appendStr(curLen)
+            obb.appendStr(", ")
+            obb.appendI64(elemSz)
+            cg.pushInstr(cg.curBB(), obb.toString())
+            emitGenericMemcpy(cg, newData, curData, oldBytes)
+            cg.emitStore(cg.curBB(), newData, dataPtrFld, "ptr")
+            cg.emitStore(cg.curBB(), newCap, capPtrFld, "i64")
+            cg.emitBr(cg.curBB(), okBB.name)
+            fc.blocks.push(okBB as *u8)
+            fc.currentBB = okBB
+            dataNow := cg.newTemp()
+            cg.emitLoad(cg.curBB(), dataNow, dataPtrFld, "ptr")
+            elemPtr := cg.newTemp()
+            epb := arena_list.newArenaBuf(cg.arena, 96)
+            epb.appendStr(elemPtr)
+            epb.appendStr(" = getelementptr inbounds ")
+            epb.appendStr(elemLLVM)
+            epb.appendStr(", ptr ")
+            epb.appendStr(dataNow)
+            epb.appendStr(", i64 ")
+            epb.appendStr(curLen)
+            cg.pushInstr(cg.curBB(), epb.toString())
+            cg.emitStore(cg.curBB(), val.reg, elemPtr, elemLLVM)
+            nextLen := cg.newTemp()
+            nlb := arena_list.newArenaBuf(cg.arena, 48)
+            nlb.appendStr(nextLen)
+            nlb.appendStr(" = add i64 ")
+            nlb.appendStr(curLen)
+            nlb.appendStr(", 1")
+            cg.pushInstr(cg.curBB(), nlb.toString())
+            cg.emitStore(cg.curBB(), nextLen, lenPtrFld, "i64")
+            return codegen_ops.voidIRVal(cg)
+        }
+
+        usizeTy := types.makePrimType(cg.arena, types.KIND_INT, "usize", 64, false, false, false)
+        idxVal := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, usizeTy), usizeTy)
+        curLen := cg.newTemp()
+        cg.emitLoad(cg.curBB(), curLen, lenPtrFld, "i64")
+        curData := cg.newTemp()
+        cg.emitLoad(cg.curBB(), curData, dataPtrFld, "ptr")
+        inBounds := cg.newTemp()
+        ibb := arena_list.newArenaBuf(cg.arena, 64)
+        ibb.appendStr(inBounds)
+        ibb.appendStr(" = icmp ult i64 ")
+        ibb.appendStr(idxVal.reg)
+        ibb.appendStr(", ")
+        ibb.appendStr(curLen)
+        cg.pushInstr(cg.curBB(), ibb.toString())
+
+        if mName == "getOpt" {
+            hitBB := cg.newBasicBlock("list.opt.hit")
+            missBB := cg.newBasicBlock("list.opt.miss")
+            mrgBB := cg.newBasicBlock("list.opt.mrg")
+            optT := types.wrapOptional(cg.arena, elemT)
+            optLLVM := cg.llvmTypeFromSibe(optT)
+            cg.emitCondBr(cg.curBB(), inBounds, hitBB.name, missBB.name)
+            fc.blocks.push(hitBB as *u8)
+            fc.currentBB = hitBB
+            ep := cg.newTemp()
+            epb := arena_list.newArenaBuf(cg.arena, 96)
+            epb.appendStr(ep)
+            epb.appendStr(" = getelementptr inbounds ")
+            epb.appendStr(elemLLVM)
+            epb.appendStr(", ptr ")
+            epb.appendStr(curData)
+            epb.appendStr(", i64 ")
+            epb.appendStr(idxVal.reg)
+            cg.pushInstr(cg.curBB(), epb.toString())
+            ev := cg.newTemp()
+            cg.emitLoad(cg.curBB(), ev, ep, elemLLVM)
+            hv := emitGenericWrapOpt(cg, elemT, elemLLVM, ev, true)
+            hitFrom := cg.curBB().name
+            cg.emitBr(cg.curBB(), mrgBB.name)
+            fc.blocks.push(missBB as *u8)
+            fc.currentBB = missBB
+            mv := emitGenericWrapOpt(cg, elemT, elemLLVM, "zeroinitializer", false)
+            missFrom := cg.curBB().name
+            cg.emitBr(cg.curBB(), mrgBB.name)
+            fc.blocks.push(mrgBB as *u8)
+            fc.currentBB = mrgBB
+            pr := cg.newTemp()
+            pb := arena_list.newArenaBuf(cg.arena, 128)
+            pb.appendStr(pr)
+            pb.appendStr(" = phi ")
+            pb.appendStr(optLLVM)
+            pb.appendStr(" [ ")
+            pb.appendStr(hv.reg)
+            pb.appendStr(", %")
+            pb.appendStr(hitFrom)
+            pb.appendStr(" ], [ ")
+            pb.appendStr(mv.reg)
+            pb.appendStr(", %")
+            pb.appendStr(missFrom)
+            pb.appendStr(" ]")
+            cg.pushInstr(cg.curBB(), pb.toString())
+            return codegen_types.newIRVal(cg.arena, pr, optLLVM, optT)
+        }
+
+        // Bounds-checked get and remove
+        okBB := cg.newBasicBlock("list.idx.ok")
+        oobBB := cg.newBasicBlock("list.idx.oob")
+        cg.emitCondBr(cg.curBB(), inBounds, okBB.name, oobBB.name)
+        fc.blocks.push(oobBB as *u8)
+        fc.currentBB = oobBB
+        emitGenericOobPanic(cg, "panic: List: index out of bounds\n")
+        fc.blocks.push(okBB as *u8)
+        fc.currentBB = okBB
+        ep := cg.newTemp()
+        epb := arena_list.newArenaBuf(cg.arena, 96)
+        epb.appendStr(ep)
+        epb.appendStr(" = getelementptr inbounds ")
+        epb.appendStr(elemLLVM)
+        epb.appendStr(", ptr ")
+        epb.appendStr(curData)
+        epb.appendStr(", i64 ")
+        epb.appendStr(idxVal.reg)
+        cg.pushInstr(cg.curBB(), epb.toString())
+        ev := cg.newTemp()
+        cg.emitLoad(cg.curBB(), ev, ep, elemLLVM)
+
+        if mName == "remove" {
+            // Shift tail left by 1 element
+            idxPlus := cg.newTemp()
+            ipb := arena_list.newArenaBuf(cg.arena, 48)
+            ipb.appendStr(idxPlus)
+            ipb.appendStr(" = add i64 ")
+            ipb.appendStr(idxVal.reg)
+            ipb.appendStr(", 1")
+            cg.pushInstr(cg.curBB(), ipb.toString())
+            tailCnt := cg.newTemp()
+            tcb := arena_list.newArenaBuf(cg.arena, 48)
+            tcb.appendStr(tailCnt)
+            tcb.appendStr(" = sub i64 ")
+            tcb.appendStr(curLen)
+            tcb.appendStr(", ")
+            tcb.appendStr(idxPlus)
+            cg.pushInstr(cg.curBB(), tcb.toString())
+            tailBytes := cg.newTemp()
+            tbb := arena_list.newArenaBuf(cg.arena, 64)
+            tbb.appendStr(tailBytes)
+            tbb.appendStr(" = mul i64 ")
+            tbb.appendStr(tailCnt)
+            tbb.appendStr(", ")
+            tbb.appendI64(elemSz)
+            cg.pushInstr(cg.curBB(), tbb.toString())
+            srcTail := cg.newTemp()
+            stb := arena_list.newArenaBuf(cg.arena, 96)
+            stb.appendStr(srcTail)
+            stb.appendStr(" = getelementptr inbounds ")
+            stb.appendStr(elemLLVM)
+            stb.appendStr(", ptr ")
+            stb.appendStr(curData)
+            stb.appendStr(", i64 ")
+            stb.appendStr(idxPlus)
+            cg.pushInstr(cg.curBB(), stb.toString())
+            emitGenericMemcpy(cg, ep, srcTail, tailBytes)
+            newLen := cg.newTemp()
+            nlb := arena_list.newArenaBuf(cg.arena, 48)
+            nlb.appendStr(newLen)
+            nlb.appendStr(" = sub i64 ")
+            nlb.appendStr(curLen)
+            nlb.appendStr(", 1")
+            cg.pushInstr(cg.curBB(), nlb.toString())
+            cg.emitStore(cg.curBB(), newLen, lenPtrFld, "i64")
+        }
+        codegen_types.newIRVal(cg.arena, ev, elemLLVM, elemT)
+    }
+
     func emitWrapFallibleOk(cg: *codegen_types.CodeGen, val: *codegen_types.IRValue, retSibe: *types.Type, retLLVM: string) string {
         let pTy: string = cg.i8PtrType()
         emptyMsg := cg.emitStringGlobalLit("").reg
@@ -3540,6 +3950,8 @@ lv.sibeType = fSibe
                     }
                 } else if ex.kind == ast.EXPR_ARRAY && varSibe.kind == types.KIND_ARRAY {
                     generateArrayLiteralInto(cg, ex, alloca, varSibe)
+                } else if ex.kind == ast.EXPR_ARRAY && varSibe.kind == types.KIND_GENERIC {
+                    cg.emitStore(cg.curBB(), "zeroinitializer", alloca, varLLVM)
                 } else {
                     let rawVal: *codegen_types.IRValue = generateExpressionWithTarget(cg, ex, varSibe)
                     if rawVal.sibeType != null {

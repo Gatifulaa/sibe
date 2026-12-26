@@ -565,6 +565,11 @@ pub impl CodeGen {
             elem := cg.resolveSibeTypeInPkg(tn.elem, pkg)
             return types.wrapOptional(cg.arena, elem)
         }
+        if tn.kind == ast.TY_GENERIC {
+            elem := cg.resolveSibeTypeInPkg(tn.elem, pkg)
+            gName := arena_list.arenaConcat(cg.arena, tn.name, arena_list.arenaConcat(cg.arena, "<", arena_list.arenaConcat(cg.arena, types.typeString(cg.arena, elem), ">")))
+            return types.makeCompositeType(cg.arena, types.KIND_GENERIC, gName, pkg, elem, 0)
+        }
         if tn.kind == ast.TY_FALLIBLE {
             elem := cg.resolveSibeTypeInPkg(tn.elem, pkg)
             return types.wrapFallible(cg.arena, elem)
@@ -688,6 +693,12 @@ pub impl CodeGen {
             b.appendStr(" }")
             return b.toString()
         }
+        if t.kind == types.KIND_GENERIC {
+            if bytes.strStartsWith(t.name, "Map<") {
+                return "{ ptr, ptr, i64, i64 }"
+            }
+            return "{ ptr, i64, i64 }"
+        }
         if t.kind == types.KIND_OPTIONAL {
             if isPointerBackedOptional(t) {
                 return cg.llvmTypeFromSibe(t.elem)
@@ -736,6 +747,13 @@ pub impl CodeGen {
             es := cg.sibeTypeSizeAndAlign(t.elem, depth + 1, &ea)
             *alignOut = ea
             return alignUp(es, ea) * t.size
+        }
+        if t.kind == types.KIND_GENERIC {
+            *alignOut = 8
+            if bytes.strStartsWith(t.name, "Map<") {
+                return 32
+            }
+            return 24
         }
         if t.kind == types.KIND_OPTIONAL {
             if isPointerBackedOptional(t) {
