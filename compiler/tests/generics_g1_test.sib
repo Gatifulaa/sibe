@@ -122,3 +122,83 @@ func test_list_generic_nested_structs_and_list_of_lists() {
     let r1: List<i32> = matrix.get(1)
     assertEq(r1.get(0), 33)
 }
+
+@test
+func test_map_generic_runtime_all_ops_and_many_keys() {
+    let m: Map<i32> = []
+    assertEq(m.len(), usize(0))
+    assert(m.get("missing") == null, "absent key returns null")
+    assert(m.remove("missing") == null, "remove absent returns null")
+
+    // Empty key
+    m.set("", 777)
+    assertEq(m.len(), usize(1))
+    eOpt := m.get("")
+    assert(eOpt != null, "empty key found")
+    assertEq(eOpt, 777)
+
+    // Overwrite
+    m.set("k", 10)
+    m.set("k", 20)
+    assertEq(m.len(), usize(2))
+    kOpt := m.get("k")
+    assert(kOpt != null, "k found")
+    assertEq(kOpt, 20)
+
+    // Remove
+    rOpt := m.remove("k")
+    assert(rOpt != null, "remove returns old val")
+    assertEq(rOpt, 20)
+    assert(m.get("k") == null, "removed key is absent")
+    assertEq(m.len(), usize(1))
+
+    // Many keys forcing multiple growths (cap 8 -> 16 -> 32 -> 64)
+    let i: i32 = 0
+    while i < 40 {
+        m.set(format("key_{}", i), i * 3)
+        i = i + 1
+    }
+    assertEq(m.len(), usize(41))
+    v0 := m.get("key_0")
+    assert(v0 != null, "key_0")
+    assertEq(v0, 0)
+    v39 := m.get("key_39")
+    assert(v39 != null, "key_39")
+    assertEq(v39, 117)
+
+    // Map<Struct> and Map<List<i32>>
+    let ms: Map<OuterData> = []
+    ms.set("o", OuterData { tag: 5, inner: InnerData { a: 8, b: 9 } })
+    oOpt := ms.get("o")
+    assert(oOpt != null, "Map<OuterData> hit")
+    if oOpt != null {
+        let oVal: OuterData = oOpt
+        assertEq(oVal.tag, 5)
+        assertEq(oVal.inner.b, 9)
+    }
+
+    let ml: Map<List<i32>> = []
+    let row: List<i32> = []
+    row.push(42)
+    row.push(99)
+    ml.set("r", row)
+    lOpt := ml.get("r")
+    assert(lOpt != null, "Map<List<i32>> hit")
+    if lOpt != null {
+        let lVal: List<i32> = lOpt
+        assertEq(lVal.len(), usize(2))
+        assertEq(lVal.get(1), 99)
+    }
+}
+
+@test
+func test_map_generic_e0622_noncopy_borrow() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // Map<Struct>: get followed by set or remove must fail with E0622
+    assertHasErr(a, "struct Obj { pub v: i32 }\nfunc main() {\n    let m: Map<Obj> = []\n    p := m.get(\"a\")\n    m.set(\"b\", Obj { v: 1 })\n}\n", "map_get_set.sib", "E0622")
+    assertHasErr(a, "struct Obj { pub v: i32 }\nfunc main() {\n    let m: Map<Obj> = []\n    p := m.get(\"a\")\n    _ := m.remove(\"a\")\n}\n", "map_get_remove.sib", "E0622")
+
+    a.destroy()
+}
