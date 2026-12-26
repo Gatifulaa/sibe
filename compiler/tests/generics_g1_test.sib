@@ -1,0 +1,63 @@
+import {
+    std/bytes
+    std/mem
+    std/time
+    frontend/parser
+    sema/sema
+}
+
+func assertHasErr(a: *mem.Arena, src: string, name: string, code: string) {
+    t0 := time.nowMs()
+    prog := parser.parseProgram(a, src, name)
+    assert(time.nowMs() - t0 < 1000, name)
+    if prog.errors.len() > 0 {
+        return
+    }
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assert(an.errors.len() >= 1, name)
+    assert(bytes.strContains(__ptr_to_str(an.errors.get(0)), code), name)
+}
+
+func assertOk(a: *mem.Arena, src: string, name: string) {
+    t0 := time.nowMs()
+    prog := parser.parseProgram(a, src, name)
+    assert(time.nowMs() - t0 < 1000, name)
+    assertEq(prog.errors.len(), usize(0))
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assertEq(an.errors.len(), usize(0))
+}
+
+@test
+func test_signature_based_borrow_first_method() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // Non-Copy returned from `first()` (arbitrary name!) MUST borrow and block push() with E0622
+    assertHasErr(a, "struct Item { pub v: i32 }\nstruct Buf { pub n: i32 }\nimpl Buf {\n    func first(self: *Buf) Item { Item { v: self.n } }\n    func push(self: *Buf, v: i32) { }\n}\nfunc main() {\n    data := Buf { n: 1 }\n    part := data.first()\n    data.push(2)\n}\n", "first_noncopy_err.sib", "E0622")
+
+    // Copy returned from `first()` MUST allow push()
+    assertOk(a, "struct Buf { pub n: i32 }\nimpl Buf {\n    func first(self: *Buf) i32 { self.n }\n    func push(self: *Buf, v: i32) { }\n}\nfunc main() {\n    data := Buf { n: 1 }\n    part := data.first()\n    data.push(2)\n}\n", "first_copy_ok.sib")
+
+    a.destroy()
+}
+
+@test
+func test_generic_type_parsing_and_invalid_no_hang() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // Valid generic type declarations (type-level Fase A)
+    assertOk(a, "func f(xs: List<i32>) { }\n", "list_i32.sib")
+    assertOk(a, "func f(m: Map<string>) { }\n", "map_str.sib")
+    assertOk(a, "func f(g: List<List<i32>>) { }\n", "nested_list.sib")
+
+    // Invalid generics must fail cleanly without hanging
+    assertHasErr(a, "func f(x: List<>) { }\n", "empty_gen.sib", "E0201")
+    assertHasErr(a, "func f(x: List<i32, i64>) { }\n", "arity_gen.sib", "E0201")
+    assertHasErr(a, "func f(x: Unknown<i32>) { }\n", "unknown_gen.sib", "E0201")
+    assertHasErr(a, "func f(x: List<i32 { }\n", "unclosed_gen.sib", "E0101")
+
+    a.destroy()
+}

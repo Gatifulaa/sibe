@@ -44,11 +44,11 @@ func test_e0622_borrowed_slice_and_get_mutations() {
     let raw: mem.Arena = mem.createScratchArena()
     let a: *mem.Arena = &raw
 
-    assertHasErr(a, "struct Buf { pub n: i32 }\nimpl Buf {\n    func slice(self: *Buf, s: i32, e: i32) i32 { self.n }\n    func push(self: *Buf, v: i32) { }\n}\nfunc main() {\n    data := Buf { n: 1 }\n    part := data.slice(0, 1)\n    data.push(2)\n}\n", "slice_push.sib", "E0622")
-    assertHasErr(a, "struct Buf { pub n: i32 }\nimpl Buf {\n    func slice(self: *Buf, s: i32, e: i32) i32 { self.n }\n    func resize(self: *Buf, n: i32) { }\n}\nfunc main() {\n    data := Buf { n: 1 }\n    part := data.slice(0, 1)\n    data.resize(10)\n}\n", "slice_resize.sib", "E0622")
+    assertHasErr(a, "struct Slice { pub v: i32 }\nstruct Buf { pub n: i32 }\nimpl Buf {\n    func slice(self: *Buf, s: i32, e: i32) Slice { Slice { v: self.n } }\n    func push(self: *Buf, v: i32) { }\n}\nfunc main() {\n    data := Buf { n: 1 }\n    part := data.slice(0, 1)\n    data.push(2)\n}\n", "slice_push.sib", "E0622")
+    assertHasErr(a, "struct Slice { pub v: i32 }\nstruct Buf { pub n: i32 }\nimpl Buf {\n    func slice(self: *Buf, s: i32, e: i32) Slice { Slice { v: self.n } }\n    func resize(self: *Buf, n: i32) { }\n}\nfunc main() {\n    data := Buf { n: 1 }\n    part := data.slice(0, 1)\n    data.resize(10)\n}\n", "slice_resize.sib", "E0622")
     assertHasErr(a, "struct Item { pub v: i32 }\nstruct Buf { pub n: i32 }\nimpl Buf {\n    func get(self: *Buf, i: i32) Item { Item { v: self.n } }\n    func clear(self: *Buf) { }\n}\nfunc main() {\n    data := Buf { n: 1 }\n    part := data.get(0)\n    data.clear()\n}\n", "get_clear.sib", "E0622")
-    assertHasErr(a, "struct Buf { pub n: i32 }\nimpl Buf {\n    func slice(self: *Buf, s: i32, e: i32) i32 { self.n }\n}\nfunc main() {\n    data := Buf { n: 1 }\n    part := data.slice(0, 1)\n    data = Buf { n: 2 }\n}\n", "slice_reassign.sib", "E0622")
-    assertHasErr(a, "struct Buf { pub n: i32 }\nimpl Buf {\n    func slice(self: *Buf, s: i32, e: i32) i32 { self.n }\n}\nfunc take(b:: Buf) i32 { b.n }\nfunc main() {\n    data := Buf { n: 1 }\n    part := data.slice(0, 1)\n    _ := take(data)\n}\n", "slice_move.sib", "E0602")
+    assertHasErr(a, "struct Slice { pub v: i32 }\nstruct Buf { pub n: i32 }\nimpl Buf {\n    func slice(self: *Buf, s: i32, e: i32) Slice { Slice { v: self.n } }\n}\nfunc main() {\n    data := Buf { n: 1 }\n    part := data.slice(0, 1)\n    data = Buf { n: 2 }\n}\n", "slice_reassign.sib", "E0622")
+    assertHasErr(a, "struct Slice { pub v: i32 }\nstruct Buf { pub n: i32 }\nimpl Buf {\n    func slice(self: *Buf, s: i32, e: i32) Slice { Slice { v: self.n } }\n}\nfunc take(b:: Buf) i32 { b.n }\nfunc main() {\n    data := Buf { n: 1 }\n    part := data.slice(0, 1)\n    _ := take(data)\n}\n", "slice_move.sib", "E0602")
 
     a.destroy()
 }

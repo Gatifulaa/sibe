@@ -11,6 +11,7 @@ pub {
     const TY_ARRAY: i32 = 4
     const TY_FUNC: i32 = 5
     const TY_FALLIBLE: i32 = 6
+    const TY_GENERIC: i32 = 7
 
     // Expression kinds
     const EXPR_IDENT: i32 = 1

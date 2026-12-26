@@ -34,7 +34,8 @@ struct Parser {
     pos: usize,
     prog: *ast.Program,
     allowStructLit: bool,
-    depth: i32
+    depth: i32,
+    pendingGt: bool
 }
 
 func precedenceOf(kind: i32) i32 {
@@ -337,6 +338,50 @@ impl Parser {
                 nt := p.advance()
                 pkgName = tok.lexeme
                 tyName = nt.lexeme
+            }
+            if p.atKind(lexer.TOK_LT) {
+                p.advance()
+                typeArgs := arena_list.newArenaList(p.arena, 2)
+                if p.atKind(lexer.TOK_GT) {
+                    p.addErr(p.cur(), "expected type argument inside '<...>'")
+                    p.advance()
+                } else {
+                    while !p.atKind(lexer.TOK_GT) && !p.atKind(lexer.TOK_SHR) && !p.pendingGt && !p.atKind(lexer.TOK_EOF) {
+                        bp := p.pos
+                        ta := p.parseType()
+                        if ta != null {
+                            let tap: *ast.TypeNode = ta
+                            typeArgs.push(tap as *u8)
+                        }
+                        if p.atKind(lexer.TOK_COMMA) {
+                            p.advance()
+                        } else {
+                            break
+                        }
+                        if p.pos == bp { p.advance() }
+                    }
+                    if p.pendingGt {
+                        p.pendingGt = false
+                    } else if p.atKind(lexer.TOK_SHR) {
+                        p.advance()
+                        p.pendingGt = true
+                    } else {
+                        p.expectKind(lexer.TOK_GT, "expected '>' closing generic type arguments")
+                    }
+                }
+                p.depth = p.depth - 1
+                tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode
+                tn.kind = ast.TY_GENERIC
+                tn.pkg = pkgName
+                tn.name = tyName
+                tn.items = typeArgs
+                if typeArgs.len() > 0 {
+                    tn.elem = typeArgs.get(0) as *ast.TypeNode
+                }
+                tn.arrSize = -1
+                tn.line = tok.line
+                tn.col = tok.col
+                return tn
             }
             p.depth = p.depth - 1
             tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode

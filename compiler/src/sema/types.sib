@@ -24,6 +24,7 @@ pub {
     const KIND_FUNC: i32 = 15
     const KIND_FALLIBLE: i32 = 16
     const KIND_ERROR: i32 = 17
+    const KIND_GENERIC: i32 = 18
 
     struct Type {
         pub kind: i32,
