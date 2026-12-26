@@ -229,3 +229,35 @@ func test_generic_overflow_boundaries_shared_with_codegen() {
     assert(!codegen_types.genericKeyLenWouldOverflow(u64(9223372036854775806)), "last valid kLen+1")
     assert(codegen_types.genericKeyLenWouldOverflow(u64(9223372036854775807)), "first invalid kLen+1")
 }
+
+@test
+func test_map_hash_tombstone_reuse_and_rehash() {
+    let m: Map<i32> = []
+    // Insert 12 keys (triggers cap 16), remove 6 (tombstones), re-insert 20 (triggers rehash & drops tombstones)
+    let i: i32 = 0
+    while i < 12 {
+        m.set(format("t_{}", i), i)
+        i = i + 1
+    }
+    i = 0
+    while i < 6 {
+        r := m.remove(format("t_{}", i))
+        assert(r != null, "remove tombstone key")
+        i = i + 1
+    }
+    assertEq(m.len(), usize(6))
+    // Re-insert removed keys (reuses tombstones) and add new keys to force rehash
+    i = 0
+    while i < 24 {
+        m.set(format("t_{}", i), i * 10)
+        i = i + 1
+    }
+    assertEq(m.len(), usize(24))
+    i = 0
+    while i < 24 {
+        v := m.get(format("t_{}", i))
+        assert(v != null, "key present after tombstone reuse + rehash")
+        assertEq(v, i * 10)
+        i = i + 1
+    }
+}

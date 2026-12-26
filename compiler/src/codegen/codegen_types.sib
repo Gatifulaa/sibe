@@ -695,7 +695,7 @@ pub impl CodeGen {
         }
         if t.kind == types.KIND_GENERIC {
             if bytes.strStartsWith(t.name, "Map<") {
-                return "{ ptr, ptr, i64, i64 }"
+                return "{ ptr, ptr, ptr, i64, i64 }"
             }
             return "{ ptr, i64, i64 }"
         }
@@ -751,7 +751,7 @@ pub impl CodeGen {
         if t.kind == types.KIND_GENERIC {
             *alignOut = 8
             if bytes.strStartsWith(t.name, "Map<") {
-                return 32
+                return 40
             }
             return 24
         }
