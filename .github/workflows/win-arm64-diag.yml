@@ -1,0 +1,181 @@
+name: Windows ARM64 Diagnostic (temporary)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BOOTSTRAP_VERSION: "0.1.1"
+
+jobs:
+  win-arm64-diag:
+    name: windows-arm64 (bisect + map + backtrace)
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install LLVM 23.1.8 (Windows ARM64)
+        shell: bash
+        run: |
+          UNIX_TMP="$(cygpath -u "${RUNNER_TEMP}")"
+          LLVM_DIR="${UNIX_TMP}/llvm-target"
+          curl -fSL -o "${UNIX_TMP}/llvm-arm64.tar.xz" \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.8/clang+llvm-23.1.8-aarch64-pc-windows-msvc.tar.xz"
+          mkdir -p "${LLVM_DIR}"
+          tar --force-local -xf "${UNIX_TMP}/llvm-arm64.tar.xz" -C "${LLVM_DIR}" --strip-components=1
+          rm -f "${UNIX_TMP}/llvm-arm64.tar.xz"
+          WIN_LLVM="$(cygpath -w "${LLVM_DIR}")"
+          echo "${WIN_LLVM}\\bin" >> "$GITHUB_PATH"
+          echo "LLVM_HOME=${WIN_LLVM}" >> "$GITHUB_ENV"
+          echo "REAL_LLD_LINK=${UNIX_TMP}/llvm-target/bin/lld-link.exe" >> "$GITHUB_ENV"
+
+      - name: Download and verify bootstrap compiler (v0.1.1)
+        shell: bash
+        run: |
+          mkdir -p bootstrap
+          curl -fSL -o "bootstrap/sibe.exe" \
+            "https://github.com/sibe-lang/sibe/releases/download/${BOOTSTRAP_VERSION}/sibe-windows-aarch64.exe"
+          GOT_HASH="$(sha256sum bootstrap/sibe.exe | awk '{print $1}')"
+          echo "bootstrap sha256: $GOT_HASH"
+          test "$GOT_HASH" = "69970abbe245ddf8e972e6512ede0e8edd8fad1b9bcf2c6ace5a2f99ea93ef8c"
+          cp bootstrap/sibe.exe "${RUNNER_TEMP}/bootstrap-sibe.exe"
+
+      - name: Compare 57c3e05, 5cd8604, 9865812 with .map and lldb backtrace
+        shell: bash
+        run: |
+          UNIX_TMP="$(cygpath -u "${RUNNER_TEMP}")"
+          SHIM_DIR="${UNIX_TMP}/lld-shim"
+          mkdir -p "${SHIM_DIR}" "${UNIX_TMP}/maps" "${UNIX_TMP}/stage1-bins"
+
+          cat > "${SHIM_DIR}/lld-link.exe" << 'SHIM'
+          #!/usr/bin/env bash
+          if [ -n "${SIBE_DIAG_MAP:-}" ]; then
+            exec "${REAL_LLD_LINK}" "$@" "/map:${SIBE_DIAG_MAP}"
+          else
+            exec "${REAL_LLD_LINK}" "$@"
+          fi
+          SHIM
+          chmod +x "${SHIM_DIR}/lld-link.exe"
+
+          # Python helper to map runtime frame RVAs to symbols in an lld-link .map file
+          cat > "${UNIX_TMP}/sym_lookup.py" << 'PY'
+          import re, sys
+
+          map_path = sys.argv[1]
+          lldb_log = sys.argv[2]
+
+          with open(map_path, "r", encoding="utf-8", errors="replace") as f:
+              map_text = f.read()
+
+          # Parse preferred load address
+          pref_base = 0x140000000
+          m = re.search(r"Preferred load address is\s+([0-9a-fA-F]+)", map_text)
+          if m:
+              pref_base = int(m.group(1), 16)
+
+          # Parse symbol lines (RVA+Base column)
+          syms = []
+          for line in map_text.splitlines():
+              ms = re.match(r"^\s*([0-9a-fA-F]{4}):([0-9a-fA-F]{8})\s+(\S+)\s+([0-9a-fA-F]{8,16})\s+(.*)$", line)
+              if ms:
+                  va = int(ms.group(4), 16)
+                  sym = ms.group(3)
+                  rest = ms.group(5).strip()
+                  syms.append((va, sym, rest))
+          syms.sort(key=lambda x: x[0])
+
+          def lookup_rva(rva):
+              target = pref_base + rva
+              lo, hi = 0, len(syms) - 1
+              best = None
+              while lo <= hi:
+                  mid = (lo + hi) // 2
+                  if syms[mid][0] <= target:
+                      best = syms[mid]
+                      lo = mid + 1
+                  else:
+                      hi = mid - 1
+              if best is None:
+                  return f"RVA=0x{rva:x} (no symbol)"
+              off = target - best[0]
+              return f"RVA=0x{rva:x} -> {best[1]} + 0x{off:x}  [{best[2]}]"
+
+          with open(lldb_log, "r", encoding="utf-8", errors="replace") as f:
+              log_text = f.read()
+
+          # Get sibe.exe runtime base from image lookup line:
+          # Address: sibe.exe[0x0000000140c83af0] (sibe.exe..text + ...)
+          # and stop PC: at address 0x7ff6a3fa3af0
+          stop_m = re.search(r"at address\s+(0x[0-9a-fA-F]+)", log_text)
+          img_m = re.search(r"Address:\s*sibe\.exe\[(0x[0-9a-fA-F]+)\]", log_text)
+          if not stop_m or not img_m:
+              print("Could not extract runtime base from lldb log.")
+              sys.exit(0)
+          stop_va = int(stop_m.group(1), 16)
+          img_va = int(img_m.group(1), 16)
+          runtime_base = stop_va - (img_va - pref_base)
+          print(f"pref_base=0x{pref_base:x} runtime_base=0x{runtime_base:x} stop_rva=0x{stop_va - runtime_base:x}")
+
+          print("=== SYMBOLIZED BACKTRACE ===")
+          for fm in re.finditer(r"frame #(\d+):\s+(0x[0-9a-fA-F]+)\s+sibe\.exe", log_text):
+              fnum = fm.group(1)
+              fva = int(fm.group(2), 16)
+              print(f"  frame #{fnum}: {lookup_rva(fva - runtime_base)}")
+          PY
+
+          export SIBE_STD="${GITHUB_WORKSPACE}/std"
+
+          for COMMIT in 57c3e05 5cd8604 9865812; do
+            echo ""
+            echo "============================================================"
+            echo "TESTING COMMIT: ${COMMIT}"
+            echo "============================================================"
+            git checkout --force --detach "${COMMIT}"
+            mkdir -p "${UNIX_TMP}/s1-${COMMIT}" "${UNIX_TMP}/s2-${COMMIT}" "${UNIX_TMP}/la-${COMMIT}"
+            export SIBE_DIAG_MAP="$(cygpath -w "${UNIX_TMP}/maps/stage1-${COMMIT}.map")"
+            rm -rf "${UNIX_TMP}/la-${COMMIT}/"*
+            export LOCALAPPDATA="$(cygpath -w "${UNIX_TMP}/la-${COMMIT}")"
+            export PATH="${SHIM_DIR}:${PATH}"
+
+            (
+              cd compiler
+              "${UNIX_TMP}/bootstrap-sibe.exe" build . --verify-ir --no-cache -o "${UNIX_TMP}/s1-${COMMIT}/sibe.exe"
+            )
+            ls -lh "${UNIX_TMP}/s1-${COMMIT}/sibe.exe" "${UNIX_TMP}/maps/stage1-${COMMIT}.map"
+
+            for RUN_N in 1 2; do
+              echo "--- ${COMMIT} Stage 2 run #${RUN_N} ---"
+              rm -rf "${UNIX_TMP}/la-${COMMIT}/"*
+              set +e
+              (
+                cd compiler
+                "${UNIX_TMP}/s1-${COMMIT}/sibe.exe" build . --verify-ir --no-cache -o "${UNIX_TMP}/s2-${COMMIT}/sibe-${RUN_N}.exe"
+              )
+              RC=$?
+              set -e
+              echo "${COMMIT} run #${RUN_N} exit=${RC}"
+              if [ "$RC" -ne 0 ]; then
+                echo "--- objs dir ---"
+                ls -la "${UNIX_TMP}/la-${COMMIT}/sibe/objs" 2>&1 || true
+                echo "--- lldb ---"
+                LLDB_OUT="${UNIX_TMP}/lldb-${COMMIT}-${RUN_N}.log"
+                (
+                  cd compiler
+                  timeout 120 lldb -b \
+                    -o "process launch -- build . --verify-ir --no-cache -o ${UNIX_TMP}/s2-${COMMIT}/sibe-dbg.exe" \
+                    -k "bt all" \
+                    -k "register read" \
+                    -k "image lookup -a \$pc" \
+                    -k "disassemble -p -c 16" \
+                    "${UNIX_TMP}/s1-${COMMIT}/sibe.exe" 2>&1 | tee "${LLDB_OUT}" || true
+                )
+                python3 "${UNIX_TMP}/sym_lookup.py" "${UNIX_TMP}/maps/stage1-${COMMIT}.map" "${LLDB_OUT}" || \
+                python "${UNIX_TMP}/sym_lookup.py" "${UNIX_TMP}/maps/stage1-${COMMIT}.map" "${LLDB_OUT}" || true
+              fi
+            done
+          done
