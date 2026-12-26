@@ -255,6 +255,15 @@ impl Parser {
                 tn.col = tok.col
                 return tn
             }
+            if p.atKind(lexer.TOK_SEMICOLON) {
+                p.addErr(p.cur(), "expected element type before ';'")
+                while !p.atKind(lexer.TOK_RBRACKET) && !p.atKind(lexer.TOK_RBRACE) && !p.atKind(lexer.TOK_EOF) {
+                    p.advance()
+                }
+                if p.atKind(lexer.TOK_RBRACKET) { p.advance() }
+                p.depth = p.depth - 1
+                return null
+            }
             el := p.parseType()
             let sz: i64 = -1
             if p.atKind(lexer.TOK_SEMICOLON) {

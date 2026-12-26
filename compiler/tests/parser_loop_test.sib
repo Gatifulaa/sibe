@@ -6,6 +6,14 @@ import {
     frontend/parser
 }
 
+func assertNoHang(a: *mem.Arena, src: string, name: string) {
+    t0 := time.nowMs()
+    prog := parser.parseProgram(a, src, name)
+    elapsed := time.nowMs() - t0
+    assert(elapsed < 1000, name)
+    assert(prog.errors.len() >= 1, name)
+}
+
 @test
 func test_parser_go_style_array_type_no_loop() {
     let raw: mem.Arena = mem.createScratchArena()
@@ -26,5 +34,19 @@ func test_parser_go_style_array_type_no_loop() {
         i = i + 1
     }
     assert(foundTry, "expected suggestion [*i32; 2] in parse error")
+    a.destroy()
+}
+
+@test
+func test_parser_malformed_types_never_hang() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    assertNoHang(a, "func main() { let x: [; 2] = 0 }\n", "empty_elem.sib")
+    assertNoHang(a, "func main() { let x: [*] = 0 }\n", "star_only.sib")
+    assertNoHang(a, "func main() { let x: [*i32; = 0 }\n", "unclosed_arr.sib")
+    assertNoHang(a, "func main() { let x: [2][3]i32 = 0 }\n", "nested_go_arr.sib")
+    assertNoHang(a, "func main() { let x: ? = 0 }\n", "bare_opt.sib")
+    assertNoHang(a, "func main() { let x: ! = 0 }\n", "bare_bang.sib")
+    assertNoHang(a, "func main() { let x: func( = 0 }\n", "unclosed_fn.sib")
     a.destroy()
 }
