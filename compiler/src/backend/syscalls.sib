@@ -380,6 +380,8 @@ pub impl SyscallGen {
         }
         b.appendLine("@__sibe_log_level = internal global i32 1, align 4")
         b.appendLine("@__sibe_log_lock = internal global i64 0, align 8")
+        b.appendLine("@__sibe_arena_id_counter = internal global i64 1, align 8")
+        b.appendLine("@__sibe_aid_ovf_msg = internal constant [40 x i8] c\"panic: AstArena: arenaId u32 exhausted\\0A\\00\", align 1")
         b.appendLine("@__sibe_log_p_dbg = internal constant [9 x i8] c\"[DEBUG] \\00\", align 1")
         b.appendLine("@__sibe_log_p_inf = internal constant [8 x i8] c\"[INFO] \\00\", align 1")
         b.appendLine("@__sibe_log_p_wrn = internal constant [8 x i8] c\"[WARN] \\00\", align 1")
@@ -480,6 +482,7 @@ pub impl SyscallGen {
         t.appendStr("declare void @__sibe_log_write(i32, ")
         t.appendStr(p)
         t.appendLine(")")
+        t.appendLine("declare i32 @__sibe_next_arena_id()")
         if g.needThread {
             syscalls_thread.appendThreadProtos(t, p)
         }
@@ -3155,6 +3158,28 @@ pub impl SyscallGen {
                 }
             }
             b.appendStr(lgFinal.toString())
+        }
+        {
+            p40 := if g.opaquePtrs : "ptr" ? "[40 x i8]*"
+            aidBuf := arena_list.newArenaBuf(g.arena, 512)
+            aidBuf.appendLine("define internal i32 @__sibe_next_arena_id() nounwind {")
+            aidBuf.appendLine("entry:")
+            aidBuf.appendLine("  %id64 = atomicrmw add {P64} @__sibe_arena_id_counter, i64 1 seq_cst")
+            aidBuf.appendLine("  %ovf = icmp ugt i64 %id64, 4294967295")
+            aidBuf.appendLine("  br i1 %ovf, label %ovf_bb, label %ok_bb")
+            aidBuf.appendLine("ovf_bb:")
+            aidBuf.appendStr("  %msg = getelementptr inbounds [40 x i8], ")
+            aidBuf.appendStr(p40)
+            aidBuf.appendLine(" @__sibe_aid_ovf_msg, i64 0, i64 0")
+            aidBuf.appendLine("  %ig_w = call i64 @__sibe_sys_write(i32 2, {P} %msg, i64 39)")
+            aidBuf.appendLine("  call void @__sibe_sys_exit(i32 1)")
+            aidBuf.appendLine("  unreachable")
+            aidBuf.appendLine("ok_bb:")
+            aidBuf.appendLine("  %id32 = trunc i64 %id64 to i32")
+            aidBuf.appendLine("  ret i32 %id32")
+            aidBuf.appendLine("}")
+            aidBuf.appendLine("")
+            syscalls_exec.appendSubst(b, aidBuf.toString(), p, p32, p64, pp, "", "")
         }
         b.toString()
     }

@@ -1297,6 +1297,14 @@ pub {
             cg.pushInstr(cg.curBB(), b.toString())
             return codegen_types.newIRVal(cg.arena, res, i8p, ptrU8)
         }
+        if name == "__next_arena_id" {
+            id32 := cg.newTemp()
+            tb := arena_list.newArenaBuf(cg.arena, 64)
+            tb.appendStr(id32)
+            tb.appendStr(" = call i32 @__sibe_next_arena_id()")
+            cg.pushInstr(cg.curBB(), tb.toString())
+            return codegen_types.newIRVal(cg.arena, id32, "i32", types.makePrimType(cg.arena, types.KIND_INT, "u32", 32, false, false, false))
+        }
         if name == "__ptr_to_usize" {
             p := generateExpression(cg, rawArgs.get(0) as *ast.ExprNode)
             res := cg.newTemp()
