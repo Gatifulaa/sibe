@@ -4,6 +4,7 @@ import {
     std/time
     frontend/parser
     sema/sema
+    codegen/codegen_types
 }
 
 func assertHasErr(a: *mem.Arena, src: string, name: string, code: string) {
@@ -205,4 +206,26 @@ func test_map_generic_e0622_noncopy_borrow() {
     assertHasErr(a, "struct Obj { pub v: i32 }\nfunc main() {\n    let m: Map<Obj> = []\n    o1 := Obj { v: 1 }\n    m.set(\"a\", o1)\n    o2 := Obj { v: 2 }\n    m.set(\"a\", o2)\n    _ := o2.v\n}\n", "map_overwrite_move.sib", "E0620")
 
     a.destroy()
+}
+
+@test
+func test_generic_overflow_boundaries_shared_with_codegen() {
+    // cap * 2: last valid and first invalid
+    assert(!codegen_types.genericGrowCapWouldOverflow(u64(4611686018427387903)), "last valid cap*2")
+    assert(codegen_types.genericGrowCapWouldOverflow(u64(4611686018427387904)), "first invalid cap*2")
+
+    // cap * elemSz (elemSz = 8): last valid and first invalid
+    let max8: u64 = u64(codegen_types.genericMaxCapForElem(8))
+    assertEq(max8, u64(1152921504606846975))
+    assert(!codegen_types.genericMulWouldOverflow(max8, 8), "last valid cap*8")
+    assert(codegen_types.genericMulWouldOverflow(max8 + u64(1), 8), "first invalid cap*8")
+
+    // cap * elemSz (elemSz = 24, List<T> size): last valid and first invalid
+    let max24: u64 = u64(codegen_types.genericMaxCapForElem(24))
+    assert(!codegen_types.genericMulWouldOverflow(max24, 24), "last valid cap*24")
+    assert(codegen_types.genericMulWouldOverflow(max24 + u64(1), 24), "first invalid cap*24")
+
+    // kLen + 1: last valid (INT64_MAX - 1) and first invalid (INT64_MAX)
+    assert(!codegen_types.genericKeyLenWouldOverflow(u64(9223372036854775806)), "last valid kLen+1")
+    assert(codegen_types.genericKeyLenWouldOverflow(u64(9223372036854775807)), "first invalid kLen+1")
 }

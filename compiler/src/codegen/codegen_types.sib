@@ -1581,3 +1581,26 @@ pub impl CodeGen {
         newIRVal(cg.arena, reg, cg.i8PtrType(), strTy)
     }
 }
+
+pub {
+    // Shared overflow boundary helpers used by emitGenericCheckedGrow / emitGenericCloneKey
+    const GENERIC_MAX_GROW_CAP: i64 = 4611686018427387903
+    const GENERIC_INT64_MAX: i64 = 9223372036854775807
+
+    func genericMaxCapForElem(elemSz: i64) i64 {
+        let safeElem: i64 = if elemSz < 1 : 1 ? elemSz
+        GENERIC_INT64_MAX / safeElem
+    }
+
+    func genericGrowCapWouldOverflow(curCap: u64) bool {
+        curCap > u64(GENERIC_MAX_GROW_CAP)
+    }
+
+    func genericMulWouldOverflow(nCap: u64, elemSz: i64) bool {
+        nCap > u64(genericMaxCapForElem(elemSz))
+    }
+
+    func genericKeyLenWouldOverflow(iv: u64) bool {
+        iv >= u64(GENERIC_INT64_MAX)
+    }
+}

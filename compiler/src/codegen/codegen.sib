@@ -3408,13 +3408,14 @@ lv.sibeType = fSibe
         cg.emitBr(cg.curBB(), lpBB.name)
         fc.blocks.push(dnBB as *u8)
         fc.currentBB = dnBB
-        // Check iv + 1 overflow (iv == UINT64_MAX)
+        // Check iv + 1 overflow using shared codegen_types.GENERIC_INT64_MAX boundary
         kOvf := cg.newTemp()
-        kob := arena_list.newArenaBuf(cg.arena, 48)
+        kob := arena_list.newArenaBuf(cg.arena, 64)
         kob.appendStr(kOvf)
-        kob.appendStr(" = icmp eq i64 ")
+        kob.appendStr(" = icmp uge i64 ")
         kob.appendStr(iv)
-        kob.appendStr(", -1")
+        kob.appendStr(", ")
+        kob.appendI64(codegen_types.GENERIC_INT64_MAX)
         cg.pushInstr(cg.curBB(), kob.toString())
         kOvfBB := cg.newBasicBlock("map.klen.ovf")
         kOkBB := cg.newBasicBlock("map.klen.ok")
@@ -3460,13 +3461,14 @@ lv.sibeType = fSibe
 
     func emitGenericCheckedGrow(cg: *codegen_types.CodeGen, curCap: string, elemSz: i64, panicPrefix: string) string {
         let fc: *codegen_types.FunctionContext = cg.currentFunc as *codegen_types.FunctionContext
-        // Overflow check on curCap * 2 (must stay <= INT64_MAX / 2)
+        // Overflow check on curCap * 2 using shared codegen_types.GENERIC_MAX_GROW_CAP
         capOvf := cg.newTemp()
         cob := arena_list.newArenaBuf(cg.arena, 64)
         cob.appendStr(capOvf)
         cob.appendStr(" = icmp ugt i64 ")
         cob.appendStr(curCap)
-        cob.appendStr(", 4611686018427387903")
+        cob.appendStr(", ")
+        cob.appendI64(codegen_types.GENERIC_MAX_GROW_CAP)
         cg.pushInstr(cg.curBB(), cob.toString())
         capOvfBB := cg.newBasicBlock("gen.cap.ovf")
         capOkBB := cg.newBasicBlock("gen.cap.ok")
@@ -3498,9 +3500,8 @@ lv.sibeType = fSibe
         ncb.appendStr(", i64 8, i64 ")
         ncb.appendStr(dbl)
         cg.pushInstr(cg.curBB(), ncb.toString())
-        // Overflow check on nCap * elemSz (must stay <= INT64_MAX)
-        let safeElem: i64 = if elemSz < 1 : 1 ? elemSz
-        let maxCap: i64 = 9223372036854775807 / safeElem
+        // Overflow check on nCap * elemSz using shared codegen_types.genericMaxCapForElem
+        let maxCap: i64 = codegen_types.genericMaxCapForElem(elemSz)
         mulOvf := cg.newTemp()
         mob := arena_list.newArenaBuf(cg.arena, 80)
         mob.appendStr(mulOvf)
