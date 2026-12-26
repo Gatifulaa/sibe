@@ -1895,7 +1895,8 @@ impl Analyzer {
                             sOpt := a.scope.resolve(id.text)
                             if sOpt != null {
                                 let s: *null_own.Symbol = sOpt
-                                if s.kind == null_own.SYM_CONST && !s.isMut {
+                                let isPtrParam: bool = (s.kind == null_own.SYM_PARAM && s.resolvedType != null && (s.resolvedType as *types.Type).kind == types.KIND_POINTER)
+                                if !s.isMut && !isPtrParam {
                                     a.addDiag(arg.line, arg.col, "E0621", "ownership", arena_list.arenaConcat(a.arena, "cannot mutate immutable value '", arena_list.arenaConcat(a.arena, s.name, "'")), "value is declared as immutable", arena_list.arenaConcat(a.arena, "declare '", arena_list.arenaConcat(a.arena, s.name, "' with ':=' or 'let' instead of ':==' or 'const'")))
                                 }
                             }

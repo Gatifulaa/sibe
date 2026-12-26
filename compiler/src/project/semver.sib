@@ -359,10 +359,11 @@ pub {
         if !c.ok || c.items.len() == 0 {
             return false
         }
+        let vm: SemVer = v
         let i: usize = 0
         while i < c.items.len() {
             comp := c.items.get(i) as *Comparator
-            cmp := compareSemVer(&v, &comp.ver)
+            cmp := compareSemVer(&vm, &comp.ver)
             if comp.op == CMP_EQ && cmp != 0 { return false }
             if comp.op == CMP_GT && cmp <= 0 { return false }
             if comp.op == CMP_GTE && cmp < 0 { return false }
