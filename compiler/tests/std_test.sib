@@ -237,6 +237,86 @@ func test_std_nonexistent_file_and_dir_handles() {
 }
 
 @test
+func test_std_io_nul_bytes_and_read_bytes() {
+    dir := os.makeTempDir("sibe-io-nul-")
+    binPath := os.joinPath(dir, "payload.bin")
+
+    let raw: bytes.Bytes = bytes.newBytes()
+    raw.push(0)
+    raw.push('A')
+    raw.push('B')
+    raw.push(0)
+    raw.push('C')
+    raw.push('D')
+    raw.push('\n')
+    assertEq(raw.len(), usize(7))
+    assert(io.writeBytes(binPath, &raw), "writeBytes with NULs ok")
+
+    // Binary read preserves full payload and exact length
+    rb := io.readBytes(binPath)
+    assert(rb.ok && rb.errCode == io.ERR_NONE, "io.readBytes must succeed")
+    assertEq(rb.data.len(), usize(7))
+    assertEq(rb.data.at(0), u8(0))
+    assertEq(rb.data.at(1), u8('A'))
+    assertEq(rb.data.at(2), u8('B'))
+    assertEq(rb.data.at(3), u8(0))
+    assertEq(rb.data.at(4), u8('C'))
+    assertEq(rb.data.at(5), u8('D'))
+    assertEq(rb.data.at(6), u8('\n'))
+
+    // Text readFile must fail with ERR_INVALID instead of silently truncating
+    rf := io.readFile(binPath)
+    assert(!rf.ok && rf.errCode == io.ERR_INVALID, "io.readFile must reject interior NUL bytes")
+    assertEq(bytes.strLen(rf.text), usize(0))
+
+    // appendBytes preserves interior NUL bytes
+    let extra: bytes.Bytes = bytes.newBytes()
+    extra.push(0)
+    extra.push('Z')
+    assert(io.appendBytes(binPath, &extra), "appendBytes with NUL ok")
+    rb2 := io.readBytes(binPath)
+    assert(rb2.ok, "readBytes after appendBytes ok")
+    assertEq(rb2.data.len(), usize(9))
+    assertEq(rb2.data.at(7), u8(0))
+    assertEq(rb2.data.at(8), u8('Z'))
+
+    // readExactBytes succeeds while readExact and readLine reject NUL bytes
+    fd1 := __sys_open(binPath, 0, 0)
+    assert(fd1 >= 0, "open binPath for readExactBytes")
+    if fd1 >= 0 {
+        reb := io.readExactBytes(fd1, 6)
+        _ :== __sys_close(fd1)
+        assert(reb.ok && reb.data.len() == usize(6), "readExactBytes preserves NULs")
+        assertEq(reb.data.at(0), u8(0))
+        assertEq(reb.data.at(5), u8('D'))
+    }
+
+    fd2 := __sys_open(binPath, 0, 0)
+    assert(fd2 >= 0, "open binPath for readExact")
+    if fd2 >= 0 {
+        re := io.readExact(fd2, 6)
+        _ :== __sys_close(fd2)
+        assert(!re.ok && re.errCode == io.ERR_INVALID, "readExact must reject NUL bytes")
+    }
+
+    fd3 := __sys_open(binPath, 0, 0)
+    assert(fd3 >= 0, "open binPath for readLine")
+    if fd3 >= 0 {
+        rl := io.readLine(fd3)
+        _ :== __sys_close(fd3)
+        assert(!rl.ok && rl.errCode == io.ERR_INVALID, "readLine must reject NUL bytes")
+    }
+
+    // Valid UTF-8/ASCII text file still works through readFile
+    txtPath := os.joinPath(dir, "plain.txt")
+    assert(io.writeFile(txtPath, "hello sibe"), "writeFile plain text")
+    tf := io.readFile(txtPath)
+    assert(tf.ok && tf.text == "hello sibe", "readFile plain text ok")
+
+    assert(os.removeDirAll(dir), "cleanup io nul test dir")
+}
+
+@test
 func test_std_json_float_and_clone() {
     pr := json.parse("{\"ok\":true,\"n\":7,\"pi\":3.5}")
     assert(pr.ok && pr.value.kind == json.JSON_OBJECT, "json parse object")
@@ -266,6 +346,36 @@ func test_std_json_float_and_clone() {
     if piOrig != null {
         let s0: string = piOrig
         assertEq(s0, "3.5")
+    }
+}
+
+@test
+func test_std_json_rejects_u0000_in_values_and_keys() {
+    rStr := json.parse("\"AB\\u0000CD\"")
+    assert(!rStr.ok && bytes.strLen(rStr.error) > 0, "top-level string with \\u0000 must fail")
+
+    rOnly := json.parse("\"\\u0000\"")
+    assert(!rOnly.ok, "string with sole \\u0000 must fail")
+
+    rField := json.parse("{\"msg\":\"hi\\u0000there\"}")
+    assert(!rField.ok, "object field value with \\u0000 must fail")
+
+    rArr := json.parse("[\"ok\",\"bad\\u0000item\"]")
+    assert(!rArr.ok, "array string item with \\u0000 must fail")
+
+    rKey := json.parse("{\"k\\u00001\":10,\"k\\u00002\":20}")
+    assert(!rKey.ok && bytes.strLen(rKey.error) > 0, "object key with \\u0000 must fail instead of colliding")
+
+    // Non-NUL unicode escapes continue to parse cleanly
+    rValid := json.parse("{\"ctrl\":\"a\\u0001b\\u0041c\"}")
+    assert(rValid.ok, "non-NUL \\uXXXX escapes must succeed")
+    ctrlOpt := rValid.value.getStr("ctrl")
+    assert(ctrlOpt != null, "ctrl field present")
+    if ctrlOpt != null {
+        let cs: string = ctrlOpt
+        assertEq(bytes.strLen(cs), usize(5))
+        assertEq(bytes.strByteAt(cs, 1), u8(1))
+        assertEq(bytes.strByteAt(cs, 3), u8('A'))
     }
 }
 
@@ -409,4 +519,77 @@ func test_std_os_exec_large_stderr_and_stdin() {
     r2 := os.execInput(cmd2, args2, bigIn)
     assertEq(r2.exitCode, 0)
     assert(bytes.strLen(r2.stdout) >= usize(262144), "large stdin echoed completely")
+}
+
+@test
+func test_std_net_nul_bytes_and_read_bytes() {
+    lnOpt := net.listen("127.0.0.1", 0, 8)
+    assert(lnOpt != null, "tcp listen for nul test")
+    if lnOpt == null {
+        return
+    }
+    let ln: net.TcpListener = lnOpt
+    port := ln.localPort()
+
+    cliOpt := net.connect("127.0.0.1", port)
+    assert(cliOpt != null, "tcp connect for nul test")
+    if cliOpt == null {
+        ln.close()
+        return
+    }
+    let cli: net.TcpStream = cliOpt
+
+    srvOpt := ln.accept()
+    assert(srvOpt != null, "tcp accept for nul test")
+    if srvOpt == null {
+        cli.close()
+        ln.close()
+        return
+    }
+    let srv: net.TcpStream = srvOpt
+    _ :== srv.setTimeout(1000)
+    _ :== cli.setTimeout(1000)
+
+    let wire: bytes.Bytes = bytes.newBytes()
+    let wirePtr: *bytes.Bytes = &wire
+    wirePtr.push('X')
+    wirePtr.push(0)
+    wirePtr.push('Y')
+    wirePtr.push(0)
+    wirePtr.push('Z')
+    wirePtr.push(0)
+    assertEq(cli.writeBytes(wirePtr), isize(6))
+
+    // Binary readBytes preserves exact byte count and all NUL bytes
+    rb := srv.readBytes(64)
+    assert(rb.ok && !rb.eof, "srv.readBytes ok")
+    assertEq(rb.data.len(), usize(6))
+    assertEq(rb.data.at(0), u8('X'))
+    assertEq(rb.data.at(1), u8(0))
+    assertEq(rb.data.at(2), u8('Y'))
+    assertEq(rb.data.at(3), u8(0))
+    assertEq(rb.data.at(4), u8('Z'))
+    assertEq(rb.data.at(5), u8(0))
+
+    // Binary readInto appends exact bytes into destination buffer without truncation
+    assertEq(srv.writeBytes(wirePtr), isize(6))
+    let dst: bytes.Bytes = bytes.fromString("P:")
+    ri := cli.readInto(&dst, 64)
+    assert(ri.ok && !ri.eof && ri.count == usize(6), "cli.readInto ok")
+    assertEq(dst.len(), usize(8))
+    assertEq(dst.at(0), u8('P'))
+    assertEq(dst.at(1), u8(':'))
+    assertEq(dst.at(2), u8('X'))
+    assertEq(dst.at(3), u8(0))
+    assertEq(dst.at(7), u8(0))
+
+    // Text convenience read() must reject NUL bytes instead of truncating
+    assertEq(srv.writeBytes(wirePtr), isize(6))
+    rt := cli.read(64)
+    assert(!rt.ok && rt.errCode == 22, "cli.read must fail on interior NUL byte")
+    assertEq(bytes.strLen(rt.data), usize(0))
+
+    srv.close()
+    cli.close()
+    ln.close()
 }

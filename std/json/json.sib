@@ -569,6 +569,10 @@ impl JsonParser {
                         return ""
                     }
                     let cp: u32 = u1
+                    if cp == 0 {
+                        p.fail("NUL codepoint (\\u0000) is not supported in JSON string")
+                        return ""
+                    }
                     if cp >= 0xD800 && cp <= 0xDBFF {
                         if p.pos + 2 <= p.len && p.ptr[p.pos] == '\\' && p.ptr[p.pos + 1] == 'u' {
                             p.pos = p.pos + 2

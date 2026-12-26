@@ -78,6 +78,21 @@ func writeAll(fd: isize, data: *u8, total: usize) bool {
     true
 }
 
+func hasNulByte(p: *u8, n: usize) bool {
+    let i: usize = 0
+    while i < n {
+        if p[i] == 0 {
+            return true
+        }
+        i = i + 1
+    }
+    false
+}
+
+func emptyIoBytes() bytes.Bytes {
+    bytes.withCap(16)
+}
+
 func parseContentLengthLine(line: string) ?usize {
     lower := bytes.strToLower(line)
     if !bytes.strStartsWith(lower, "content-length:") {
@@ -106,6 +121,12 @@ pub {
         pub text: string
     }
 
+    struct IoBytesResult {
+        pub ok: bool,
+        pub errCode: i32,
+        pub data: bytes.Bytes
+    }
+
     func writeStdout(s: string) bool {
         slen := bytes.strLen(s)
         if slen == 0 {
@@ -130,59 +151,71 @@ pub {
         writeAll(1, buf.dataPtr(), n)
     }
 
-    func readStdin(maxBytes: usize) IoResult {
+    func readStdinBytes(maxBytes: usize) IoBytesResult {
         if maxBytes == 0 {
-            return IoResult{ok: true, errCode: ERR_NONE, text: ""}
+            return IoBytesResult{ok: true, errCode: ERR_NONE, data: emptyIoBytes()}
         }
         if maxBytes > MAX_STREAM_READ {
-            return IoResult{ok: false, errCode: ERR_INVALID, text: ""}
-        }
-        buf := __alloc(maxBytes + 1)
-        if __ptr_to_usize(buf) == 0 {
-            return IoResult{ok: false, errCode: ERR_NOMEM, text: ""}
+            return IoBytesResult{ok: false, errCode: ERR_INVALID, data: emptyIoBytes()}
         }
         if gStdinPtr != null && gStdinOff < gStdinLen {
             let bp: *u8 = gStdinPtr
             avail := gStdinLen - gStdinOff
             take := if avail < maxBytes : avail ? maxBytes
-            __memcpy(buf, __ptr_add(bp, gStdinOff), take)
+            let out: bytes.Bytes = bytes.withCap(take + 1)
+            out.appendRaw(__ptr_add(bp, gStdinOff), take)
             gStdinOff = gStdinOff + take
             if gStdinOff >= gStdinLen {
                 gStdinOff = 0
                 gStdinLen = 0
             }
-            buf[take] = '\0'
-            return IoResult{ok: true, errCode: ERR_NONE, text: __ptr_to_str(buf)}
+            return IoBytesResult{ok: true, errCode: ERR_NONE, data: out}
         }
-        n := __sys_read(0, buf, maxBytes)
+        scratch := __alloc(maxBytes)
+        if __ptr_to_usize(scratch) == 0 {
+            return IoBytesResult{ok: false, errCode: ERR_NOMEM, data: emptyIoBytes()}
+        }
+        n := __sys_read(0, scratch, maxBytes)
         if n < 0 {
-            return IoResult{ok: false, errCode: i32(0 - n), text: ""}
+            return IoBytesResult{ok: false, errCode: i32(0 - n), data: emptyIoBytes()}
         }
         if n == 0 {
-            return IoResult{ok: true, errCode: ERR_NONE, text: ""}
+            return IoBytesResult{ok: true, errCode: ERR_NONE, data: emptyIoBytes()}
         }
         un := usize(n)
-        buf[un] = '\0'
-        IoResult{ok: true, errCode: ERR_NONE, text: __ptr_to_str(buf)}
+        let out: bytes.Bytes = bytes.withCap(un + 1)
+        out.appendRaw(scratch, un)
+        IoBytesResult{ok: true, errCode: ERR_NONE, data: out}
     }
 
-    func readExact(fd: isize, count: usize) IoResult {
-        if count == 0 {
-            return IoResult{ok: true, errCode: ERR_NONE, text: ""}
+    func readStdin(maxBytes: usize) IoResult {
+        rb := readStdinBytes(maxBytes)
+        if !rb.ok {
+            return IoResult{ok: false, errCode: rb.errCode, text: ""}
         }
-        if count > MAX_STREAM_READ {
+        if hasNulByte(rb.data.dataPtr(), rb.data.len()) {
             return IoResult{ok: false, errCode: ERR_INVALID, text: ""}
         }
-        buf := __alloc(count + 1)
-        if __ptr_to_usize(buf) == 0 {
-            return IoResult{ok: false, errCode: ERR_NOMEM, text: ""}
+        IoResult{ok: true, errCode: ERR_NONE, text: rb.data.toString()}
+    }
+
+    func readExactBytes(fd: isize, count: usize) IoBytesResult {
+        if count == 0 {
+            return IoBytesResult{ok: true, errCode: ERR_NONE, data: emptyIoBytes()}
+        }
+        if count > MAX_STREAM_READ {
+            return IoBytesResult{ok: false, errCode: ERR_INVALID, data: emptyIoBytes()}
+        }
+        scratch := __alloc(count)
+        if __ptr_to_usize(scratch) == 0 {
+            return IoBytesResult{ok: false, errCode: ERR_NOMEM, data: emptyIoBytes()}
         }
         let total: usize = 0
         if fd == 0 && gStdinPtr != null && gStdinOff < gStdinLen {
             let bp: *u8 = gStdinPtr
             avail := gStdinLen - gStdinOff
             take := if avail < count : avail ? count
-            __memcpy(buf, __ptr_add(bp, gStdinOff), take)
+            __memcpy(scratch, __ptr_add(bp, gStdinOff), take)
             gStdinOff = gStdinOff + take
             if gStdinOff >= gStdinLen {
                 gStdinOff = 0
@@ -191,17 +224,29 @@ pub {
             total = take
         }
         while total < count {
-            n := __sys_read(fd, __ptr_add(buf, total), count - total)
+            n := __sys_read(fd, __ptr_add(scratch, total), count - total)
             if n < 0 {
-                return IoResult{ok: false, errCode: i32(0 - n), text: ""}
+                return IoBytesResult{ok: false, errCode: i32(0 - n), data: emptyIoBytes()}
             }
             if n == 0 {
-                return IoResult{ok: false, errCode: ERR_IO, text: ""}
+                return IoBytesResult{ok: false, errCode: ERR_IO, data: emptyIoBytes()}
             }
             total = total + usize(n)
         }
-        buf[count] = '\0'
-        IoResult{ok: true, errCode: ERR_NONE, text: __ptr_to_str(buf)}
+        let out: bytes.Bytes = bytes.withCap(count + 1)
+        out.appendRaw(scratch, count)
+        IoBytesResult{ok: true, errCode: ERR_NONE, data: out}
+    }
+
+    func readExact(fd: isize, count: usize) IoResult {
+        rb := readExactBytes(fd, count)
+        if !rb.ok {
+            return IoResult{ok: false, errCode: rb.errCode, text: ""}
+        }
+        if hasNulByte(rb.data.dataPtr(), rb.data.len()) {
+            return IoResult{ok: false, errCode: ERR_INVALID, text: ""}
+        }
+        IoResult{ok: true, errCode: ERR_NONE, text: rb.data.toString()}
     }
 
     func readLine(fd: isize) IoResult {
@@ -250,6 +295,9 @@ pub {
                 break
             }
             lineBuf.push(b)
+        }
+        if hasNulByte(lineBuf.dataPtr(), lineBuf.len()) {
+            return IoResult{ok: false, errCode: ERR_INVALID, text: ""}
         }
         raw := lineBuf.toString()
         rlen := bytes.strLen(raw)
@@ -322,6 +370,10 @@ pub {
                 continue
             }
 
+            if hasNulByte(lineBuf.dataPtr(), lineBuf.len()) {
+                return IoResult{ok: false, errCode: ERR_INVALID, text: ""}
+            }
+
             let rawLine: string = lineBuf.toString()
             llen := bytes.strLen(rawLine)
             let cleanLine: string = rawLine
@@ -373,10 +425,10 @@ pub {
         writeStdoutBytes(&frame)
     }
 
-    func readFile(path: string) IoResult {
+    func readBytes(path: string) IoBytesResult {
         fd := __sys_open(path, O_RDONLY, 0)
         if fd < 0 {
-            return IoResult{ok: false, errCode: i32(0 - fd), text: ""}
+            return IoBytesResult{ok: false, errCode: i32(0 - fd), data: emptyIoBytes()}
         }
 
         fsize := __sys_fsize(fd)
@@ -385,13 +437,13 @@ pub {
         scratch := __alloc(4096)
         if __ptr_to_usize(scratch) == 0 {
             __sys_close(fd)
-            return IoResult{ok: false, errCode: ERR_NOMEM, text: ""}
+            return IoBytesResult{ok: false, errCode: ERR_NOMEM, data: emptyIoBytes()}
         }
         while true {
             n := __sys_read(fd, scratch, 4096)
             if n < 0 {
                 __sys_close(fd)
-                return IoResult{ok: false, errCode: i32(0 - n), text: ""}
+                return IoBytesResult{ok: false, errCode: i32(0 - n), data: emptyIoBytes()}
             }
             if n == 0 {
                 break
@@ -400,7 +452,18 @@ pub {
         }
 
         __sys_close(fd)
-        IoResult{ok: true, errCode: ERR_NONE, text: buf.toString()}
+        IoBytesResult{ok: true, errCode: ERR_NONE, data: buf}
+    }
+
+    func readFile(path: string) IoResult {
+        rb := readBytes(path)
+        if !rb.ok {
+            return IoResult{ok: false, errCode: rb.errCode, text: ""}
+        }
+        if hasNulByte(rb.data.dataPtr(), rb.data.len()) {
+            return IoResult{ok: false, errCode: ERR_INVALID, text: ""}
+        }
+        IoResult{ok: true, errCode: ERR_NONE, text: rb.data.toString()}
     }
 
     func readLines(path: string) list.StrList {
