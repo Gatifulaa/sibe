@@ -389,7 +389,24 @@ jobs:
               export SIBE_STD="${GITHUB_WORKSPACE}/std"
               export LOCALAPPDATA="${LA2_WIN}"
               cd compiler
+              set +e
               "../stage1/sibe.exe" build . --verify-ir --no-cache -o "../stage2/sibe.exe"
+              RC=$?
+              set -e
+              if [ "$RC" -ne 0 ]; then
+                echo "=== stage1/sibe.exe exited $RC; capturing lldb backtrace ==="
+                if command -v lldb >/dev/null 2>&1; then
+                  timeout 120 lldb -b \
+                    -o "process launch -- build . --verify-ir --no-cache -o ../stage2/sibe.exe" \
+                    -o "bt all" \
+                    -o "disassemble -p -c 16" \
+                    -o "register read" \
+                    "../stage1/sibe.exe" || true
+                else
+                  echo "lldb not found in PATH"
+                fi
+                exit "$RC"
+              fi
             )
           else
             "${RUNNER_TEMP}/run-target.sh" << 'EOF'
