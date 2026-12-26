@@ -395,12 +395,15 @@ jobs:
               set -e
               if [ "$RC" -ne 0 ]; then
                 echo "=== stage1/sibe.exe exited $RC; capturing lldb backtrace ==="
+                echo "=== la2/sibe/objs count before lldb ==="
+                ls -la "${UNIX_TMP}/la2/sibe/objs" 2>&1 | head -n 50 || true
                 if command -v lldb >/dev/null 2>&1; then
                   timeout 120 lldb -b \
                     -o "process launch -- build . --verify-ir --no-cache -o ../stage2/sibe.exe" \
-                    -o "bt all" \
-                    -o "disassemble -p -c 16" \
-                    -o "register read" \
+                    -k "bt all" \
+                    -k "register read" \
+                    -k "image lookup -a \$pc" \
+                    -k "disassemble -p -c 16" \
                     "../stage1/sibe.exe" || true
                 else
                   echo "lldb not found in PATH"
