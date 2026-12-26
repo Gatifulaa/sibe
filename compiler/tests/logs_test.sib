@@ -1,0 +1,46 @@
+import {
+    std/atomic
+    std/logs
+    std/thread
+}
+
+@test
+func test_std_logs_levels_and_format() {
+    assertEq(logs.getLevel(), logs.LEVEL_INFO)
+    logs.setLevel(logs.LEVEL_DEBUG)
+    assertEq(logs.getLevel(), logs.LEVEL_DEBUG)
+    logs.debug("dbg-check={}", 1)
+    logs.info("info-check={} ok={}", 42, true)
+    logs.warn("warn-check={}", "hi")
+    logs.error("err-check={}", 99)
+    logs.setLevel(logs.LEVEL_OFF)
+    assertEq(logs.getLevel(), logs.LEVEL_OFF)
+    logs.error("must-not-print")
+    logs.setLevel(logs.LEVEL_INFO)
+    assertEq(logs.getLevel(), logs.LEVEL_INFO)
+}
+
+@test
+func test_std_logs_multithread_no_crash() {
+    total :== atomic.atomicI64(0)
+    logs.setLevel(logs.LEVEL_INFO)
+    let worker: func() i64 = func() i64 {
+        tid := thread.currentId()
+        let i: i32 = 0
+        while i < 20 {
+            logs.info("worker={} iter={}", tid, i)
+            _ :== total.add(1)
+            i = i + 1
+        }
+        0
+    }
+    let t1: thread.Thread = thread.spawn(worker)
+    let t2: thread.Thread = thread.spawn(worker)
+    let t3: thread.Thread = thread.spawn(worker)
+    let t4: thread.Thread = thread.spawn(worker)
+    assertEq(t1.join(), 0)
+    assertEq(t2.join(), 0)
+    assertEq(t3.join(), 0)
+    assertEq(t4.join(), 0)
+    assertEq(total.load(), 80)
+}

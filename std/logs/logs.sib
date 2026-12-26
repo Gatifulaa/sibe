@@ -1,0 +1,31 @@
+pub {
+    const LEVEL_DEBUG: i32 = 0
+    const LEVEL_INFO: i32 = 1
+    const LEVEL_WARN: i32 = 2
+    const LEVEL_ERROR: i32 = 3
+    const LEVEL_OFF: i32 = 4
+
+    func setLevel(level: i32) {
+        __log_set_level(level)
+    }
+
+    func getLevel() i32 {
+        __log_get_level()
+    }
+
+    func debug(msg: string) {
+        __log_write(LEVEL_DEBUG, msg)
+    }
+
+    func info(msg: string) {
+        __log_write(LEVEL_INFO, msg)
+    }
+
+    func warn(msg: string) {
+        __log_write(LEVEL_WARN, msg)
+    }
+
+    func error(msg: string) {
+        __log_write(LEVEL_ERROR, msg)
+    }
+}

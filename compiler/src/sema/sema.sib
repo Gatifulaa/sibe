@@ -1606,8 +1606,11 @@ impl Analyzer {
         else if name == "__sys_close" || name == "__sys_exec" || name == "__sys_exec_io" || name == "__sys_setenv" || name == "__sys_chdir" ||
            name == "__sys_mtime" || name == "__sys_mkdir" || name == "__sys_unlink" || name == "__sys_rmdir" || name == "__sys_rename" ||
            name == "__sys_getpid" || name == "__stdin_poll" || name == "__net_connect" || name == "__net_bind_listen" ||
-           name == "__net_close" || name == "__net_set_timeout" || name == "__net_resolve_ipv4" {
+           name == "__net_close" || name == "__net_set_timeout" || name == "__net_resolve_ipv4" || name == "__log_get_level" {
             ret = a.i32Type()
+        }
+        else if name == "__log_set_level" || name == "__log_write" {
+            ret = a.voidType()
         }
         else if name == "__clock_ms" || name == "__clock_ns" || name == "__net_socket" || name == "__net_accept" {
             ret = types.makePrimType(a.arena, types.KIND_INT, "i64", 64, true, false, false)
@@ -1982,6 +1985,15 @@ impl Analyzer {
                 pOpt := a.importedPkgs.get(obj.text)
                 if pOpt != null && a.scope.resolve(obj.text) == null {
                     pi := pOpt as *null_own.PackageInfo
+                    if pi.name == "logs" && (fnE.text == "debug" || fnE.text == "info" || fnE.text == "warn" || fnE.text == "error") {
+                        if args.len() > 0 {
+                            plan := a.analyzeFormatBuiltin(fnE.text, call.line, call.col, args)
+                            a.formatPlans.set(call as *u8, plan as *u8)
+                        } else {
+                            a.addDiag(call.line, call.col, "E0501", "call", "expected at least 1 format string argument", "missing format string", "")
+                        }
+                        return a.voidType()
+                    }
                     if !pi.hasDefinitions() {
                         let i: usize = 0
                         while i < args.len() {

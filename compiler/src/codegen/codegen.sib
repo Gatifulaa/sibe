@@ -1573,6 +1573,26 @@ pub {
             al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tI64), tI64) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_sleep_ms", al, "void", codegen_ops.tyVoid(cg.arena))
         }
+        if name == "__log_set_level" {
+            cg.sc.needWrite = true
+            al := arena_list.newArenaList(cg.arena, 2)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tI32), tI32) as *u8)
+            return codegen_ops.emitTypedCall(cg, "@__sibe_log_set_level", al, "void", codegen_ops.tyVoid(cg.arena))
+        }
+        if name == "__log_get_level" {
+            cg.sc.needWrite = true
+            return codegen_ops.emitTypedCall(cg, "@__sibe_log_get_level", arena_list.newArenaList(cg.arena, 1), "i32", tI32)
+        }
+        if name == "__log_write" {
+            cg.sc.needWrite = true
+            cg.sc.needStrLen = true
+            cg.sc.needMemcpy = true
+            cg.sc.needAlloc = true
+            al := arena_list.newArenaList(cg.arena, 2)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tI32), tI32) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, tStr), tStr) as *u8)
+            return codegen_ops.emitTypedCall(cg, "@__sibe_log_write", al, "void", codegen_ops.tyVoid(cg.arena))
+        }
         if name == "__net_socket" {
             cg.sc.needNet = true
             return codegen_ops.emitTypedCall(cg, "@__sibe_net_socket", arena_list.newArenaList(cg.arena, 1), "i64", tI64)
@@ -2628,6 +2648,41 @@ vb.appendStr("__")
                         pOpt := cg.importedPkgs.get(obj.text)
                         if pOpt != null {
                             pi := pOpt as *null_own.PackageInfo
+                            if pi.name == "logs" && (fnE.text == "debug" || fnE.text == "info" || fnE.text == "warn" || fnE.text == "error") {
+                                cg.sc.needWrite = true
+                                cg.sc.needStrLen = true
+                                cg.sc.needMemcpy = true
+                                cg.sc.needAlloc = true
+                                lvlStr := if fnE.text == "debug" : "0" ? if fnE.text == "info" : "1" ? if fnE.text == "warn" : "2" ? "3"
+                                fc := cg.currentFunc
+                                if fc != null {
+                                    let fctx: *codegen_types.FunctionContext = fc
+                                    tI32 := codegen_ops.tyI32(cg.arena)
+                                    curLvl := codegen_ops.emitTypedCall(cg, "@__sibe_log_get_level", arena_list.newArenaList(cg.arena, 1), "i32", tI32)
+                                    cmp := cg.newTemp()
+                                    cb := arena_list.newArenaBuf(cg.arena, 64)
+                                    cb.appendStr(cmp)
+                                    cb.appendStr(" = icmp sle i32 ")
+                                    cb.appendStr(curLvl.reg)
+                                    cb.appendStr(", ")
+                                    cb.appendStr(lvlStr)
+                                    cg.pushInstr(cg.curBB(), cb.toString())
+                                    doBB := cg.newBasicBlock("log.do")
+                                    endBB := cg.newBasicBlock("log.end")
+                                    cg.emitCondBr(cg.curBB(), cmp, doBB.name, endBB.name)
+                                    fctx.blocks.push(doBB as *u8)
+                                    fctx.currentBB = doBB
+                                    msgVal := generateFormatCall(cg, ce, rawArgs)
+                                    al := arena_list.newArenaList(cg.arena, 2)
+                                    al.push(codegen_types.newIRVal(cg.arena, lvlStr, "i32", tI32) as *u8)
+                                    al.push(msgVal as *u8)
+                                    _ := codegen_ops.emitTypedCall(cg, "@__sibe_log_write", al, "void", codegen_ops.tyVoid(cg.arena))
+                                    cg.emitBr(cg.curBB(), endBB.name)
+                                    fctx.blocks.push(endBB as *u8)
+                                    fctx.currentBB = endBB
+                                    return codegen_ops.voidIRVal(cg)
+                                }
+                            }
                             fnPtr := pi.funcs.get(fnE.text)
                             let fnOpt: ?*ast.FuncDecl = if fnPtr != null : fnPtr as *ast.FuncDecl ? null
                             return generateNamedFuncCall(cg, cg.mangleName(obj.text, fnE.text), obj.text, fnOpt, rawArgs)

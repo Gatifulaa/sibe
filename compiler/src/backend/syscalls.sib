@@ -378,6 +378,12 @@ pub impl SyscallGen {
         if g.needNet {
             syscalls_net.appendNetGlobals(b, g.target)
         }
+        b.appendLine("@__sibe_log_level = internal global i32 1, align 4")
+        b.appendLine("@__sibe_log_lock = internal global i64 0, align 8")
+        b.appendLine("@__sibe_log_p_dbg = internal constant [9 x i8] c\"[DEBUG] \\00\", align 1")
+        b.appendLine("@__sibe_log_p_inf = internal constant [8 x i8] c\"[INFO] \\00\", align 1")
+        b.appendLine("@__sibe_log_p_wrn = internal constant [8 x i8] c\"[WARN] \\00\", align 1")
+        b.appendLine("@__sibe_log_p_err = internal constant [9 x i8] c\"[ERROR] \\00\", align 1")
         b.toString()
     }
 
@@ -469,6 +475,11 @@ pub impl SyscallGen {
         if g.needNet {
             syscalls_net.appendNetProtos(t, p)
         }
+        t.appendLine("declare void @__sibe_log_set_level(i32)")
+        t.appendLine("declare i32 @__sibe_log_get_level()")
+        t.appendStr("declare void @__sibe_log_write(i32, ")
+        t.appendStr(p)
+        t.appendLine(")")
         if g.needThread {
             syscalls_thread.appendThreadProtos(t, p)
         }
@@ -3047,6 +3058,104 @@ pub impl SyscallGen {
         if g.needStdinPoll { b.appendStr(g.emitStdinPoll()) }
         if g.needNet { b.appendStr(syscalls_net.emitNetOps(g.arena, g.target, g.opaquePtrs, p, p32, p64)) }
         if g.needThread { b.appendStr(syscalls_thread.emitThreadOps(g.arena, g.target, g.opaquePtrs, p, p32, p64, pp)) }
+        if g.needWrite && g.needStrLen && g.needMemcpy && g.needAlloc {
+            lg := arena_list.newArenaBuf(g.arena, 2048)
+            lg.appendLine("define internal void @__sibe_log_set_level(i32 %lvl) nounwind {")
+            lg.appendLine("entry:")
+            lg.appendLine("  store atomic i32 %lvl, {P32} @__sibe_log_level seq_cst, align 4")
+            lg.appendLine("  ret void")
+            lg.appendLine("}")
+            lg.appendLine("")
+            lg.appendLine("define internal i32 @__sibe_log_get_level() nounwind {")
+            lg.appendLine("entry:")
+            lg.appendLine("  %lvl = load atomic i32, {P32} @__sibe_log_level seq_cst, align 4")
+            lg.appendLine("  ret i32 %lvl")
+            lg.appendLine("}")
+            lg.appendLine("")
+            lg.appendLine("define internal void @__sibe_log_write(i32 %lvl, {P} %msg) nounwind {")
+            lg.appendLine("entry:")
+            lg.appendLine("  %cur = load atomic i32, {P32} @__sibe_log_level seq_cst, align 4")
+            lg.appendLine("  %skip = icmp slt i32 %lvl, %cur")
+            lg.appendLine("  br i1 %skip, label %done, label %prep")
+            lg.appendLine("prep:")
+            lg.appendLine("  %is_dbg = icmp eq i32 %lvl, 0")
+            lg.appendLine("  %is_wrn = icmp eq i32 %lvl, 2")
+            lg.appendLine("  %is_err = icmp eq i32 %lvl, 3")
+            lg.appendLine("  %pf0 = getelementptr inbounds [9 x i8], ptr9 @__sibe_log_p_dbg, i32 0, i32 0")
+            lg.appendLine("  %pf1 = getelementptr inbounds [8 x i8], ptr8 @__sibe_log_p_inf, i32 0, i32 0")
+            lg.appendLine("  %pf2 = getelementptr inbounds [8 x i8], ptr8 @__sibe_log_p_wrn, i32 0, i32 0")
+            lg.appendLine("  %pf3 = getelementptr inbounds [9 x i8], ptr9 @__sibe_log_p_err, i32 0, i32 0")
+            lg.appendLine("  %p_a = select i1 %is_dbg, {P} %pf0, {P} %pf1")
+            lg.appendLine("  %l_a = select i1 %is_dbg, i64 8, i64 7")
+            lg.appendLine("  %p_b = select i1 %is_wrn, {P} %pf2, {P} %p_a")
+            lg.appendLine("  %l_b = select i1 %is_wrn, i64 7, i64 %l_a")
+            lg.appendLine("  %pfx = select i1 %is_err, {P} %pf3, {P} %p_b")
+            lg.appendLine("  %plen = select i1 %is_err, i64 8, i64 %l_b")
+            lg.appendLine("  %mlen = call i64 @__sibe_strlen({P} %msg)")
+            lg.appendLine("  %t1 = add i64 %plen, %mlen")
+            lg.appendLine("  %tot = add i64 %t1, 1")
+            lg.appendLine("  %stack_buf = alloca [4096 x i8], align 8")
+            lg.appendLine("  %use_heap = icmp ugt i64 %tot, 4096")
+            lg.appendLine("  br i1 %use_heap, label %alloc_h, label %use_s")
+            lg.appendLine("alloc_h:")
+            lg.appendLine("  %hbuf = call {P} @__sibe_alloc(i64 %tot)")
+            lg.appendLine("  %hnull = icmp eq {P} %hbuf, null")
+            lg.appendLine("  br i1 %hnull, label %done, label %fill")
+            lg.appendLine("use_s:")
+            lg.appendLine("  %sbuf = getelementptr inbounds [4096 x i8], ptr4096 %stack_buf, i32 0, i32 0")
+            lg.appendLine("  br label %fill")
+            lg.appendLine("fill:")
+            lg.appendLine("  %buf = phi {P} [ %hbuf, %alloc_h ], [ %sbuf, %use_s ]")
+            lg.appendLine("  call void @__sibe_memcpy({P} %buf, {P} %pfx, i64 %plen)")
+            lg.appendLine("  %has_m = icmp ugt i64 %mlen, 0")
+            lg.appendLine("  br i1 %has_m, label %cp_m, label %put_nl")
+            lg.appendLine("cp_m:")
+            lg.appendLine("  %mdst = getelementptr inbounds i8, {P} %buf, i64 %plen")
+            lg.appendLine("  call void @__sibe_memcpy({P} %mdst, {P} %msg, i64 %mlen)")
+            lg.appendLine("  br label %put_nl")
+            lg.appendLine("put_nl:")
+            lg.appendLine("  %nlp = getelementptr inbounds i8, {P} %buf, i64 %t1")
+            lg.appendLine("  store i8 10, {P} %nlp, align 1")
+            lg.appendLine("  br label %spin")
+            lg.appendLine("spin:")
+            lg.appendLine("  %cx = cmpxchg {P64} @__sibe_log_lock, i64 0, i64 1 acquire monotonic")
+            lg.appendLine("  %got = extractvalue { i64, i1 } %cx, 1")
+            lg.appendLine("  br i1 %got, label %do_wr, label %spin")
+            lg.appendLine("do_wr:")
+            lg.appendLine("  %ig_w = call i64 @__sibe_sys_write(i32 2, {P} %buf, i64 %tot)")
+            lg.appendLine("  store atomic i64 0, {P64} @__sibe_log_lock release, align 8")
+            lg.appendLine("  br label %done")
+            lg.appendLine("done:")
+            lg.appendLine("  ret void")
+            lg.appendLine("}")
+            lg.appendLine("")
+            lgRaw := lg.toString()
+            lgOut := arena_list.newArenaBuf(g.arena, 2048)
+            p8 := if g.opaquePtrs : "ptr" ? "[8 x i8]*"
+            p9 := if g.opaquePtrs : "ptr" ? "[9 x i8]*"
+            p4096 := if g.opaquePtrs : "ptr" ? "[4096 x i8]*"
+            syscalls_exec.appendSubst(lgOut, lgRaw, p, p32, p64, pp, "", "")
+            lgStr := lgOut.toString()
+            lgFinal := arena_list.newArenaBuf(g.arena, 2048)
+            nlg := bytes.strLen(lgStr)
+            let li: usize = 0
+            while li < nlg {
+                if li + 7 <= nlg && bytes.strSlice(lgStr, li, li + 7) == "ptr4096" {
+                    lgFinal.appendStr(p4096)
+                    li = li + 7
+                } else if li + 4 <= nlg && bytes.strSlice(lgStr, li, li + 4) == "ptr9" {
+                    lgFinal.appendStr(p9)
+                    li = li + 4
+                } else if li + 4 <= nlg && bytes.strSlice(lgStr, li, li + 4) == "ptr8" {
+                    lgFinal.appendStr(p8)
+                    li = li + 4
+                } else {
+                    lgFinal.push(bytes.strByteAt(lgStr, li))
+                    li = li + 1
+                }
+            }
+            b.appendStr(lgFinal.toString())
+        }
         b.toString()
     }
 
