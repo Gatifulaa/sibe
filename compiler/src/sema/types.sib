@@ -22,6 +22,8 @@ pub {
     const KIND_RANGE: i32 = 13
     const KIND_PACKAGE: i32 = 14
     const KIND_FUNC: i32 = 15
+    const KIND_FALLIBLE: i32 = 16
+    const KIND_ERROR: i32 = 17
 
     struct Type {
         pub kind: i32,
@@ -64,6 +66,12 @@ pub {
         let t: *Type = tOpt
         if t.kind == KIND_OPTIONAL {
             return arena_list.arenaConcat(a, "?", typeString(a, t.elem))
+        }
+        if t.kind == KIND_FALLIBLE {
+            return arena_list.arenaConcat(a, "!", typeString(a, t.elem))
+        }
+        if t.kind == KIND_ERROR {
+            return "Error"
         }
         if t.kind == KIND_POINTER {
             return arena_list.arenaConcat(a, "*", typeString(a, t.elem))
@@ -138,6 +146,32 @@ pub {
         t
     }
 
+    func wrapFallible(a: *mem.Arena, tOpt: ?*Type) *Type {
+        if tOpt == null {
+            return makePrimType(a, KIND_UNKNOWN, "unknown", 0, false, false, false)
+        }
+        let t: *Type = tOpt
+        if t.kind == KIND_FALLIBLE {
+            return t
+        }
+        makeCompositeType(a, KIND_FALLIBLE, arena_list.arenaConcat(a, "!", typeString(a, t)), "", t, 0)
+    }
+
+    func unwrapFallible(tOpt: ?*Type) ?*Type {
+        if tOpt == null {
+            return null
+        }
+        let t: *Type = tOpt
+        if t.kind == KIND_FALLIBLE {
+            return t.elem
+        }
+        t
+    }
+
+    func makeErrorType(a: *mem.Arena) *Type {
+        makePrimType(a, KIND_ERROR, "Error", 0, false, false, false)
+    }
+
     func makePtrType(a: *mem.Arena, elem: *Type) *Type {
         makeCompositeType(a, KIND_POINTER, arena_list.arenaConcat(a, "*", typeString(a, elem)), "", elem, 0)
     }
@@ -193,6 +227,8 @@ pub {
         if tOpt == null { return true }
         let t: *Type = tOpt
         if t.kind == KIND_OPTIONAL { return isCopyType(t.elem) }
+        if t.kind == KIND_FALLIBLE { return false }
+        if t.kind == KIND_ERROR { return false }
         if t.kind == KIND_STRUCT || t.kind == KIND_ENUM || t.kind == KIND_ARRAY { return false }
         true
     }
@@ -208,7 +244,7 @@ pub {
         if a.kind == KIND_FLOAT {
             return a.bits == b.bits
         }
-        if a.kind == KIND_OPTIONAL || a.kind == KIND_POINTER || a.kind == KIND_RANGE {
+        if a.kind == KIND_OPTIONAL || a.kind == KIND_FALLIBLE || a.kind == KIND_POINTER || a.kind == KIND_RANGE {
             return typesEqual(a.elem, b.elem)
         }
         if a.kind == KIND_ARRAY {
@@ -252,6 +288,13 @@ pub {
         if target.kind == KIND_OPTIONAL {
             if val.kind == KIND_NULL { return true }
             if val.kind == KIND_OPTIONAL {
+                return areTypesCompatible(target.elem, val.elem)
+            }
+            return areTypesCompatible(target.elem, val)
+        }
+        if target.kind == KIND_FALLIBLE {
+            if val.kind == KIND_ERROR { return true }
+            if val.kind == KIND_FALLIBLE {
                 return areTypesCompatible(target.elem, val.elem)
             }
             return areTypesCompatible(target.elem, val)

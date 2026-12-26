@@ -105,6 +105,13 @@ pub {
         pub nodeTypes: *arena_map.ArenaPtrMap,
         pub formatPlans: *arena_map.ArenaPtrMap,
         pub panicPlans: *arena_map.ArenaPtrMap,
+        pub pendingErrOk: string,
+        pub pendingErrCode: string,
+        pub pendingErrMsg: string,
+        pub pendingErrVar: string,
+        pub errNarrowVar: string,
+        pub errNarrowCode: string,
+        pub errNarrowMsg: string,
         pub sc: *syscalls.SyscallGen,
         pub currentFunc: ?*FunctionContext,
         pub globalVars: *arena_map.ArenaStrMap,
@@ -558,6 +565,10 @@ pub impl CodeGen {
             elem := cg.resolveSibeTypeInPkg(tn.elem, pkg)
             return types.wrapOptional(cg.arena, elem)
         }
+        if tn.kind == ast.TY_FALLIBLE {
+            elem := cg.resolveSibeTypeInPkg(tn.elem, pkg)
+            return types.wrapFallible(cg.arena, elem)
+        }
         if tn.kind == ast.TY_POINTER {
             elem := cg.resolveSibeTypeInPkg(tn.elem, pkg)
             return types.makePtrType(cg.arena, elem)
@@ -656,6 +667,27 @@ pub impl CodeGen {
             b.appendStr(t.name)
             return b.toString()
         }
+        if t.kind == types.KIND_ERROR {
+            b := arena_list.newArenaBuf(cg.arena, 24)
+            b.appendStr("{ i32, ")
+            b.appendStr(cg.i8PtrType())
+            b.appendStr(" }")
+            return b.toString()
+        }
+        if t.kind == types.KIND_FALLIBLE {
+            b := arena_list.newArenaBuf(cg.arena, 48)
+            b.appendStr("{ i1, i32, ")
+            b.appendStr(cg.i8PtrType())
+            if t.elem != null {
+                let el: *types.Type = t.elem
+                if el.kind != types.KIND_VOID {
+                    b.appendStr(", ")
+                    b.appendStr(cg.llvmTypeFromSibe(el))
+                }
+            }
+            b.appendStr(" }")
+            return b.toString()
+        }
         if t.kind == types.KIND_OPTIONAL {
             if isPointerBackedOptional(t) {
                 return cg.llvmTypeFromSibe(t.elem)
@@ -715,6 +747,28 @@ pub impl CodeGen {
             off := alignUp(1, ea)
             *alignOut = ea
             return alignUp(off + es, ea)
+        }
+        if t.kind == types.KIND_ERROR {
+            *alignOut = 8
+            return 16
+        }
+        if t.kind == types.KIND_FALLIBLE {
+            let off: i64 = 0
+            let maxA: i64 = 8
+            // { i1, i32, ptr [, T] }
+            off = alignUp(1, 4) + 4
+            off = alignUp(off, 8) + 8
+            if t.elem != null {
+                let el: *types.Type = t.elem
+                if el.kind != types.KIND_VOID {
+                    let ea: i64 = 1
+                    es := cg.sibeTypeSizeAndAlign(el, depth + 1, &ea)
+                    if ea > maxA { maxA = ea }
+                    off = alignUp(off, ea) + es
+                }
+            }
+            *alignOut = maxA
+            return alignUp(off, maxA)
         }
         if t.kind == types.KIND_STRUCT {
             pkg := if bytes.strLen(t.pkg) == 0 : cg.packageName ? t.pkg

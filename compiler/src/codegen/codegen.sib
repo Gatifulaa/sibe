@@ -2507,6 +2507,14 @@ vb.appendStr("__")
         if fa.left != null {
             let obj: *ast.ExprNode = fa.left
             if obj.kind == ast.EXPR_IDENT {
+                if bytes.strLen(cg.errNarrowVar) > 0 && obj.text == cg.errNarrowVar {
+                    if fa.text == "code" {
+                        return codegen_types.newIRVal(cg.arena, cg.errNarrowCode, "i32", codegen_ops.tyI32(cg.arena))
+                    }
+                    if fa.text == "msg" {
+                        return codegen_types.newIRVal(cg.arena, cg.errNarrowMsg, cg.i8PtrType(), codegen_ops.tyString(cg.arena))
+                    }
+                }
                 let isLocal: bool = false
                 if cg.currentFunc != null {
                     let fc: *codegen_types.FunctionContext = cg.currentFunc
@@ -2596,6 +2604,42 @@ vb.appendStr("__")
                 }
                 if nm == "format" {
                     return generateFormatCall(cg, ce, rawArgs)
+                }
+                if nm == "error" {
+                    let pTy: string = cg.i8PtrType()
+                    let errLLVM: string = arena_list.arenaConcat(cg.arena, arena_list.arenaConcat(cg.arena, "{ i32, ", pTy), " }")
+                    let codeReg: string = "1"
+                    let msgVal: *codegen_types.IRValue = codegen_types.newIRVal(cg.arena, "null", pTy, codegen_ops.tyString(cg.arena))
+                    if rawArgs.len() == 1 {
+                        msgVal = codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, codegen_ops.tyString(cg.arena)), codegen_ops.tyString(cg.arena))
+                    } else if rawArgs.len() >= 2 {
+                        cv := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, codegen_ops.tyI32(cg.arena)), codegen_ops.tyI32(cg.arena))
+                        codeReg = cv.reg
+                        msgVal = codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, codegen_ops.tyString(cg.arena)), codegen_ops.tyString(cg.arena))
+                    }
+                    r1 := cg.newTemp()
+                    b1 := arena_list.newArenaBuf(cg.arena, 96)
+                    b1.appendStr(r1)
+                    b1.appendStr(" = insertvalue ")
+                    b1.appendStr(errLLVM)
+                    b1.appendStr(" undef, i32 ")
+                    b1.appendStr(codeReg)
+                    b1.appendStr(", 0")
+                    cg.pushInstr(cg.curBB(), b1.toString())
+                    r2 := cg.newTemp()
+                    b2 := arena_list.newArenaBuf(cg.arena, 96)
+                    b2.appendStr(r2)
+                    b2.appendStr(" = insertvalue ")
+                    b2.appendStr(errLLVM)
+                    b2.appendStr(" ")
+                    b2.appendStr(r1)
+                    b2.appendStr(", ")
+                    b2.appendStr(pTy)
+                    b2.appendStr(" ")
+                    b2.appendStr(msgVal.reg)
+                    b2.appendStr(", 1")
+                    cg.pushInstr(cg.curBB(), b2.toString())
+                    return codegen_types.newIRVal(cg.arena, r2, errLLVM, types.makeErrorType(cg.arena))
                 }
                 if nm == "assert" {
                     return generateAssertCall(cg, ce, rawArgs)
@@ -3177,6 +3221,204 @@ lv.sibeType = fSibe
         codegen_types.newIRVal(cg.arena, res, phiLLVMType, phiSibeOpt)
     }
 
+    func emitWrapFallibleOk(cg: *codegen_types.CodeGen, val: *codegen_types.IRValue, retSibe: *types.Type, retLLVM: string) string {
+        let pTy: string = cg.i8PtrType()
+        emptyMsg := cg.emitStringGlobalLit("").reg
+        r0 := cg.newTemp()
+        b0 := arena_list.newArenaBuf(cg.arena, 96)
+        b0.appendStr(r0)
+        b0.appendStr(" = insertvalue ")
+        b0.appendStr(retLLVM)
+        b0.appendStr(" undef, i1 true, 0")
+        cg.pushInstr(cg.curBB(), b0.toString())
+        r1 := cg.newTemp()
+        b1 := arena_list.newArenaBuf(cg.arena, 96)
+        b1.appendStr(r1)
+        b1.appendStr(" = insertvalue ")
+        b1.appendStr(retLLVM)
+        b1.appendStr(" ")
+        b1.appendStr(r0)
+        b1.appendStr(", i32 0, 1")
+        cg.pushInstr(cg.curBB(), b1.toString())
+        r2 := cg.newTemp()
+        b2 := arena_list.newArenaBuf(cg.arena, 96)
+        b2.appendStr(r2)
+        b2.appendStr(" = insertvalue ")
+        b2.appendStr(retLLVM)
+        b2.appendStr(" ")
+        b2.appendStr(r1)
+        b2.appendStr(", ")
+        b2.appendStr(pTy)
+        b2.appendStr(" ")
+        b2.appendStr(emptyMsg)
+        b2.appendStr(", 2")
+        cg.pushInstr(cg.curBB(), b2.toString())
+        if retSibe.elem != null {
+            let el: *types.Type = retSibe.elem
+            if el.kind != types.KIND_VOID {
+                cv := codegen_ops.coerceValue(cg, val, el)
+                r3 := cg.newTemp()
+                b3 := arena_list.newArenaBuf(cg.arena, 128)
+                b3.appendStr(r3)
+                b3.appendStr(" = insertvalue ")
+                b3.appendStr(retLLVM)
+                b3.appendStr(" ")
+                b3.appendStr(r2)
+                b3.appendStr(", ")
+                b3.appendStr(cg.llvmTypeFromSibe(el))
+                b3.appendStr(" ")
+                b3.appendStr(cv.reg)
+                b3.appendStr(", 3")
+                cg.pushInstr(cg.curBB(), b3.toString())
+                return r3
+            }
+        }
+        r2
+    }
+
+    func emitWrapFallibleErr(cg: *codegen_types.CodeGen, codeReg: string, msgReg: string, retSibe: *types.Type, retLLVM: string) string {
+        let pTy: string = cg.i8PtrType()
+        r0 := cg.newTemp()
+        b0 := arena_list.newArenaBuf(cg.arena, 96)
+        b0.appendStr(r0)
+        b0.appendStr(" = insertvalue ")
+        b0.appendStr(retLLVM)
+        b0.appendStr(" undef, i1 false, 0")
+        cg.pushInstr(cg.curBB(), b0.toString())
+        r1 := cg.newTemp()
+        b1 := arena_list.newArenaBuf(cg.arena, 96)
+        b1.appendStr(r1)
+        b1.appendStr(" = insertvalue ")
+        b1.appendStr(retLLVM)
+        b1.appendStr(" ")
+        b1.appendStr(r0)
+        b1.appendStr(", i32 ")
+        b1.appendStr(codeReg)
+        b1.appendStr(", 1")
+        cg.pushInstr(cg.curBB(), b1.toString())
+        r2 := cg.newTemp()
+        b2 := arena_list.newArenaBuf(cg.arena, 96)
+        b2.appendStr(r2)
+        b2.appendStr(" = insertvalue ")
+        b2.appendStr(retLLVM)
+        b2.appendStr(" ")
+        b2.appendStr(r1)
+        b2.appendStr(", ")
+        b2.appendStr(pTy)
+        b2.appendStr(" ")
+        b2.appendStr(msgReg)
+        b2.appendStr(", 2")
+        cg.pushInstr(cg.curBB(), b2.toString())
+        if retSibe.elem != null {
+            let el: *types.Type = retSibe.elem
+            if el.kind != types.KIND_VOID {
+                elLLVM := cg.llvmTypeFromSibe(el)
+                r3 := cg.newTemp()
+                b3 := arena_list.newArenaBuf(cg.arena, 128)
+                b3.appendStr(r3)
+                b3.appendStr(" = insertvalue ")
+                b3.appendStr(retLLVM)
+                b3.appendStr(" ")
+                b3.appendStr(r2)
+                b3.appendStr(", ")
+                b3.appendStr(elLLVM)
+                b3.appendStr(" ")
+                b3.appendStr(cg.zeroValue(elLLVM))
+                b3.appendStr(", 3")
+                cg.pushInstr(cg.curBB(), b3.toString())
+                return r3
+            }
+        }
+        r2
+    }
+
+    func emitExtractFallible(cg: *codegen_types.CodeGen, val: *codegen_types.IRValue, varName: string) *codegen_types.IRValue {
+        if val.sibeType == null { return codegen_ops.voidIRVal(cg) }
+        let fTy: *types.Type = val.sibeType
+        let okReg: string = cg.newTemp()
+        let codeReg: string = cg.newTemp()
+        let msgReg: string = cg.newTemp()
+        b0 := arena_list.newArenaBuf(cg.arena, 96)
+        b0.appendStr(okReg)
+        b0.appendStr(" = extractvalue ")
+        b0.appendStr(val.llvmType)
+        b0.appendStr(" ")
+        b0.appendStr(val.reg)
+        b0.appendStr(", 0")
+        cg.pushInstr(cg.curBB(), b0.toString())
+        b1 := arena_list.newArenaBuf(cg.arena, 96)
+        b1.appendStr(codeReg)
+        b1.appendStr(" = extractvalue ")
+        b1.appendStr(val.llvmType)
+        b1.appendStr(" ")
+        b1.appendStr(val.reg)
+        b1.appendStr(", 1")
+        cg.pushInstr(cg.curBB(), b1.toString())
+        b2 := arena_list.newArenaBuf(cg.arena, 96)
+        b2.appendStr(msgReg)
+        b2.appendStr(" = extractvalue ")
+        b2.appendStr(val.llvmType)
+        b2.appendStr(" ")
+        b2.appendStr(val.reg)
+        b2.appendStr(", 2")
+        cg.pushInstr(cg.curBB(), b2.toString())
+        cg.pendingErrOk = okReg
+        cg.pendingErrCode = codeReg
+        cg.pendingErrMsg = msgReg
+        cg.pendingErrVar = varName
+        if fTy.elem != null {
+            let el: *types.Type = fTy.elem
+            if el.kind != types.KIND_VOID {
+                elLLVM := cg.llvmTypeFromSibe(el)
+                valReg := cg.newTemp()
+                b3 := arena_list.newArenaBuf(cg.arena, 96)
+                b3.appendStr(valReg)
+                b3.appendStr(" = extractvalue ")
+                b3.appendStr(val.llvmType)
+                b3.appendStr(" ")
+                b3.appendStr(val.reg)
+                b3.appendStr(", 3")
+                cg.pushInstr(cg.curBB(), b3.toString())
+                return codegen_types.newIRVal(cg.arena, valReg, elLLVM, el)
+            }
+        }
+        codegen_ops.voidIRVal(cg)
+    }
+
+    func flushPendingErrCodegen(cg: *codegen_types.CodeGen) {
+        if bytes.strLen(cg.pendingErrOk) == 0 { return }
+        okReg := cg.pendingErrOk
+        codeReg := cg.pendingErrCode
+        msgReg := cg.pendingErrMsg
+        cg.pendingErrOk = ""
+        cg.pendingErrCode = ""
+        cg.pendingErrMsg = ""
+        cg.pendingErrVar = ""
+        if cg.currentFunc == null || bytes.strLen(cg.curBB().terminator) > 0 { return }
+        let fc: *codegen_types.FunctionContext = cg.currentFunc
+        if fc.retSibeType == null { return }
+        let retSibe: *types.Type = fc.retSibeType
+        if retSibe.kind != types.KIND_FALLIBLE { return }
+        propBB := cg.newBasicBlock("err.prop")
+        contBB := cg.newBasicBlock("err.ok")
+        cg.emitCondBr(cg.curBB(), okReg, contBB.name, propBB.name)
+        fc.blocks.push(propBB as *u8)
+        fc.currentBB = propBB
+        wrapped := emitWrapFallibleErr(cg, codeReg, msgReg, retSibe, fc.retType)
+        cg.emitRet(cg.curBB(), wrapped, fc.retType)
+        fc.blocks.push(contBB as *u8)
+        fc.currentBB = contBB
+    }
+
+    func isCodegenErrCheckCond(condOpt: ?*ast.ExprNode, varName: string) bool {
+        if condOpt == null || bytes.strLen(varName) == 0 { return false }
+        let c: *ast.ExprNode = condOpt
+        if c.kind != ast.EXPR_INFIX || c.op != "==" || c.left == null || c.right == null { return false }
+        let l: *ast.ExprNode = c.left
+        let r: *ast.ExprNode = c.right
+        l.kind == ast.EXPR_IDENT && l.text == varName && r.kind == ast.EXPR_IDENT && r.text == "error"
+    }
+
     func generateBlockStmt(cg: *codegen_types.CodeGen, blkOpt: ?*ast.StmtNode) {
         if blkOpt == null { return }
         let blk: *ast.StmtNode = blkOpt
@@ -3185,8 +3427,19 @@ lv.sibeType = fSibe
         let i: usize = 0
         while i < sl.len() {
             if bytes.strLen(cg.curBB().terminator) > 0 { break }
-            generateStatement(cg, sl.get(i) as *ast.StmtNode)
+            st := sl.get(i) as *ast.StmtNode
+            if bytes.strLen(cg.pendingErrOk) > 0 {
+                let matchesCheck: bool = (st.kind == ast.STMT_IF && isCodegenErrCheckCond(st.cond, cg.pendingErrVar))
+                if !matchesCheck {
+                    flushPendingErrCodegen(cg)
+                }
+            }
+            if bytes.strLen(cg.curBB().terminator) > 0 { break }
+            generateStatement(cg, st)
             i = i + 1
+        }
+        if bytes.strLen(cg.pendingErrOk) > 0 {
+            flushPendingErrCodegen(cg)
         }
     }
 
@@ -3231,14 +3484,26 @@ lv.sibeType = fSibe
             return
         }
         if st.kind == ast.STMT_EXPR {
-            _ := generateExpression(cg, st.expr)
+            ev := generateExpression(cg, st.expr)
+            if ev.sibeType != null {
+                let et: *types.Type = ev.sibeType
+                if et.kind == types.KIND_FALLIBLE {
+                    _ := emitExtractFallible(cg, ev, "")
+                }
+            }
         }
     }
 
     func generateLetStmt(cg: *codegen_types.CodeGen, st: *ast.StmtNode) {
         if st.name == "_" {
             if st.expr != null {
-                _ := generateExpression(cg, st.expr)
+                dv := generateExpression(cg, st.expr)
+                if dv.sibeType != null {
+                    let dt: *types.Type = dv.sibeType
+                    if dt.kind == types.KIND_FALLIBLE {
+                        _ := emitExtractFallible(cg, dv, "")
+                    }
+                }
             }
             return
         }
@@ -3276,8 +3541,17 @@ lv.sibeType = fSibe
                 } else if ex.kind == ast.EXPR_ARRAY && varSibe.kind == types.KIND_ARRAY {
                     generateArrayLiteralInto(cg, ex, alloca, varSibe)
                 } else {
-                    val := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ex, varSibe), varSibe)
-                    cg.emitStore(cg.curBB(), val.reg, alloca, varLLVM)
+                    let rawVal: *codegen_types.IRValue = generateExpressionWithTarget(cg, ex, varSibe)
+                    if rawVal.sibeType != null {
+                        let rvt: *types.Type = rawVal.sibeType
+                        if rvt.kind == types.KIND_FALLIBLE {
+                            rawVal = emitExtractFallible(cg, rawVal, st.name)
+                        }
+                    }
+                    if varLLVM != "void" {
+                        val := codegen_ops.coerceValue(cg, rawVal, varSibe)
+                        cg.emitStore(cg.curBB(), val.reg, alloca, varLLVM)
+                    }
                 }
             }
             lv := arena_list.arenaAllocZeroed(cg.arena, sizeof(codegen_types.LocalVar)) as *codegen_types.LocalVar
@@ -3290,7 +3564,14 @@ lv.isMut = true
             return
         }
         if st.expr != null {
-            val := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, st.expr, varSibe), varSibe)
+            let rawVal: *codegen_types.IRValue = generateExpressionWithTarget(cg, st.expr, varSibe)
+            if rawVal.sibeType != null {
+                let rvt: *types.Type = rawVal.sibeType
+                if rvt.kind == types.KIND_FALLIBLE {
+                    rawVal = emitExtractFallible(cg, rawVal, st.name)
+                }
+            }
+            val := if varLLVM == "void" : rawVal ? codegen_ops.coerceValue(cg, rawVal, varSibe)
             lv := arena_list.arenaAllocZeroed(cg.arena, sizeof(codegen_types.LocalVar)) as *codegen_types.LocalVar
             lv.name = st.name
 lv.llvmType = varLLVM
@@ -3325,6 +3606,54 @@ lv.isMut = false
     func generateReturnStmt(cg: *codegen_types.CodeGen, st: *ast.StmtNode) {
         if cg.currentFunc == null { return }
         let fc: *codegen_types.FunctionContext = cg.currentFunc
+        let retIsFallible: bool = false
+        if fc.retSibeType != null {
+            let rst: *types.Type = fc.retSibeType
+            if rst.kind == types.KIND_FALLIBLE { retIsFallible = true }
+        }
+        if retIsFallible {
+            let retSibe: *types.Type = fc.retSibeType
+            if st.expr != null {
+                val := generateExpressionWithTarget(cg, st.expr, retSibe)
+                if bytes.strLen(cg.curBB().terminator) > 0 { return }
+                if val.sibeType != null {
+                    let vt: *types.Type = val.sibeType
+                    if vt.kind == types.KIND_ERROR {
+                        cReg := cg.newTemp()
+                        mReg := cg.newTemp()
+                        bc := arena_list.newArenaBuf(cg.arena, 96)
+                        bc.appendStr(cReg)
+                        bc.appendStr(" = extractvalue ")
+                        bc.appendStr(val.llvmType)
+                        bc.appendStr(" ")
+                        bc.appendStr(val.reg)
+                        bc.appendStr(", 0")
+                        cg.pushInstr(cg.curBB(), bc.toString())
+                        bm := arena_list.newArenaBuf(cg.arena, 96)
+                        bm.appendStr(mReg)
+                        bm.appendStr(" = extractvalue ")
+                        bm.appendStr(val.llvmType)
+                        bm.appendStr(" ")
+                        bm.appendStr(val.reg)
+                        bm.appendStr(", 1")
+                        cg.pushInstr(cg.curBB(), bm.toString())
+                        wrapped := emitWrapFallibleErr(cg, cReg, mReg, retSibe, fc.retType)
+                        cg.emitRet(cg.curBB(), wrapped, fc.retType)
+                        return
+                    }
+                    if vt.kind == types.KIND_FALLIBLE {
+                        cg.emitRet(cg.curBB(), val.reg, fc.retType)
+                        return
+                    }
+                }
+                wrappedOk := emitWrapFallibleOk(cg, val, retSibe, fc.retType)
+                cg.emitRet(cg.curBB(), wrappedOk, fc.retType)
+                return
+            }
+            wrappedVoid := emitWrapFallibleOk(cg, codegen_ops.voidIRVal(cg), retSibe, fc.retType)
+            cg.emitRet(cg.curBB(), wrappedVoid, fc.retType)
+            return
+        }
         if st.expr != null {
             val := generateExpressionWithTarget(cg, st.expr, fc.retSibeType)
             if bytes.strLen(cg.curBB().terminator) > 0 { return }
@@ -3340,6 +3669,41 @@ lv.isMut = false
     }
 
     func generateIfStmt(cg: *codegen_types.CodeGen, st: *ast.StmtNode) {
+        if bytes.strLen(cg.pendingErrOk) > 0 && isCodegenErrCheckCond(st.cond, cg.pendingErrVar) {
+            okReg := cg.pendingErrOk
+            codeReg := cg.pendingErrCode
+            msgReg := cg.pendingErrMsg
+            vName := cg.pendingErrVar
+            cg.pendingErrOk = ""
+            cg.pendingErrCode = ""
+            cg.pendingErrMsg = ""
+            cg.pendingErrVar = ""
+            errBB := cg.newBasicBlock("err.then")
+            afterBB := cg.newBasicBlock("err.after")
+            cg.emitCondBr(cg.curBB(), okReg, afterBB.name, errBB.name)
+            if cg.currentFunc == null { return }
+            let fc: *codegen_types.FunctionContext = cg.currentFunc
+            fc.currentBB = errBB
+            fc.blocks.push(errBB as *u8)
+            fc.pushScope()
+            prevNV := cg.errNarrowVar
+            prevNC := cg.errNarrowCode
+            prevNM := cg.errNarrowMsg
+            cg.errNarrowVar = vName
+            cg.errNarrowCode = codeReg
+            cg.errNarrowMsg = msgReg
+            generateStatement(cg, st.body)
+            cg.errNarrowVar = prevNV
+            cg.errNarrowCode = prevNC
+            cg.errNarrowMsg = prevNM
+            fc.popScope()
+            if bytes.strLen(cg.curBB().terminator) == 0 {
+                cg.emitBr(cg.curBB(), afterBB.name)
+            }
+            fc.currentBB = afterBB
+            fc.blocks.push(afterBB as *u8)
+            return
+        }
         condVal := codegen_ops.toBool(cg, generateExpression(cg, st.cond))
         thenBB := cg.newBasicBlock("if.then")
         elseBB := cg.newBasicBlock("if.else")
@@ -3381,12 +3745,22 @@ lv.isMut = false
         while i < sl.len() {
             if bytes.strLen(cg.curBB().terminator) > 0 { break }
             st := sl.get(i) as *ast.StmtNode
+            if bytes.strLen(cg.pendingErrOk) > 0 {
+                let matchesCheck: bool = (st.kind == ast.STMT_IF && isCodegenErrCheckCond(st.cond, cg.pendingErrVar))
+                if !matchesCheck {
+                    flushPendingErrCodegen(cg)
+                }
+            }
+            if bytes.strLen(cg.curBB().terminator) > 0 { break }
             if isTailReturn && i + 1 == sl.len() {
                 generateTailStmt(cg, st, retType, retSibeOpt)
             } else {
                 generateStatement(cg, st)
             }
             i = i + 1
+        }
+        if bytes.strLen(cg.pendingErrOk) > 0 {
+            flushPendingErrCodegen(cg)
         }
     }
 

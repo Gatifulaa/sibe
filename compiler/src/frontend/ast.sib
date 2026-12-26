@@ -10,6 +10,7 @@ pub {
     const TY_POINTER: i32 = 3
     const TY_ARRAY: i32 = 4
     const TY_FUNC: i32 = 5
+    const TY_FALLIBLE: i32 = 6
 
     // Expression kinds
     const EXPR_IDENT: i32 = 1

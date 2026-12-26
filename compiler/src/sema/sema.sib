@@ -47,7 +47,17 @@ pub {
         pub curImplStruct: string,
         pub fnScopeDepth: i32,
         pub loopDepth: i32,
-        pub closureStack: *arena_list.ArenaList
+        pub closureStack: *arena_list.ArenaList,
+        pub pendingErrSym: ?*null_own.Symbol,
+        pub pendingErrType: ?*types.Type,
+        pub pendingErrRawType: ?*types.Type,
+        pub pendingErrLine: usize,
+        pub pendingErrCol: usize,
+        pub pendingErrIsDiscard: bool,
+        pub pendingErrStmt: ?*ast.StmtNode,
+        pub autoPropStmts: *arena_map.ArenaPtrMap,
+        pub errCheckIfs: *arena_map.ArenaPtrMap,
+        pub errNarrowSym: ?*null_own.Symbol
     }
 
     func mangleName(arena: *mem.Arena, pkg: string, name: string) string {
@@ -92,6 +102,8 @@ pub {
         an.own = null_own.newOwnershipTracker(a)
         an.nullEnv = null_own.newNullEnv(a)
         an.closureStack = arena_list.newArenaList(a, 4)
+        an.autoPropStmts = arena_map.newArenaPtrMap(a, 16)
+        an.errCheckIfs = arena_map.newArenaPtrMap(a, 16)
         an
     }
 }
@@ -388,6 +400,16 @@ impl Analyzer {
                 return elt
             }
             return types.wrapOptional(a.arena, elt)
+        }
+        if tn.kind == ast.TY_FALLIBLE {
+            el := a.resolveAstTypeOpt(tn.elem, pkg)
+            if el == null { return null }
+            let elt: *types.Type = el
+            if elt.kind == types.KIND_FALLIBLE {
+                a.addDiag(tn.line, tn.col, "E0613", "type", "nested fallible type '!!T' is not allowed", "nested '!' is redundant", "")
+                return elt
+            }
+            return types.wrapFallible(a.arena, elt)
         }
         if tn.kind == ast.TY_POINTER {
             el := a.resolveAstTypeOpt(tn.elem, pkg)
@@ -1861,6 +1883,39 @@ impl Analyzer {
                 }
                 return a.strType()
             }
+            if nm == "error" {
+                if args.len() == 1 {
+                    mTy := a.analyzeExpr(args.get(0) as *ast.ExprNode, true)
+                    if mTy.kind != types.KIND_UNKNOWN && mTy.kind != types.KIND_STRING {
+                        a.addDiag(call.line, call.col, "E0202", "type", "error message must be 'string'", "expected 'string'", "")
+                    }
+                } else if args.len() == 2 {
+                    cTy := a.analyzeExpr(args.get(0) as *ast.ExprNode, true)
+                    mTy := a.analyzeExpr(args.get(1) as *ast.ExprNode, true)
+                    if cTy.kind != types.KIND_UNKNOWN && cTy.kind != types.KIND_INT {
+                        a.addDiag(call.line, call.col, "E0202", "type", "error code must be integer", "expected 'i32'", "")
+                    }
+                    if mTy.kind != types.KIND_UNKNOWN && mTy.kind != types.KIND_STRING {
+                        a.addDiag(call.line, call.col, "E0202", "type", "error message must be 'string'", "expected 'string'", "")
+                    }
+                } else {
+                    a.addDiag(call.line, call.col, "E0501", "call", "error expects 1 or 2 arguments", "wrong argument count", "use error(\"msg\") or error(code, \"msg\")")
+                    let ai: usize = 0
+                    while ai < args.len() {
+                        _ := a.analyzeExpr(args.get(ai) as *ast.ExprNode, true)
+                        ai = ai + 1
+                    }
+                }
+                let inFallible: bool = false
+                if a.curRetType != null {
+                    let rt: *types.Type = a.curRetType
+                    if rt.kind == types.KIND_FALLIBLE { inFallible = true }
+                }
+                if !inFallible {
+                    a.addDiag(call.line, call.col, "E0614", "error-safety", "cannot construct error outside a '!T' function", "function does not return '!T'", "change return type to '!T'")
+                }
+                return types.makeErrorType(a.arena)
+            }
             if nm == "box" {
                 if args.len() != 1 {
                     a.addDiag(call.line, call.col, "E0501", "call", "box expects 1 argument", "argument count mismatch", "use box(value)")
@@ -2171,6 +2226,21 @@ impl Analyzer {
         if stType.kind == types.KIND_POINTER && stType.elem != null {
             let el: *types.Type = stType.elem
             stType = el
+        }
+        if stType.kind == types.KIND_ERROR {
+            if fa.text == "code" { return a.i32Type() }
+            if fa.text == "msg" { return a.strType() }
+            a.addDiag(fa.line, fa.col, "E0112", "field", arena_list.arenaConcat(a.arena, "Error has no field ", fa.text), "expected 'code' or 'msg'", "")
+            return a.unknownType()
+        }
+        if a.errNarrowSym != null && obj.kind == ast.EXPR_IDENT {
+            let es: *null_own.Symbol = a.errNarrowSym
+            if obj.text == es.name {
+                if fa.text == "code" { return a.i32Type() }
+                if fa.text == "msg" { return a.strType() }
+                a.addDiag(fa.line, fa.col, "E0112", "field", arena_list.arenaConcat(a.arena, "Error has no field ", fa.text), "expected 'code' or 'msg'", "")
+                return a.unknownType()
+            }
         }
         if stType.kind != types.KIND_STRUCT {
             a.addDiag(fa.line, fa.col, "E0112", "field", arena_list.arenaConcat(a.arena, "cannot access field on non-struct: ", fa.text), "not struct", "")
@@ -2534,7 +2604,11 @@ impl Analyzer {
         if declTypeOpt != null && valTypeOpt != null {
             let dt: *types.Type = declTypeOpt
             let vt: *types.Type = valTypeOpt
-            if !types.areTypesCompatible(dt, vt) {
+            if vt.kind == types.KIND_FALLIBLE && dt.kind != types.KIND_FALLIBLE {
+                if !types.areTypesCompatible(dt, vt.elem) {
+                    a.addDiag(st.line, st.col, "E0202", "type", arena_list.arenaConcat(a.arena, "type mismatch in declaration of ", st.name), "type mismatch", "")
+                }
+            } else if !types.areTypesCompatible(dt, vt) {
                 if vt.kind == types.KIND_OPTIONAL && dt.kind != types.KIND_OPTIONAL {
                     a.addDiag(st.line, st.col, "E0301", "null-safety", arena_list.arenaConcat(a.arena, "cannot initialize non-optional with nullable ", st.name), "null check required", "")
                 } else if vt.kind == types.KIND_NULL && dt.kind != types.KIND_OPTIONAL {
@@ -2553,12 +2627,27 @@ impl Analyzer {
             if vt.kind == types.KIND_NULL {
                 a.addDiag(st.line, st.col, "E0304", "null-safety", arena_list.arenaConcat(a.arena, "cannot infer type from null for ", st.name), "ambiguous null", "add explicit '?T' annotation")
                 declTypeOpt = a.unknownType()
+            } else if vt.kind == types.KIND_FALLIBLE && vt.elem != null {
+                let elt: *types.Type = vt.elem
+                declTypeOpt = elt
             } else {
                 declTypeOpt = vt
             }
         }
 
         if isDiscard {
+            if valTypeOpt != null {
+                let vt: *types.Type = valTypeOpt
+                if vt.kind == types.KIND_FALLIBLE {
+                    a.pendingErrSym = null
+                    a.pendingErrType = vt.elem
+                    a.pendingErrRawType = vt
+                    a.pendingErrLine = st.line
+                    a.pendingErrCol = st.col
+                    a.pendingErrIsDiscard = true
+                    a.pendingErrStmt = st
+                }
+            }
             return
         }
 
@@ -2590,6 +2679,18 @@ impl Analyzer {
                 }
             }
             a.nullEnv.set(null_own.symKey(a.arena, sym), sym, nState)
+        }
+        if valTypeOpt != null {
+            let vt: *types.Type = valTypeOpt
+            if vt.kind == types.KIND_FALLIBLE {
+                a.pendingErrSym = sym
+                a.pendingErrType = vt.elem
+                a.pendingErrRawType = vt
+                a.pendingErrLine = st.line
+                a.pendingErrCol = st.col
+                a.pendingErrIsDiscard = false
+                a.pendingErrStmt = st
+            }
         }
     }
 
@@ -2758,9 +2859,80 @@ impl Analyzer {
         if st.kind == ast.STMT_EXPR {
             a.warnSemi(st.hasSemi, st.semiLine, st.semiCol)
             et := a.analyzeExpr(st.expr, true)
+            if et.kind == types.KIND_FALLIBLE {
+                a.pendingErrSym = null
+                a.pendingErrType = et.elem
+                a.pendingErrRawType = et
+                a.pendingErrLine = st.line
+                a.pendingErrCol = st.col
+                a.pendingErrIsDiscard = true
+                a.pendingErrStmt = st
+            }
             return et.kind == types.KIND_NEVER
         }
         false
+    }
+
+    func errorCheckIdent(a: *Analyzer, condOpt: ?*ast.ExprNode) ?string {
+        if condOpt == null { return null }
+        let c: *ast.ExprNode = condOpt
+        if c.kind != ast.EXPR_INFIX || c.op != "==" { return null }
+        if c.left == null || c.right == null { return null }
+        let l: *ast.ExprNode = c.left
+        let r: *ast.ExprNode = c.right
+        if l.kind == ast.EXPR_IDENT && r.kind == ast.EXPR_IDENT && r.text == "error" {
+            return l.text
+        }
+        null
+    }
+
+    func stmtAssignsIdent(a: *Analyzer, stOpt: ?*ast.StmtNode, name: string) bool {
+        if stOpt == null { return false }
+        let st: *ast.StmtNode = stOpt
+        if st.kind == ast.STMT_ASSIGN && st.target != null {
+            let t: *ast.ExprNode = st.target
+            if t.kind == ast.EXPR_IDENT && t.text == name { return true }
+        }
+        if st.kind == ast.STMT_BLOCK && st.stmts != null {
+            sl := st.stmts as *arena_list.ArenaList
+            let i: usize = 0
+            while i < sl.len() {
+                if a.stmtAssignsIdent(sl.get(i) as *ast.StmtNode, name) { return true }
+                i = i + 1
+            }
+        }
+        false
+    }
+
+    func flushPendingErr(a: *Analyzer) {
+        if a.pendingErrStmt == null { return }
+        let pStmt: *ast.StmtNode = a.pendingErrStmt
+        let rawTyOpt: ?*types.Type = a.pendingErrRawType
+        let pLine: usize = a.pendingErrLine
+        let pCol: usize = a.pendingErrCol
+        let isDisc: bool = a.pendingErrIsDiscard
+        a.pendingErrSym = null
+        a.pendingErrType = null
+        a.pendingErrRawType = null
+        a.pendingErrIsDiscard = false
+        a.pendingErrStmt = null
+
+        let canProp: bool = false
+        if a.curRetType != null {
+            let rt: *types.Type = a.curRetType
+            if rt.kind == types.KIND_FALLIBLE { canProp = true }
+        }
+        if canProp {
+            if rawTyOpt != null {
+                a.autoPropStmts.set(pStmt as *u8, rawTyOpt as *u8)
+            }
+            return
+        }
+        if isDisc {
+            a.addDiag(pLine, pCol, "E0612", "error-safety", "cannot discard fallible result in a function that does not return '!T'", "unhandled error", "bind to a variable and check 'if x == error'")
+        } else {
+            a.addDiag(pLine, pCol, "E0612", "error-safety", "fallible result must be checked immediately with 'if x == error'", "unhandled error", "add 'if x == error : ...' right after the call")
+        }
     }
 
     func analyzeBlock(a: *Analyzer, blkOpt: ?*ast.StmtNode, createScope: bool) bool {
@@ -2776,12 +2948,28 @@ impl Analyzer {
             sl := blk.stmts as *arena_list.ArenaList
             let i: usize = 0
             while i < sl.len() {
-                if a.analyzeStmtFlow(sl.get(i) as *ast.StmtNode) {
+                st := sl.get(i) as *ast.StmtNode
+                if a.pendingErrStmt != null {
+                    let isMatchCheck: bool = false
+                    if st.kind == ast.STMT_IF && !a.pendingErrIsDiscard && a.pendingErrSym != null {
+                        let ps: *null_own.Symbol = a.pendingErrSym
+                        errVar := a.errorCheckIdent(st.cond)
+                        if errVar != null {
+                            let ev: string = errVar
+                            if ev == ps.name { isMatchCheck = true }
+                        }
+                    }
+                    if !isMatchCheck {
+                        a.flushPendingErr()
+                    }
+                }
+                if a.analyzeStmtFlow(st) {
                     terminated = true
                 }
                 i = i + 1
             }
         }
+        a.flushPendingErr()
         if createScope {
             a.own.exitScope()
             a.scope = prevScope
@@ -2790,6 +2978,45 @@ impl Analyzer {
     }
 
     func analyzeIfStmt(a: *Analyzer, st: *ast.StmtNode) bool {
+        errVarOpt := a.errorCheckIdent(st.cond)
+        if errVarOpt != null {
+            let errVar: string = errVarOpt
+            if a.pendingErrSym == null || a.pendingErrIsDiscard {
+                a.addDiag(st.line, st.col, "E0610", "error-safety", arena_list.arenaConcat(a.arena, "error check 'if ", arena_list.arenaConcat(a.arena, errVar, " == error' must immediately follow a fallible call")), "misplaced error check", "")
+                _ := a.analyzeStmtFlow(st.body)
+                return false
+            }
+            let ps: *null_own.Symbol = a.pendingErrSym
+            if ps.name != errVar {
+                a.addDiag(st.line, st.col, "E0610", "error-safety", arena_list.arenaConcat(a.arena, "error check variable does not match immediately preceding fallible call: ", errVar), "wrong variable", "")
+                a.flushPendingErr()
+                _ := a.analyzeStmtFlow(st.body)
+                return false
+            }
+            let origTyOpt: ?*types.Type = ps.resolvedType
+            a.errCheckIfs.set(st as *u8, ps as *u8)
+            // Consume pending error state before analyzing body
+            a.pendingErrSym = null
+            a.pendingErrType = null
+            a.pendingErrRawType = null
+            a.pendingErrIsDiscard = false
+            a.pendingErrStmt = null
+
+            // Inside `if x == error`, narrow x's field accesses to Error while keeping x's value type for fallback assignment
+            prevErrNarrow := a.errNarrowSym
+            a.errNarrowSym = ps
+            let thenTerm: bool = a.analyzeStmtFlow(st.body)
+            let assignsFallback: bool = a.stmtAssignsIdent(st.body, errVar)
+            a.errNarrowSym = prevErrNarrow
+
+            if !thenTerm && !assignsFallback {
+                a.addDiag(st.line, st.col, "E0611", "error-safety", arena_list.arenaConcat(a.arena, "error check block for '", arena_list.arenaConcat(a.arena, errVar, "' must exit or assign a fallback value")), "incomplete error handler", "return/break/continue or assign to the variable")
+            }
+            if st.elseBody != null {
+                _ := a.analyzeStmtFlow(st.elseBody)
+            }
+            return false
+        }
         if st.cond != null {
             let c: *ast.ExprNode = st.cond
             if c.condOuterParen {
@@ -2946,6 +3173,20 @@ impl Analyzer {
         while i < sl.len() {
             sub := sl.get(i) as *ast.StmtNode
             isLast := i + 1 == sl.len()
+            if a.pendingErrStmt != null {
+                let isMatchCheck: bool = false
+                if sub.kind == ast.STMT_IF && !a.pendingErrIsDiscard && a.pendingErrSym != null {
+                    let ps: *null_own.Symbol = a.pendingErrSym
+                    errVar := a.errorCheckIdent(sub.cond)
+                    if errVar != null {
+                        let ev: string = errVar
+                        if ev == ps.name { isMatchCheck = true }
+                    }
+                }
+                if !isMatchCheck {
+                    a.flushPendingErr()
+                }
+            }
             if isLast && sub.kind == ast.STMT_EXPR {
                 if expected != null {
                     let expT: *types.Type = expected
@@ -2984,6 +3225,7 @@ impl Analyzer {
             }
             i = i + 1
         }
+        a.flushPendingErr()
         if createScope {
             a.own.exitScope()
             a.scope = prevScope

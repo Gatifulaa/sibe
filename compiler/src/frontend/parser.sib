@@ -186,7 +186,7 @@ impl Parser {
 
     func isTypeStart(p: *Parser) bool {
         k := p.cur().kind
-        k == lexer.TOK_QUESTION || k == lexer.TOK_ASTERISK || k == lexer.TOK_LBRACKET || k == lexer.TOK_IDENT || (k == lexer.TOK_FUNC && p.peekKind(lexer.TOK_LPAREN))
+        k == lexer.TOK_QUESTION || k == lexer.TOK_BANG || k == lexer.TOK_ASTERISK || k == lexer.TOK_LBRACKET || k == lexer.TOK_IDENT || (k == lexer.TOK_FUNC && p.peekKind(lexer.TOK_LPAREN))
     }
 
     func parseType(p: *Parser) ?*ast.TypeNode {
@@ -203,6 +203,17 @@ impl Parser {
             p.depth = p.depth - 1
             tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode
             tn.kind = ast.TY_OPTIONAL
+            tn.elem = el
+            tn.line = tok.line
+            tn.col = tok.col
+            return tn
+        }
+        if tok.kind == lexer.TOK_BANG {
+            p.advance()
+            el := p.parseType()
+            p.depth = p.depth - 1
+            tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode
+            tn.kind = ast.TY_FALLIBLE
             tn.elem = el
             tn.line = tok.line
             tn.col = tok.col

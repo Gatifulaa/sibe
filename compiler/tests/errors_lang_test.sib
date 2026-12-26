@@ -1,0 +1,140 @@
+import {
+    std/bytes
+    std/mem
+    frontend/parser
+    sema/sema
+}
+
+func mightFail(fail: bool) !i32 {
+    if fail {
+        return error(42, "boom")
+    }
+    return 123
+}
+
+func mightFailMsg(fail: bool) !string {
+    if fail {
+        return error("bad string")
+    }
+    return "ok"
+}
+
+func mightFailVoid(fail: bool) !void {
+    if fail {
+        return error(7, "void err")
+    }
+    return
+}
+
+func propagateAuto(fail: bool) !i32 {
+    v := mightFail(fail)
+    return v + 1
+}
+
+func propagateDiscard(fail: bool) !i32 {
+    _ := mightFailVoid(fail)
+    return 99
+}
+
+func checkCompileErr(src: string, expectCode: string) {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    prog := parser.parseProgram(a, src, "err_neg.sib")
+    assertEq(prog.errors.len(), usize(0))
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assert(an.errors.len() >= 1, "expected compile error")
+    msg := __ptr_to_str(an.errors.get(0))
+    assert(bytes.strContains(msg, expectCode), "wrong diagnostic code")
+    a.destroy()
+}
+
+@test
+func test_fallible_ok_and_error_handling() {
+    a := mightFail(false)
+    if a == error {
+        assert(false, "unexpected error on false")
+        return
+    }
+    assertEq(a, 123)
+
+    let b: i32 = mightFail(true)
+    if b == error {
+        assertEq(b.code, 42)
+        assertEq(b.msg, "boom")
+        b = 8080
+    }
+    assertEq(b, 8080)
+
+    s := mightFailMsg(false)
+    if s == error {
+        assert(false, "unexpected string error")
+        return
+    }
+    assertEq(s, "ok")
+
+    s2 := mightFailMsg(true)
+    if s2 == error {
+        assertEq(s2.code, 1)
+        assertEq(s2.msg, "bad string")
+        return
+    }
+    assert(false, "expected string error")
+}
+
+@test
+func test_fallible_auto_propagation_and_discard() {
+    p1 := propagateAuto(false)
+    if p1 == error {
+        assert(false, "unexpected propagateAuto ok error")
+        return
+    }
+    assertEq(p1, 124)
+
+    p2 := propagateAuto(true)
+    if p2 == error {
+        assertEq(p2.code, 42)
+        assertEq(p2.msg, "boom")
+        p2 = -1
+    }
+    assertEq(p2, -1)
+
+    d1 := propagateDiscard(false)
+    if d1 == error {
+        assert(false, "unexpected propagateDiscard ok error")
+        return
+    }
+    assertEq(d1, 99)
+
+    d2 := propagateDiscard(true)
+    if d2 == error {
+        assertEq(d2.code, 7)
+        assertEq(d2.msg, "void err")
+        return
+    }
+    assert(false, "expected void error to propagate even with _ discard")
+}
+
+@test
+func test_fallible_compile_errors() {
+    // 1. Unhandled fallible result in non-! function (E0612)
+    checkCompileErr("func f() !i32 { return 1 }\nfunc main() {\n    x := f()\n}\n", "E0612")
+
+    // 2. Discard with _ in non-! function (E0612)
+    checkCompileErr("func f() !i32 { return 1 }\nfunc main() {\n    _ := f()\n}\n", "E0612")
+
+    // 3. Delayed check (not immediately after call) (E0612/E0610)
+    checkCompileErr("func f() !i32 { return 1 }\nfunc main() {\n    x := f()\n    y := 1\n    if x == error : return\n}\n", "E0612")
+
+    // 4. Error check on non-fallible variable (E0610)
+    checkCompileErr("func main() {\n    x := 1\n    if x == error : return\n}\n", "E0610")
+
+    // 5. Error handler block neither exits nor assigns fallback (E0611)
+    checkCompileErr("func f() !i32 { return 1 }\nfunc main() {\n    x := f()\n    if x == error {\n        y := 2\n    }\n}\n", "E0611")
+
+    // 6. Constructing error outside !T function (E0614)
+    checkCompileErr("func main() {\n    return error(\"nope\")\n}\n", "E0614")
+
+    // 7. Nested !!T (E0613)
+    checkCompileErr("func f() !!i32 { return 1 }\n", "E0613")
+}
