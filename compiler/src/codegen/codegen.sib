@@ -1385,7 +1385,7 @@ pub {
             res := cg.newTemp()
             b := arena_list.newArenaBuf(cg.arena, 64)
             b.appendStr(res)
-            b.appendStr(" = getelementptr inbounds i8, ")
+            b.appendStr(" = getelementptr i8, ")
             b.appendStr(i8p)
             b.push(' ')
             b.appendStr(p.reg)
