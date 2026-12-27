@@ -399,10 +399,17 @@ pub {
         if bytes.strLen(help) > 0 {
             b.push('\n')
             b.appendStr("  ")
-            b.appendStr(cCyan)
-            b.appendStr("try: ")
-            b.appendStr(cReset)
-            b.appendStr(help)
+            if bytes.strStartsWith(help, "note:") {
+                b.appendStr(cCyan)
+                b.appendStr("note:")
+                b.appendStr(cReset)
+                b.appendSlice(help, 5, bytes.strLen(help))
+            } else {
+                b.appendStr(cCyan)
+                b.appendStr("try: ")
+                b.appendStr(cReset)
+                b.appendStr(help)
+            }
         }
         b.toString()
     }

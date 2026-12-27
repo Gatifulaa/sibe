@@ -1681,8 +1681,14 @@ impl Parser {
                 call.kind = ast.EXPR_CALL
                 call.left = left
                 call.items = args
-                call.line = opTok.line
-                call.col = opTok.col
+                if left != null {
+                    let lNode: *ast.ExprNode = left
+                    call.line = lNode.line
+                    call.col = lNode.col
+                } else {
+                    call.line = opTok.line
+                    call.col = opTok.col
+                }
                 left = call
                 continue
             }
