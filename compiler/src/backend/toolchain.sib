@@ -1404,6 +1404,7 @@ pub {
                 args.push("legacy_stdio_definitions.lib" as *u8)
                 args.push("kernel32.lib" as *u8)
                 args.push("ws2_32.lib" as *u8)
+                args.push("bcrypt.lib" as *u8)
             }
 
             let cmd: string = ""

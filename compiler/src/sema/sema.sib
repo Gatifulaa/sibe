@@ -1948,6 +1948,7 @@ impl Analyzer {
         if name == "__alloc" || name == "__usize_to_ptr" || name == "__cast_i64_ptr" { ret = a.ptrU8Type() }
         else if name == "__ptr_to_usize" { ret = a.usizeType() }
         else if name == "__next_arena_id" { ret = types.makePrimType(a.arena, types.KIND_INT, "u32", 32, false, false, false) }
+        else if name == "__sys_entropy" { ret = a.i32Type() }
         else if name == "__cast_ptr_usize" { ret = a.ptrUsizeType() }
         else if name == "__cast_ptr_i64" { ret = a.ptrI64Type() }
         else if name == "__cast_ptr_u64" {

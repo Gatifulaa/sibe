@@ -227,6 +227,20 @@ pub impl SyscallGen {
                     decls.push(sG2 as *u8)
                 }
             }
+            // OS entropy declaration (always emitted with runtime module)
+            bEnt := arena_list.newArenaBuf(g.arena, 64)
+            if g.target.os == "darwin" {
+                syscalls_exec.appendSubst(bEnt, "declare i32 @getentropy({P}, i64)", p, "", "", pp, "", "")
+            } else if g.target.arch == "x86" {
+                syscalls_exec.appendSubst(bEnt, "declare i32 @getrandom({P}, i32, i32)", p, "", "", pp, "", "")
+            } else {
+                syscalls_exec.appendSubst(bEnt, "declare i64 @getrandom({P}, i64, i32)", p, "", "", pp, "", "")
+            }
+            sEnt := bEnt.toString()
+            if !seen.has(sEnt) {
+                seen.set(sEnt, sEnt as *u8)
+                decls.push(sEnt as *u8)
+            }
             if g.needThread {
                 posixRaw := arena_list.newArenaList(g.arena, 8)
                 syscalls_thread.pushThreadExternalDecls(posixRaw, g.target)
@@ -309,6 +323,7 @@ pub impl SyscallGen {
         if g.needNet {
             syscalls_net.pushNetExternalDecls(raw, g.target)
         }
+        raw.push("declare {WCC}i32 @BCryptGenRandom({P}, {P}, i32, i32)" as *u8)
         if g.needThread {
             syscalls_thread.pushThreadExternalDecls(raw, g.target)
         }
@@ -483,6 +498,7 @@ pub impl SyscallGen {
         t.appendStr(p)
         t.appendLine(")")
         t.appendLine("declare i32 @__sibe_next_arena_id()")
+        t.appendLine("declare i32 @__sibe_sys_entropy({P}, i64)")
         if g.needThread {
             syscalls_thread.appendThreadProtos(t, p)
         }
@@ -3182,6 +3198,65 @@ pub impl SyscallGen {
             aidBuf.appendLine("")
             syscalls_exec.appendSubst(b, aidBuf.toString(), p, p32, p64, pp, "", "")
         }
+        // OS cryptographic entropy: explicit failure, never falls back to clock.
+        entBuf := arena_list.newArenaBuf(g.arena, 1024)
+        entBuf.appendLine("define internal i32 @__sibe_sys_entropy({P} %buf, i64 %len) nounwind {")
+        entBuf.appendLine("entry:")
+        entBuf.appendLine("  %zero = icmp sle i64 %len, 0")
+        entBuf.appendLine("  br i1 %zero, label %ok_bb, label %chk_null")
+        entBuf.appendLine("chk_null:")
+        entBuf.appendLine("  %isnull = icmp eq {P} %buf, null")
+        entBuf.appendLine("  br i1 %isnull, label %fail_bb, label %loop_hdr")
+        entBuf.appendLine("loop_hdr:")
+        entBuf.appendLine("  %cur_p = phi {P} [ %buf, %chk_null ], [ %next_p, %loop_adv ]")
+        entBuf.appendLine("  %rem = phi i64 [ %len, %chk_null ], [ %next_rem, %loop_adv ]")
+        entBuf.appendLine("  %done = icmp sle i64 %rem, 0")
+        entBuf.appendLine("  br i1 %done, label %ok_bb, label %loop_body")
+        entBuf.appendLine("loop_body:")
+        if g.target.os == "windows" {
+            entBuf.appendLine("  %big = icmp ugt i64 %rem, 2147483647")
+            entBuf.appendLine("  %chunk64 = select i1 %big, i64 2147483647, i64 %rem")
+            entBuf.appendLine("  %chunk32 = trunc i64 %chunk64 to i32")
+            entBuf.appendLine("  %st = call {WCC}i32 @BCryptGenRandom({P} null, {P} %cur_p, i32 %chunk32, i32 2)")
+            entBuf.appendLine("  %bad = icmp ne i32 %st, 0")
+            entBuf.appendLine("  br i1 %bad, label %fail_bb, label %loop_adv")
+            entBuf.appendLine("loop_adv:")
+            entBuf.appendLine("  %got64 = zext i32 %chunk32 to i64")
+        } else if g.target.os == "darwin" {
+            entBuf.appendLine("  %big = icmp ugt i64 %rem, 256")
+            entBuf.appendLine("  %chunk64 = select i1 %big, i64 256, i64 %rem")
+            entBuf.appendLine("  %st = call i32 @getentropy({P} %cur_p, i64 %chunk64)")
+            entBuf.appendLine("  %bad = icmp ne i32 %st, 0")
+            entBuf.appendLine("  br i1 %bad, label %fail_bb, label %loop_adv")
+            entBuf.appendLine("loop_adv:")
+            entBuf.appendLine("  %got64 = add i64 %chunk64, 0")
+        } else if g.target.arch == "x86" {
+            entBuf.appendLine("  %big = icmp ugt i64 %rem, 2147483647")
+            entBuf.appendLine("  %chunk64 = select i1 %big, i64 2147483647, i64 %rem")
+            entBuf.appendLine("  %chunk32 = trunc i64 %chunk64 to i32")
+            entBuf.appendLine("  %n32 = call i32 @getrandom({P} %cur_p, i32 %chunk32, i32 0)")
+            entBuf.appendLine("  %bad = icmp sle i32 %n32, 0")
+            entBuf.appendLine("  br i1 %bad, label %fail_bb, label %loop_adv")
+            entBuf.appendLine("loop_adv:")
+            entBuf.appendLine("  %got64 = sext i32 %n32 to i64")
+        } else {
+            entBuf.appendLine("  %n64 = call i64 @getrandom({P} %cur_p, i64 %rem, i32 0)")
+            entBuf.appendLine("  %bad = icmp sle i64 %n64, 0")
+            entBuf.appendLine("  br i1 %bad, label %fail_bb, label %loop_adv")
+            entBuf.appendLine("loop_adv:")
+            entBuf.appendLine("  %got64 = add i64 %n64, 0")
+        }
+        entBuf.appendLine("  %next_p = getelementptr inbounds i8, {P} %cur_p, i64 %got64")
+        entBuf.appendLine("  %next_rem = sub i64 %rem, %got64")
+        entBuf.appendLine("  br label %loop_hdr")
+        entBuf.appendLine("ok_bb:")
+        entBuf.appendLine("  ret i32 0")
+        entBuf.appendLine("fail_bb:")
+        entBuf.appendLine("  ret i32 -1")
+        entBuf.appendLine("}")
+        entBuf.appendLine("")
+        wccEnt := if g.target.os == "windows" && g.target.arch == "x86" : "x86_stdcallcc " ? ""
+        syscalls_exec.appendSubstEx(b, entBuf.toString(), p, p32, p64, pp, "", "", wccEnt)
         b.toString()
     }
 
