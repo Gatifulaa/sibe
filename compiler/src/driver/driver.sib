@@ -4,6 +4,7 @@ import {
     std/list
     std/mem
     std/os
+    std/time
     support/arena_list
     support/arena_map
     support/embedded_std
@@ -906,6 +907,9 @@ pub {
     }
 
     func runBuild(a: *mem.Arena, cfg: *BuildConfig) string {
+        timingsOpt := os.getenv("SIBE_TIMINGS")
+        let showTimings: bool = timingsOpt != null && timingsOpt == "1"
+        let tTotal0: i64 = if showTimings : time.nowMs() ? 0
         let outFile: string = cfg.outputFile
         if bytes.strLen(outFile) == 0 {
             outFile = defaultOutputPath(a, cfg.inputFile, cfg.targetSpec, cfg.emitLl, cfg.emitObj)
@@ -922,13 +926,16 @@ pub {
         tgtObjExt := tgtCheck.objExt
         tgtStr := target.toString(a, tgtCheck)
 
+        let tFe0: i64 = if showTimings : time.nowMs() ? 0
         graph := loadPackageGraph(a, cfg)
+        let tFeMs: i64 = if showTimings : time.nowMs() - tFe0 ? 0
         if !graph.ok || graph.entry == null {
             return if bytes.strLen(graph.err) > 0 : graph.err ? "semantic analysis failed"
         }
         let entryUnit: *LoadedPkg = graph.entry
 
         tc := toolchain.detect(a)
+        let tUnits0: i64 = if showTimings : time.nowMs() ? 0
         opaque := toolchain.useOpaquePointers(tc)
 
         programs := arena_list.newArenaList(a, graph.order.len() + 2)
@@ -1286,8 +1293,11 @@ pub {
                 bi = bi + 1
             }
         }
+        let tLink0: i64 = if showTimings : time.nowMs() ? 0
+        let tUnitsMs: i64 = if showTimings : tLink0 - tUnits0 ? 0
         linkTgt := target.parseSpec(a, cfg.targetSpec)
         linkErr := toolchain.linkObjectsWithOptions(a, tc, objPaths, outFile, &linkTgt, opts)
+        let tLinkMs: i64 = if showTimings : time.nowMs() - tLink0 ? 0
         if bytes.strLen(linkErr) > 0 {
             return linkErr
         }
@@ -1301,6 +1311,9 @@ pub {
                 sb.appendI64(mt)
                 _ := io.writeFile(linkStampPath, sb.toString())
             }
+        }
+        if showTimings {
+            println("timings: frontend={}ms codegen+llvm={}ms link={}ms total={}ms", tFeMs, tUnitsMs, tLinkMs, time.nowMs() - tTotal0)
         }
         if !cfg.quiet {
             println("Successfully built ({}, -O{}, {} compiled, {} cached): {}", tgtStr, opts.optLevel, compiledUnits, cachedUnits, outFile)
