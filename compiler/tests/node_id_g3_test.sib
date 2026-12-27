@@ -163,3 +163,42 @@ func test_type_id_generic_func_and_cross_package() {
 
     a.destroy()
 }
+
+@test
+func test_info_consts_stmt_id_cross_package_and_transitive() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // pkgA declares a pub const stored by StmtId
+    srcA := "pub const ANSWER: i32 = 42\n"
+    progA := parser.parseProgram(a, srcA, "pkgA_const.sib")
+    progA.packageName = "pkgA"
+    assertEq(progA.errors.len(), usize(0))
+    assertEq(ast.stmtIdListLen(progA.stmts), usize(1))
+
+    sidA := ast.getStmtId(progA.stmts, 0)
+    stA := ast.getStmt(progA.astArena, sidA)
+    assertEq(stA.name, "ANSWER")
+
+    // pkgB imports pkgA (direct dependency)
+    anB := sema.newAnalyzer(a, "pkgB")
+    ast.registerAstArena(anB.astArenas, progA.astArena)
+    stFromB := ast.getStmtFromArenas(anB.astArenas, sidA)
+    assertEq(stFromB.name, "ANSWER")
+
+    // pkgC imports pkgB (transitive dependency copies astArenas from B into C)
+    anC := sema.newAnalyzer(a, "pkgC")
+    let ai: usize = 0
+    while ai < anB.astArenas.len() {
+        depAa := anB.astArenas.get(ai)
+        if depAa != null {
+            ast.registerAstArena(anC.astArenas, depAa as *ast.AstArena)
+        }
+        ai = ai + 1
+    }
+    stFromC := ast.getStmtFromArenas(anC.astArenas, sidA)
+    assertEq(stFromC.name, "ANSWER")
+    assertEq(sidA.arenaId, progA.astArena.arenaId)
+
+    a.destroy()
+}

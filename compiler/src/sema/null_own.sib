@@ -59,6 +59,10 @@ pub {
         pub depth: i32
     }
 
+    struct ConstRef {
+        pub id: ast.StmtId
+    }
+
     struct PackageInfo {
         pub name: string,
         pub structs: *arena_map.ArenaStrMap,

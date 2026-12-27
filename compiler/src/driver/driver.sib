@@ -603,9 +603,12 @@ func visitUnit(
         }
         j = 0
         while j < ast.stmtIdListLen(depUnit.prog.stmts) {
-            st := ast.getStmt(depUnit.prog.astArena, ast.getStmtId(depUnit.prog.stmts, j))
+            sid := ast.getStmtId(depUnit.prog.stmts, j)
+            st := ast.getStmt(depUnit.prog.astArena, sid)
             if st.kind == ast.STMT_LET && !st.isMut {
-                info.consts.set(st.name, st as *u8)
+                cref := arena_list.arenaAllocZeroed(a, sizeof(null_own.ConstRef)) as *null_own.ConstRef
+                cref.id = sid
+                info.consts.set(st.name, cref as *u8)
                 ntPtr := depUnit.analyzer.nodeTypes.get(st as *u8)
                 if ntPtr != null {
                     info.constTypes.set(st.name, ntPtr)

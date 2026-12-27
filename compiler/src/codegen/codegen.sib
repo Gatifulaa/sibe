@@ -6265,7 +6265,8 @@ out.appendStr(retLLVM)
                     cname := __ptr_to_str(pkgInfo.consts.keys.get(k))
                     lsPtr := pkgInfo.consts.get(cname)
                     if lsPtr != null {
-                        ls := lsPtr as *ast.StmtNode
+                        cref := lsPtr as *null_own.ConstRef
+                        ls := ast.getStmtFromArenas(cg.astArenas, cref.id)
                         if ls.isPub && !ls.isMut {
                             let sibeTy: *types.Type = codegen_ops.tyI32(cg.arena)
                             if !ast.isNoType(ls.ty) {
