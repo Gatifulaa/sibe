@@ -332,24 +332,23 @@ pub {
     }
 
     func registerAstArena(arenas: *arena_list.ArenaList, aa: *AstArena) {
-        let i: usize = 0
-        while i < arenas.len() {
-            existing := arenas.get(i) as *AstArena
-            if existing.arenaId == aa.arenaId { return }
-            i = i + 1
+        if aa.arenaId == 0 { return }
+        idx := usize(aa.arenaId)
+        while arenas.len() <= idx {
+            arenas.push(null as *u8)
         }
-        arenas.push(aa as *u8)
+        arenas.set(idx, aa as *u8)
     }
 
     func lookupAstArena(arenas: *arena_list.ArenaList, arenaId: u32) ?*AstArena {
         if arenaId == 0 { return null }
-        let i: usize = 0
-        while i < arenas.len() {
-            aa := arenas.get(i) as *AstArena
-            if aa.arenaId == arenaId { return aa }
-            i = i + 1
-        }
-        null
+        idx := usize(arenaId)
+        if idx >= arenas.len() { return null }
+        p := arenas.get(idx)
+        if p == null { return null }
+        aa := p as *AstArena
+        if aa.arenaId != arenaId { return null }
+        aa
     }
 
     func getTypeFromArenas(arenas: *arena_list.ArenaList, id: TypeId) *TypeNode {

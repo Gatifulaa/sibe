@@ -631,7 +631,10 @@ func visitUnit(
         ast.registerAstArena(unit.analyzer.astArenas, depUnit.prog.astArena)
         let ai: usize = 0
         while ai < depUnit.analyzer.astArenas.len() {
-            ast.registerAstArena(unit.analyzer.astArenas, depUnit.analyzer.astArenas.get(ai) as *ast.AstArena)
+            depAa := depUnit.analyzer.astArenas.get(ai)
+            if depAa != null {
+                ast.registerAstArena(unit.analyzer.astArenas, depAa as *ast.AstArena)
+            }
             ai = ai + 1
         }
         unit.analyzer.importedPkgs.set(depUnit.pkgName, info as *u8)
