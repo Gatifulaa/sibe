@@ -123,7 +123,7 @@ pub {
         }
 
         if bytes.strLen(help) > 0 {
-            b.appendStr("\n  maybe try: ")
+            b.appendStr("\n  try: ")
             b.appendStr(help)
         }
 
@@ -184,7 +184,7 @@ pub {
         b.push('\n')
         b.appendStr("  ")
         b.appendStr(cBlue)
-        b.appendStr("--> ")
+        b.appendStr("> ")
         b.appendStr(cReset)
         b.appendStr(fn)
         b.push(':')
@@ -291,13 +291,105 @@ pub {
 
         if bytes.strLen(help) > 0 {
             b.push('\n')
-            b.appendStr("   ")
+            b.appendStr("  ")
             b.appendStr(cCyan)
-            b.appendStr("help: ")
+            b.appendStr("try: ")
             b.appendStr(cReset)
             b.appendStr(help)
         }
 
+        b.toString()
+    }
+
+    func formatStyledErrorWithContext(a: *mem.Arena, filename: string, code: string, category: string, line: usize, col: usize, ctxLine: usize, ctxCol: usize, ctxMsg: string, source: string, msg: string, spanMsg: string, help: string) string {
+        useColor := shouldUseColor()
+        cReset := if useColor : "\x1b[0m" ? ""
+        cBlue := if useColor : "\x1b[1;34m" ? ""
+        cCyan := if useColor : "\x1b[1;36m" ? ""
+        base := formatLevelStyled(a, "error", filename, code, category, line, col, source, msg, spanMsg, "")
+        b := arena_list.newArenaBuf(a, bytes.strLen(base) + 128)
+        b.appendStr(base)
+
+        slen := bytes.strLen(source)
+        if slen > 0 && ctxLine >= 1 {
+            srcPtr := __str_to_ptr(source)
+            let curLine: usize = 1
+            let pos: usize = 0
+            let lineStart: usize = 0
+            let found: bool = false
+            while pos <= slen {
+                if curLine == ctxLine {
+                    lineStart = pos
+                    found = true
+                    break
+                }
+                if pos == slen { break }
+                if srcPtr[pos] == '\n' { curLine = curLine + 1 }
+                pos = pos + 1
+            }
+            if found {
+                let lineEnd: usize = lineStart
+                while lineEnd < slen && srcPtr[lineEnd] != '\n' { lineEnd = lineEnd + 1 }
+                if lineEnd > lineStart && srcPtr[lineEnd - 1] == '\r' { lineEnd = lineEnd - 1 }
+                rawLen := lineEnd - lineStart
+                numBuf := arena_list.newArenaBuf(a, 16)
+                numBuf.appendU64(u64(ctxLine))
+                numStr := numBuf.toString()
+                numDigits := bytes.strLen(numStr)
+                b.push('\n')
+                b.appendStr(cBlue)
+                b.push(' ')
+                b.appendStr(numStr)
+                b.appendStr(" | ")
+                b.appendStr(cReset)
+                b.appendSlice(source, lineStart, lineEnd)
+                b.push('\n')
+                b.appendStr(cBlue)
+                b.push(' ')
+                let pi: usize = 0
+                while pi < numDigits {
+                    b.push(' ')
+                    pi = pi + 1
+                }
+                b.appendStr(" | ")
+                b.appendStr(cReset)
+                let ci: usize = 0
+                limit := if ctxCol >= 1 : ctxCol - 1 ? 0
+                while ci < limit && ci < rawLen {
+                    if srcPtr[lineStart + ci] == '\t' { b.push('\t') } else { b.push(' ') }
+                    ci = ci + 1
+                }
+                let tokLen: usize = 1
+                if limit < rawLen && isIdentChar(srcPtr[lineStart + limit]) {
+                    tokLen = 0
+                    let ti: usize = limit
+                    while ti < rawLen && isIdentChar(srcPtr[lineStart + ti]) {
+                        tokLen = tokLen + 1
+                        ti = ti + 1
+                    }
+                }
+                if tokLen < 1 { tokLen = 1 }
+                b.appendStr(cBlue)
+                let ui: usize = 0
+                while ui < tokLen {
+                    b.push('~')
+                    ui = ui + 1
+                }
+                if bytes.strLen(ctxMsg) > 0 {
+                    b.push(' ')
+                    b.appendStr(ctxMsg)
+                }
+                b.appendStr(cReset)
+            }
+        }
+        if bytes.strLen(help) > 0 {
+            b.push('\n')
+            b.appendStr("  ")
+            b.appendStr(cCyan)
+            b.appendStr("try: ")
+            b.appendStr(cReset)
+            b.appendStr(help)
+        }
         b.toString()
     }
 

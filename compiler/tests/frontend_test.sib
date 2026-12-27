@@ -30,7 +30,14 @@ func test_frontend_diag_snippet_formatting() {
     out := diag.formatError(a, "sample.sib", "E0109", "resolution", 2, 5, src, "undefined function", "not found", "define bad_call")
     assert(bytes.strContains(out, "sample.sib:2:5: error[E0109] (resolution): undefined function"), "header mismatch")
     assert(bytes.strContains(out, "bad_call()"), "source line snippet missing")
-    assert(bytes.strContains(out, "maybe try: define bad_call"), "help hint missing")
+    assert(bytes.strContains(out, "try: define bad_call"), "try hint missing")
+
+    ctx := diag.formatStyledErrorWithContext(a, "sample.sib", "E0620", "ownership", 3, 5, 2, 13, "value moved here", "func f() {\n    consume(buf)\n    buf.len()\n}\n", "cannot use 'buf' after passing ownership to 'consume'", "used after move", "consume(buf.copy())")
+    assert(bytes.strContains(ctx, "error[E0620]:"), "error code missing")
+    assert(bytes.strContains(ctx, "> sample.sib:3:5"), "new '>' location marker missing")
+    assert(bytes.strContains(ctx, "^^^"), "primary caret underline missing")
+    assert(bytes.strContains(ctx, "~~~"), "secondary context tilde underline missing")
+    assert(bytes.strContains(ctx, "try: consume(buf.copy())"), "try suggestion missing")
     a.destroy()
 }
 
