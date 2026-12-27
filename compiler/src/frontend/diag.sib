@@ -39,6 +39,7 @@ pub {
 
         slen := bytes.strLen(source)
         if slen > 0 {
+            srcPtr := __str_to_ptr(source)
             // Find the raw line `ln` (1-based)
             let curLine: usize = 1
             let pos: usize = 0
@@ -51,7 +52,7 @@ pub {
                     break
                 }
                 if pos == slen { break }
-                if bytes.strByteAt(source, pos) == '\n' {
+                if srcPtr[pos] == '\n' {
                     curLine = curLine + 1
                 }
                 pos = pos + 1
@@ -59,10 +60,10 @@ pub {
 
             if found {
                 let lineEnd: usize = lineStart
-                while lineEnd < slen && bytes.strByteAt(source, lineEnd) != '\n' {
+                while lineEnd < slen && srcPtr[lineEnd] != '\n' {
                     lineEnd = lineEnd + 1
                 }
-                if lineEnd > lineStart && bytes.strByteAt(source, lineEnd - 1) == '\r' {
+                if lineEnd > lineStart && srcPtr[lineEnd - 1] == '\r' {
                     lineEnd = lineEnd - 1
                 }
                 rawLen := lineEnd - lineStart
@@ -90,7 +91,7 @@ pub {
                 let ci: usize = 0
                 limit := cl - 1
                 while ci < limit && ci < rawLen {
-                    ch := bytes.strByteAt(source, lineStart + ci)
+                    ch := srcPtr[lineStart + ci]
                     if ch == '\t' {
                         b.push('\t')
                     } else {
@@ -100,10 +101,10 @@ pub {
                 }
 
                 let tokLen: usize = 1
-                if limit < rawLen && isIdentChar(bytes.strByteAt(source, lineStart + limit)) {
+                if limit < rawLen && isIdentChar(srcPtr[lineStart + limit]) {
                     tokLen = 0
                     let ti: usize = limit
-                    while ti < rawLen && isIdentChar(bytes.strByteAt(source, lineStart + ti)) {
+                    while ti < rawLen && isIdentChar(srcPtr[lineStart + ti]) {
                         tokLen = tokLen + 1
                         ti = ti + 1
                     }
@@ -193,6 +194,7 @@ pub {
 
         slen := bytes.strLen(source)
         if slen > 0 {
+            srcPtr := __str_to_ptr(source)
             let curLine: usize = 1
             let pos: usize = 0
             let lineStart: usize = 0
@@ -204,7 +206,7 @@ pub {
                     break
                 }
                 if pos == slen { break }
-                if bytes.strByteAt(source, pos) == '\n' {
+                if srcPtr[pos] == '\n' {
                     curLine = curLine + 1
                 }
                 pos = pos + 1
@@ -212,10 +214,10 @@ pub {
 
             if found {
                 let lineEnd: usize = lineStart
-                while lineEnd < slen && bytes.strByteAt(source, lineEnd) != '\n' {
+                while lineEnd < slen && srcPtr[lineEnd] != '\n' {
                     lineEnd = lineEnd + 1
                 }
-                if lineEnd > lineStart && bytes.strByteAt(source, lineEnd - 1) == '\r' {
+                if lineEnd > lineStart && srcPtr[lineEnd - 1] == '\r' {
                     lineEnd = lineEnd - 1
                 }
                 rawLen := lineEnd - lineStart
@@ -258,16 +260,16 @@ pub {
                 let ci: usize = 0
                 limit := cl - 1
                 while ci < limit && ci < rawLen {
-                    ch := bytes.strByteAt(source, lineStart + ci)
+                    ch := srcPtr[lineStart + ci]
                     if ch == '\t' { b.push('\t') } else { b.push(' ') }
                     ci = ci + 1
                 }
 
                 let tokLen: usize = 1
-                if limit < rawLen && isIdentChar(bytes.strByteAt(source, lineStart + limit)) {
+                if limit < rawLen && isIdentChar(srcPtr[lineStart + limit]) {
                     tokLen = 0
                     let ti: usize = limit
-                    while ti < rawLen && isIdentChar(bytes.strByteAt(source, lineStart + ti)) {
+                    while ti < rawLen && isIdentChar(srcPtr[lineStart + ti]) {
                         tokLen = tokLen + 1
                         ti = ti + 1
                     }

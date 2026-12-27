@@ -1689,42 +1689,43 @@ impl Analyzer {
         fmtStr := arg0.text
         flen := bytes.strLen(fmtStr)
         let posIdx: usize = 0
+        fp := __str_to_ptr(fmtStr)
         let pos: usize = 0
         while pos < flen {
             let litStart: usize = pos
             while pos < flen {
-                ch := bytes.strByteAt(fmtStr, pos)
+                ch := fp[pos]
                 if ch == '{' || ch == '}' { break }
                 pos = pos + 1
             }
             if pos > litStart {
-                fp := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.FormatPart)) as *null_own.FormatPart
-                fp.kind = null_own.FMT_LIT
-                fp.text = arena_list.arenaSlice(a.arena, fmtStr, litStart, pos)
-                plan.parts.push(fp as *u8)
+                fpt := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.FormatPart)) as *null_own.FormatPart
+                fpt.kind = null_own.FMT_LIT
+                fpt.text = arena_list.arenaSlice(a.arena, fmtStr, litStart, pos)
+                plan.parts.push(fpt as *u8)
             }
             if pos >= flen { break }
-            ch := bytes.strByteAt(fmtStr, pos)
-            if ch == '{' && pos + 1 < flen && bytes.strByteAt(fmtStr, pos + 1) == '{' {
-                fp := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.FormatPart)) as *null_own.FormatPart
-                fp.kind = null_own.FMT_LIT
-                fp.text = "{"
-                plan.parts.push(fp as *u8)
+            ch := fp[pos]
+            if ch == '{' && pos + 1 < flen && fp[pos + 1] == '{' {
+                fpt := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.FormatPart)) as *null_own.FormatPart
+                fpt.kind = null_own.FMT_LIT
+                fpt.text = "{"
+                plan.parts.push(fpt as *u8)
                 pos = pos + 2
                 continue
             }
-            if ch == '}' && pos + 1 < flen && bytes.strByteAt(fmtStr, pos + 1) == '}' {
-                fp := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.FormatPart)) as *null_own.FormatPart
-                fp.kind = null_own.FMT_LIT
-                fp.text = "}"
-                plan.parts.push(fp as *u8)
+            if ch == '}' && pos + 1 < flen && fp[pos + 1] == '}' {
+                fpt := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.FormatPart)) as *null_own.FormatPart
+                fpt.kind = null_own.FMT_LIT
+                fpt.text = "}"
+                plan.parts.push(fpt as *u8)
                 pos = pos + 2
                 continue
             }
             if ch == '{' {
                 pos = pos + 1
                 pStart := pos
-                while pos < flen && bytes.strByteAt(fmtStr, pos) != '}' {
+                while pos < flen && fp[pos] != '}' {
                     pos = pos + 1
                 }
                 if pos >= flen { break }

@@ -3141,6 +3141,7 @@ pub impl SyscallGen {
             lgStr := lgOut.toString()
             lgFinal := arena_list.newArenaBuf(g.arena, 2048)
             nlg := bytes.strLen(lgStr)
+            lgPtr := __str_to_ptr(lgStr)
             let li: usize = 0
             while li < nlg {
                 if li + 7 <= nlg && bytes.strSlice(lgStr, li, li + 7) == "ptr4096" {
@@ -3153,7 +3154,7 @@ pub impl SyscallGen {
                     lgFinal.appendStr(p8)
                     li = li + 4
                 } else {
-                    lgFinal.push(bytes.strByteAt(lgStr, li))
+                    lgFinal.push(lgPtr[li])
                     li = li + 1
                 }
             }

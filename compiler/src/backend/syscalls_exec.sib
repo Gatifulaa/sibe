@@ -92,9 +92,11 @@ pub {
         slen := bytes.strLen(s)
         plen := bytes.strLen(pat)
         if pos + plen > slen { return false }
+        sp := __str_to_ptr(s)
+        pp := __str_to_ptr(pat)
         let i: usize = 0
         while i < plen {
-            if bytes.strByteAt(s, pos + i) != bytes.strByteAt(pat, i) { return false }
+            if sp[pos + i] != pp[i] { return false }
             i = i + 1
         }
         true
@@ -102,10 +104,11 @@ pub {
 
     func appendSubstEx(b: *mem.ArenaBuf, s: string, p: string, p32: string, p64: string, pp: string, ppp: string, ap: string, wcc: string) {
         slen := bytes.strLen(s)
+        sp := __str_to_ptr(s)
         let i: usize = 0
         let segStart: usize = 0
         while i < slen {
-            if bytes.strByteAt(s, i) == '{' {
+            if sp[i] == '{' {
                 let rep: ?string = null
                 let skip: usize = 0
                 if matchAt(s, i, "{P}") {
