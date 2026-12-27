@@ -1206,15 +1206,74 @@ pub {
             cg.emitTypedOp(cg.curBB(), res, op, opType, left.reg, right.reg)
             return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
         }
-        if ie.op == "/" {
-            op := if isFloat : "fdiv" ? if isSigned : "sdiv" ? "udiv"
-            cg.emitTypedOp(cg.curBB(), res, op, opType, left.reg, right.reg)
-            return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
-        }
-        if ie.op == "%" {
-            op := if isSigned : "srem" ? "urem"
-            cg.emitTypedOp(cg.curBB(), res, op, opType, left.reg, right.reg)
-            return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
+        if ie.op == "/" || ie.op == "%" {
+            isDiv := ie.op == "/"
+            if isFloat && isDiv {
+                cg.emitTypedOp(cg.curBB(), res, "fdiv", opType, left.reg, right.reg)
+                return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
+            }
+            if opType == "i128" {
+                fnName := if isDiv : if isSigned : "@__sibe_sdiv128" ? "@__sibe_udiv128" ? if isSigned : "@__sibe_srem128" ? "@__sibe_urem128"
+                cb := arena_list.newArenaBuf(cg.arena, 96)
+                cb.appendStr(res)
+                cb.appendStr(" = call i128 ")
+                cb.appendStr(fnName)
+                cb.appendStr("(i128 ")
+                cb.appendStr(left.reg)
+                cb.appendStr(", i128 ")
+                cb.appendStr(right.reg)
+                cb.push(')')
+                cg.pushInstr(cg.curBB(), cb.toString())
+                return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
+            }
+            // Defined behavior for all integers: div/rem by zero panics; signed MIN / -1 -> MIN (rem -> 0).
+            if cg.currentFunc == null {
+                panic("codegen: division outside function context")
+            }
+            let fc: *codegen_types.FunctionContext = cg.currentFunc
+            isZero := cg.newTemp()
+            cg.emitTypedICmp(cg.curBB(), isZero, "eq", opType, right.reg, "0")
+            dzBB := cg.newBasicBlock("divz")
+            chkBB := cg.newBasicBlock("divchk")
+            cg.emitCondBr(cg.curBB(), isZero, dzBB.name, chkBB.name)
+            fc.blocks.push(dzBB as *u8)
+            cg.pushInstr(dzBB, "call void @__sibe_div_zero_panic()")
+            dzBB.terminator = "unreachable"
+
+            doneBB := cg.newBasicBlock("divdone")
+            let okBB: *codegen_types.BasicBlock = chkBB
+            let ovfBB: *codegen_types.BasicBlock = chkBB
+            let ovfVal: string = ""
+            if isSigned {
+                minStr := if opType == "i8" : "-128" ? if opType == "i16" : "-32768" ? if opType == "i32" : "-2147483648" ? "-9223372036854775808"
+                ovfVal = if isDiv : minStr ? "0"
+                fc.blocks.push(chkBB as *u8)
+                fc.currentBB = chkBB
+                isMin := cg.newTemp()
+                cg.emitTypedICmp(chkBB, isMin, "eq", opType, left.reg, minStr)
+                isNeg1 := cg.newTemp()
+                cg.emitTypedICmp(chkBB, isNeg1, "eq", opType, right.reg, "-1")
+                isOvf := cg.newTemp()
+                cg.emitTypedOp(chkBB, isOvf, "and", "i1", isMin, isNeg1)
+                ovfBB = cg.newBasicBlock("divovf")
+                okBB = cg.newBasicBlock("divok")
+                cg.emitCondBr(chkBB, isOvf, ovfBB.name, okBB.name)
+                fc.blocks.push(ovfBB as *u8)
+                cg.emitBr(ovfBB, doneBB.name)
+            }
+            fc.blocks.push(okBB as *u8)
+            fc.currentBB = okBB
+            okRes := cg.newTemp()
+            op := if isDiv : if isSigned : "sdiv" ? "udiv" ? if isSigned : "srem" ? "urem"
+            cg.emitTypedOp(okBB, okRes, op, opType, left.reg, right.reg)
+            cg.emitBr(okBB, doneBB.name)
+            fc.blocks.push(doneBB as *u8)
+            fc.currentBB = doneBB
+            if isSigned {
+                cg.emitPhi2(doneBB, res, opType, ovfVal, ovfBB.name, okRes, okBB.name)
+                return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
+            }
+            return codegen_types.newIRVal(cg.arena, okRes, opType, left.sibeType)
         }
         if ie.op == "==" || ie.op == "!=" || ie.op == "<" || ie.op == ">" || ie.op == "<=" || ie.op == ">=" {
             if isFloat {
@@ -1322,6 +1381,42 @@ pub {
             tb.appendStr(" @__sibe_rng_tls_state()")
             cg.pushInstr(cg.curBB(), tb.toString())
             return codegen_types.newIRVal(cg.arena, stPtr, i8p, ptrU64)
+        }
+        if name == "__str_eq_len" {
+            ap := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8), ptrU8)
+            al0 := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tI64), tI64)
+            bp := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), ptrU8), ptrU8)
+            bl0 := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 3), tI64), tI64)
+            ca := arena_list.newArenaList(cg.arena, 4)
+            ca.push(ap as *u8)
+            ca.push(al0 as *u8)
+            ca.push(bp as *u8)
+            ca.push(bl0 as *u8)
+            return codegen_ops.emitTypedCall(cg, "@__sibe_str_eq_len", ca, "i1", codegen_ops.tyBool(cg.arena))
+        }
+        if name == "__str_concat_len" {
+            ap := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8), ptrU8)
+            al0 := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tI64), tI64)
+            bp := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), ptrU8), ptrU8)
+            bl0 := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 3), tI64), tI64)
+            ca := arena_list.newArenaList(cg.arena, 4)
+            ca.push(ap as *u8)
+            ca.push(al0 as *u8)
+            ca.push(bp as *u8)
+            ca.push(bl0 as *u8)
+            return codegen_ops.emitTypedCall(cg, "@__sibe_str_concat_len", ca, i8p, ptrU8)
+        }
+        if name == "__siphash13_len" {
+            kp := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8), ptrU8)
+            kl := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tI64), tI64)
+            k0 := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), codegen_ops.tyU64(cg.arena)), codegen_ops.tyU64(cg.arena))
+            k1 := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 3), codegen_ops.tyU64(cg.arena)), codegen_ops.tyU64(cg.arena))
+            ca := arena_list.newArenaList(cg.arena, 4)
+            ca.push(kp as *u8)
+            ca.push(kl as *u8)
+            ca.push(k0 as *u8)
+            ca.push(k1 as *u8)
+            return codegen_ops.emitTypedCall(cg, "@__sibe_siphash13_len", ca, "i64", codegen_ops.tyU64(cg.arena))
         }
         if name == "__ptr_to_usize" {
             p := generateExpression(cg, ast.getExprId(rawArgs, 0))
@@ -2797,6 +2892,25 @@ vb.appendStr("__")
                 if structType.kind == types.KIND_POINTER && structType.elem != null {
                     let el: *types.Type = structType.elem
                     structType = el
+                }
+                // Built-in string methods (S1: additive, always bounds-checked at -O0..-O3)
+                if structType.kind == types.KIND_STRING {
+                    sv := codegen_ops.unwrapOptional(cg, generateExpression(cg, fnE.left))
+                    if fnE.text == "len" {
+                        cg.sc.needStrLen = true
+                        ca := arena_list.newArenaList(cg.arena, 1)
+                        ca.push(sv as *u8)
+                        return codegen_ops.emitTypedCall(cg, "@__sibe_strlen", ca, "i64", codegen_ops.tyUSize(cg.arena))
+                    }
+                    if fnE.text == "byteAt" {
+                        cg.sc.needStrLen = true
+                        tI64 := types.makePrimType(cg.arena, types.KIND_INT, "i64", 64, true, false, false)
+                        iv := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tI64), tI64)
+                        ca := arena_list.newArenaList(cg.arena, 2)
+                        ca.push(sv as *u8)
+                        ca.push(iv as *u8)
+                        return codegen_ops.emitTypedCall(cg, "@__sibe_str_byte_at", ca, "i8", codegen_ops.tyU8(cg.arena))
+                    }
                 }
                 // Monomorphized generic container methods: List<T> and Map<T>
                 if structType.kind == types.KIND_GENERIC && structType.elem != null {

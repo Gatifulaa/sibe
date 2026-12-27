@@ -577,6 +577,9 @@ jobs:
           done
           "./stage3/sibe${{ matrix.ext }}" run examples/01_hello.sib
           "./stage3/sibe${{ matrix.ext }}" run examples/06_stdlib_showcase.sib
+          "./stage3/sibe${{ matrix.ext }}" build examples/01_hello.sib -O0 --verify-ir --no-cache -o "hello_o0${{ matrix.ext }}"
+          "./hello_o0${{ matrix.ext }}"
+          rm -f "hello_o0${{ matrix.ext }}"
           EOF
 
       - name: Cleanup Linux i386 container
