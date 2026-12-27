@@ -7,9 +7,10 @@ import {
 func fnvHashStr(s: string) u64 {
     let h: u64 = 14695981039346656037
     n := bytes.strLen(s)
+    p := __str_to_ptr(s)
     let i: usize = 0
     while i < n {
-        b := u64(bytes.strByteAt(s, i))
+        b := u64(p[i])
         h = h ^ b
         h = h * 1099511628211
         i = i + 1

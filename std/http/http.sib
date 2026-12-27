@@ -123,9 +123,10 @@ func bytesToTextChecked(b: *bytes.Bytes) ?string {
 
 func hasControlOrNewline(s: string) bool {
     n := bytes.strLen(s)
+    p := __str_to_ptr(s)
     let i: usize = 0
     while i < n {
-        ch := bytes.strByteAt(s, i)
+        ch := p[i]
         if ch == '\r' || ch == '\n' || ch == '\0' {
             return true
         }
@@ -355,9 +356,10 @@ func parseHexSize(s: string) ?usize {
         return null
     }
     let val: usize = 0
+    pp := __str_to_ptr(pure)
     let i: usize = 0
     while i < n {
-        ch := bytes.strByteAt(pure, i)
+        ch := pp[i]
         hv := bytes.hexVal(ch)
         if hv < 0 {
             return null
