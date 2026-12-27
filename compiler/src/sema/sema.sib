@@ -1834,6 +1834,15 @@ impl Analyzer {
             return a.unknownType()
         }
 
+        if (ie.op == "<<" || ie.op == ">>") && lt.kind == types.KIND_INT && lt.bits > 0 {
+            let sNeg: bool = false
+            let sOk: bool = false
+            let sMag: u64 = a.evalConstIntMag(ie.right, &sNeg, &sOk)
+            if sOk && (sNeg || sMag >= u64(lt.bits)) {
+                a.addDiag(ie.line, ie.col, "E0211", "type", "cannot shift by count out of range", "constant shift count must be non-negative and less than the bit width", "")
+                return a.unknownType()
+            }
+        }
         if (ie.op == "/" || ie.op == "%") && (lt.kind == types.KIND_INT || rt.kind == types.KIND_INT) {
             if a.isConstIntZero(ie.right) {
                 a.addDiag(ie.line, ie.col, "E0208", "type", "cannot divide by zero", "divisor is constant zero", "")

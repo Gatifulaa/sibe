@@ -1164,13 +1164,33 @@ pub {
             res := cg.newTemp()
             opType := left.llvmType
             let isSigned: bool = true
+            let bitWidth: string = "64"
             if left.sibeType != null {
                 let ls: *types.Type = left.sibeType
                 if ls.kind != types.KIND_INT || !ls.signed { isSigned = false }
+                if ls.bits == 8 { bitWidth = "8" }
+                else if ls.bits == 16 { bitWidth = "16" }
+                else if ls.bits == 32 { bitWidth = "32" }
+                else if ls.bits == 128 { bitWidth = "128" }
             }
+            if cg.currentFunc == null {
+                panic("codegen: shift outside function context")
+            }
+            let fc: *codegen_types.FunctionContext = cg.currentFunc
+            // Unsigned comparison catches both negative counts and counts >= bit width.
+            isOob := cg.newTemp()
+            cg.emitTypedICmp(cg.curBB(), isOob, "uge", opType, right.reg, bitWidth)
+            oobBB := cg.newBasicBlock("shoob")
+            okBB := cg.newBasicBlock("shok")
+            cg.emitCondBr(cg.curBB(), isOob, oobBB.name, okBB.name)
+            fc.blocks.push(oobBB as *u8)
+            cg.pushInstr(oobBB, "call void @__sibe_shift_oob_panic()")
+            oobBB.terminator = "unreachable"
+            fc.blocks.push(okBB as *u8)
+            fc.currentBB = okBB
             let sop: string = "shl"
             if ie.op == ">>" { sop = if isSigned : "ashr" ? "lshr" }
-            cg.emitTypedOp(cg.curBB(), res, sop, opType, left.reg, right.reg)
+            cg.emitTypedOp(okBB, res, sop, opType, left.reg, right.reg)
             return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
         }
 
