@@ -18,6 +18,25 @@ pub {
         pub errMsg: string
     }
 
+    func pointerBits(t: Target) i32 {
+        dl := t.dataLayout
+        n := __str_len(dl)
+        p := __str_to_ptr(dl)
+        let i: usize = 0
+        while i + 4 < n {
+            if p[i] == u8('-') && p[i + 1] == u8('p') && p[i + 2] == u8(':') {
+                if p[i + 3] == u8('3') && p[i + 4] == u8('2') && (i + 5 >= n || p[i + 5] == u8(':') || p[i + 5] == u8('-')) {
+                    return 32
+                }
+                if p[i + 3] == u8('1') && p[i + 4] == u8('6') && (i + 5 >= n || p[i + 5] == u8(':') || p[i + 5] == u8('-')) {
+                    return 16
+                }
+            }
+            i = i + 1
+        }
+        64
+    }
+
     func toLowerAscii(arena: *mem.Arena, s: string) string {
         n := bytes.strLen(s)
         if n == 0 { return "" }

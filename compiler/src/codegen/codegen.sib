@@ -6,6 +6,7 @@ import {
     frontend/ast
     sema/types
     sema/null_own
+    backend/target
     backend/syscalls
     codegen/codegen_types
     codegen/codegen_ops
@@ -1168,10 +1169,11 @@ pub {
             if left.sibeType != null {
                 let ls: *types.Type = left.sibeType
                 if ls.kind != types.KIND_INT || !ls.signed { isSigned = false }
-                if ls.bits == 8 { bitWidth = "8" }
-                else if ls.bits == 16 { bitWidth = "16" }
-                else if ls.bits == 32 { bitWidth = "32" }
-                else if ls.bits == 128 { bitWidth = "128" }
+                let lBits: i32 = cg.effectiveBits(ls)
+                if lBits == 8 { bitWidth = "8" }
+                else if lBits == 16 { bitWidth = "16" }
+                else if lBits == 32 { bitWidth = "32" }
+                else if lBits == 128 { bitWidth = "128" }
             }
             if cg.currentFunc == null {
                 panic("codegen: shift outside function context")
@@ -1198,8 +1200,10 @@ pub {
             let ls: *types.Type = left.sibeType
             let rs: *types.Type = right.sibeType
             if ls.kind == types.KIND_INT && rs.kind == types.KIND_INT {
-                if ls.bits < rs.bits { left = codegen_ops.coerceValue(cg, left, rs) }
-                else if rs.bits < ls.bits { right = codegen_ops.coerceValue(cg, right, ls) }
+                let lBits: i32 = cg.effectiveBits(ls)
+                let rBits: i32 = cg.effectiveBits(rs)
+                if lBits < rBits { left = codegen_ops.coerceValue(cg, left, rs) }
+                else if rBits < lBits { right = codegen_ops.coerceValue(cg, right, ls) }
                 else { right = codegen_ops.coerceValue(cg, right, ls) }
             } else if ls.kind == types.KIND_FLOAT && rs.kind == types.KIND_FLOAT {
                 if ls.bits < rs.bits { left = codegen_ops.coerceValue(cg, left, rs) }
@@ -1389,7 +1393,9 @@ pub {
             b.appendStr(i8p)
             b.push(' ')
             b.appendStr(p.reg)
-            b.appendStr(", i64 ")
+            b.appendStr(", ")
+            b.appendStr(off.llvmType)
+            b.push(' ')
             b.appendStr(off.reg)
             cg.pushInstr(cg.curBB(), b.toString())
             return codegen_types.newIRVal(cg.arena, res, i8p, ptrU8)
@@ -1459,22 +1465,26 @@ pub {
         if name == "__ptr_to_usize" {
             p := generateExpression(cg, ast.getExprId(rawArgs, 0))
             res := cg.newTemp()
+            szTy := cg.sizeLLVMType()
             b := arena_list.newArenaBuf(cg.arena, 64)
             b.appendStr(res)
             b.appendStr(" = ptrtoint ")
             b.appendStr(p.llvmType)
             b.push(' ')
             b.appendStr(p.reg)
-            b.appendStr(" to i64")
+            b.appendStr(" to ")
+            b.appendStr(szTy)
             cg.pushInstr(cg.curBB(), b.toString())
-            return codegen_types.newIRVal(cg.arena, res, "i64", tUSize)
+            return codegen_types.newIRVal(cg.arena, res, szTy, codegen_ops.tyUSizeFor(cg))
         }
         if name == "__usize_to_ptr" {
             v := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tUSize), tUSize)
             res := cg.newTemp()
             b := arena_list.newArenaBuf(cg.arena, 64)
             b.appendStr(res)
-            b.appendStr(" = inttoptr i64 ")
+            b.appendStr(" = inttoptr ")
+            b.appendStr(v.llvmType)
+            b.push(' ')
             b.appendStr(v.reg)
             b.appendStr(" to ")
             b.appendStr(i8p)
@@ -1516,7 +1526,7 @@ pub {
             s := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tStr)
             al := arena_list.newArenaList(cg.arena, 2)
             al.push(s as *u8)
-            return codegen_ops.emitTypedCall(cg, "@__sibe_strlen", al, "i64", tUSize)
+            return emitCheckedI64ToSize(cg, codegen_ops.emitTypedCall(cg, "@__sibe_strlen", al, "i64", tI64), false)
         }
         if name == "__argc" {
             cg.sc.needArgs = true
@@ -1535,7 +1545,7 @@ pub {
             al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tStr) as *u8)
             al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tI32), tI32) as *u8)
             al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tI32), tI32) as *u8)
-            return codegen_ops.emitTypedCall(cg, "@__sibe_sys_open", al, "i64", tISize)
+            return emitCheckedI64ToSize(cg, codegen_ops.emitTypedCall(cg, "@__sibe_sys_open", al, "i64", tI64), true)
         }
         if name == "__sys_read" {
             cg.sc.needFileIO = true
@@ -1543,7 +1553,7 @@ pub {
             al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tISize), tISize) as *u8)
             al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrU8) as *u8)
             al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tUSize), tUSize) as *u8)
-            return codegen_ops.emitTypedCall(cg, "@__sibe_sys_read", al, "i64", tISize)
+            return emitCheckedI64ToSize(cg, codegen_ops.emitTypedCall(cg, "@__sibe_sys_read", al, "i64", tI64), true)
         }
         if name == "__sys_write_fd" {
             cg.sc.needFileIO = true
@@ -1552,7 +1562,7 @@ pub {
             al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tISize), tISize) as *u8)
             al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrU8) as *u8)
             al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tUSize), tUSize) as *u8)
-            return codegen_ops.emitTypedCall(cg, "@__sibe_sys_write_fd", al, "i64", tISize)
+            return emitCheckedI64ToSize(cg, codegen_ops.emitTypedCall(cg, "@__sibe_sys_write_fd", al, "i64", tI64), true)
         }
         if name == "__sys_close" {
             cg.sc.needFileIO = true
@@ -1564,7 +1574,7 @@ pub {
             cg.sc.needFileIO = true
             al := arena_list.newArenaList(cg.arena, 2)
             al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tISize), tISize) as *u8)
-            return codegen_ops.emitTypedCall(cg, "@__sibe_sys_fsize", al, "i64", tISize)
+            return emitCheckedI64ToSize(cg, codegen_ops.emitTypedCall(cg, "@__sibe_sys_fsize", al, "i64", tI64), true)
         }
         if name == "__sys_exit" {
             cg.sc.needExit = true
@@ -1663,7 +1673,7 @@ pub {
             cg.sc.needDir = true
             al := arena_list.newArenaList(cg.arena, 2)
             al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tStr) as *u8)
-            return codegen_ops.emitTypedCall(cg, "@__sibe_sys_dir_open", al, "i64", tISize)
+            return emitCheckedI64ToSize(cg, codegen_ops.emitTypedCall(cg, "@__sibe_sys_dir_open", al, "i64", tI64), true)
         }
         if name == "__sys_dir_next" {
             cg.sc.needDir = true
@@ -1793,7 +1803,7 @@ pub {
             al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tI64), tI64) as *u8)
             al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrU8) as *u8)
             al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tUSize), tUSize) as *u8)
-            return codegen_ops.emitTypedCall(cg, "@__sibe_net_read", al, "i64", tISize)
+            return emitCheckedI64ToSize(cg, codegen_ops.emitTypedCall(cg, "@__sibe_net_read", al, "i64", tI64), true)
         }
         if name == "__net_write" {
             cg.sc.needNet = true
@@ -1801,7 +1811,7 @@ pub {
             al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tI64), tI64) as *u8)
             al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrU8) as *u8)
             al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tUSize), tUSize) as *u8)
-            return codegen_ops.emitTypedCall(cg, "@__sibe_net_write", al, "i64", tISize)
+            return emitCheckedI64ToSize(cg, codegen_ops.emitTypedCall(cg, "@__sibe_net_write", al, "i64", tI64), true)
         }
         if name == "__net_close" {
             cg.sc.needNet = true
@@ -2110,7 +2120,7 @@ b.appendStr(bp)
                         cg.emitAllocaInEntry(buf, "[32 x i8]")
                         bp := cg.gepBuffer(buf, 32)
                         let val64: string = v.reg
-                        if st.bits < 64 {
+                        if v.llvmType != "i64" {
                             op := if st.signed : "sext" ? "zext"
                             ext := cg.newTemp()
                             eb := arena_list.newArenaBuf(cg.arena, 64)
@@ -2366,7 +2376,7 @@ b2.push(' ')
 b2.appendStr(szPtr)
         b2.appendStr(" to i64")
         cg.pushInstr(cg.curBB(), b2.toString())
-        codegen_types.newIRVal(cg.arena, sz, "i64", codegen_ops.tyUSize(cg.arena))
+        emitCheckedI64ToSize(cg, codegen_types.newIRVal(cg.arena, sz, "i64", codegen_ops.tyI64(cg.arena)), false)
     }
 
     func generateCastExpr(cg: *codegen_types.CodeGen, ce: *ast.ExprNode) *codegen_types.IRValue {
@@ -2729,6 +2739,46 @@ vb.appendStr("__")
         codegen_types.newIRVal(cg.arena, res, fieldLLVM, fieldSibe)
     }
 
+    func emitCheckedI64ToSize(cg: *codegen_types.CodeGen, val: *codegen_types.IRValue, isSigned: bool) *codegen_types.IRValue {
+        bits := target.pointerBits(cg.tgt)
+        outTy := if isSigned : codegen_ops.tyISizeFor(cg) ? codegen_ops.tyUSizeFor(cg)
+        if bits >= 64 {
+            return codegen_types.newIRVal(cg.arena, val.reg, "i64", outTy)
+        }
+        if cg.currentFunc == null {
+            panic("codegen: size conversion outside function context")
+        }
+        let fc: *codegen_types.FunctionContext = cg.currentFunc
+        let isOvf: string = ""
+        if isSigned {
+            isLow := cg.newTemp()
+            cg.emitTypedICmp(cg.curBB(), isLow, "slt", "i64", val.reg, "-2147483648")
+            isHigh := cg.newTemp()
+            cg.emitTypedICmp(cg.curBB(), isHigh, "sgt", "i64", val.reg, "2147483647")
+            isOvf = cg.newTemp()
+            cg.emitTypedOp(cg.curBB(), isOvf, "or", "i1", isLow, isHigh)
+        } else {
+            isOvf = cg.newTemp()
+            cg.emitTypedICmp(cg.curBB(), isOvf, "ugt", "i64", val.reg, "4294967295")
+        }
+        badBB := cg.newBasicBlock("szovf")
+        okBB := cg.newBasicBlock("szok")
+        cg.emitCondBr(cg.curBB(), isOvf, badBB.name, okBB.name)
+        fc.blocks.push(badBB as *u8)
+        cg.pushInstr(badBB, "call void @__sibe_size_ovf_panic()")
+        badBB.terminator = "unreachable"
+        fc.blocks.push(okBB as *u8)
+        fc.currentBB = okBB
+        truncRes := cg.newTemp()
+        tb := arena_list.newArenaBuf(cg.arena, 64)
+        tb.appendStr(truncRes)
+        tb.appendStr(" = trunc i64 ")
+        tb.appendStr(val.reg)
+        tb.appendStr(" to i32")
+        cg.pushInstr(okBB, tb.toString())
+        codegen_types.newIRVal(cg.arena, truncRes, "i32", outTy)
+    }
+
     func emitAtomicAlignCheck(cg: *codegen_types.CodeGen, ptrReg: string) {
         if cg.currentFunc == null {
             panic("codegen: atomic op outside function context")
@@ -2968,7 +3018,7 @@ vb.appendStr("__")
                         cg.sc.needStrLen = true
                         ca := arena_list.newArenaList(cg.arena, 1)
                         ca.push(sv as *u8)
-                        return codegen_ops.emitTypedCall(cg, "@__sibe_strlen", ca, "i64", codegen_ops.tyUSize(cg.arena))
+                        return emitCheckedI64ToSize(cg, codegen_ops.emitTypedCall(cg, "@__sibe_strlen", ca, "i64", codegen_ops.tyI64(cg.arena)), false)
                     }
                     if fnE.text == "byteAt" {
                         cg.sc.needStrLen = true
@@ -4026,7 +4076,7 @@ lv.sibeType = fSibe
             if mName == "len" {
                 lv := cg.newTemp()
                 cg.emitLoad(cg.curBB(), lv, mLenFld, "i64")
-                return codegen_types.newIRVal(cg.arena, lv, "i64", types.makePrimType(cg.arena, types.KIND_INT, "usize", 64, false, false, false))
+                return emitCheckedI64ToSize(cg, codegen_types.newIRVal(cg.arena, lv, "i64", codegen_ops.tyI64(cg.arena)), false)
             }
 
             keyVal := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), codegen_ops.tyString(cg.arena)), codegen_ops.tyString(cg.arena))
@@ -4875,7 +4925,7 @@ lv.sibeType = fSibe
         if mName == "len" {
             lv := cg.newTemp()
             cg.emitLoad(cg.curBB(), lv, lenPtrFld, "i64")
-            return codegen_types.newIRVal(cg.arena, lv, "i64", types.makePrimType(cg.arena, types.KIND_INT, "usize", 64, false, false, false))
+            return emitCheckedI64ToSize(cg, codegen_types.newIRVal(cg.arena, lv, "i64", codegen_ops.tyI64(cg.arena)), false)
         }
 
         if mName == "push" {
@@ -4969,7 +5019,7 @@ lv.sibeType = fSibe
             return codegen_ops.voidIRVal(cg)
         }
 
-        usizeTy := types.makePrimType(cg.arena, types.KIND_INT, "usize", 64, false, false, false)
+        usizeTy := codegen_ops.tyUSizeFor(cg)
         idxVal := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), usizeTy), usizeTy)
         curLen := cg.newTemp()
         cg.emitLoad(cg.curBB(), curLen, lenPtrFld, "i64")
@@ -6128,7 +6178,8 @@ out.appendStr(retLLVM)
 out.push(' ')
 out.appendStr(sibeMain)
             out.appendLine("()")
-            if retSibe.kind == types.KIND_INT && retSibe.bits < 32 {
+            let rb: i32 = cg.effectiveBits(retSibe)
+            if retSibe.kind == types.KIND_INT && rb < 32 {
                 op := if retSibe.signed : "sext" ? "zext"
                 out.appendStr("  %ret = ")
 out.appendStr(op)
@@ -6136,7 +6187,7 @@ out.push(' ')
 out.appendStr(retLLVM)
                 out.appendLine(" %raw to i32")
                 out.appendLine("  ret i32 %ret")
-            } else if retSibe.kind == types.KIND_INT && retSibe.bits >= 64 {
+            } else if retSibe.kind == types.KIND_INT && rb >= 64 {
                 out.appendStr("  %ret = trunc ")
 out.appendStr(retLLVM)
                 out.appendLine(" %raw to i32")

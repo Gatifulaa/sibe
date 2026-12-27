@@ -6,6 +6,7 @@ import {
     frontend/ast
     sema/types
     sema/null_own
+    backend/target
     codegen/codegen_types
 }
 
@@ -20,6 +21,8 @@ pub {
     func tyU64(a: *mem.Arena) *types.Type { types.makePrimType(a, types.KIND_INT, "u64", 64, false, false, false) }
     func tyUSize(a: *mem.Arena) *types.Type { types.makePrimType(a, types.KIND_INT, "usize", 64, false, true, false) }
     func tyISize(a: *mem.Arena) *types.Type { types.makePrimType(a, types.KIND_INT, "isize", 64, true, true, false) }
+    func tyUSizeFor(cg: *codegen_types.CodeGen) *types.Type { types.makeSizeType(cg.arena, false, target.pointerBits(cg.tgt)) }
+    func tyISizeFor(cg: *codegen_types.CodeGen) *types.Type { types.makeSizeType(cg.arena, true, target.pointerBits(cg.tgt)) }
     func tyF64(a: *mem.Arena) *types.Type { types.makePrimType(a, types.KIND_FLOAT, "f64", 64, false, false, false) }
     func tyString(a: *mem.Arena) *types.Type { types.makePrimType(a, types.KIND_STRING, "string", 64, false, false, false) }
     func tyNull(a: *mem.Arena) *types.Type { types.makePrimType(a, types.KIND_NULL, "null", 0, false, false, false) }
@@ -164,7 +167,9 @@ pub {
                 return codegen_types.newIRVal(cg.arena, val.reg, targetLLVM, target)
             }
             res := cg.newTemp()
-            if vst.bits < target.bits {
+            let vBits: i32 = cg.effectiveBits(vst)
+            let tBits: i32 = cg.effectiveBits(target)
+            if vBits < tBits {
                 op := if vst.signed : "sext" ? "zext"
                 b := arena_list.newArenaBuf(cg.arena, 64)
                 b.appendStr(res)
@@ -179,7 +184,7 @@ pub {
                 cg.pushInstr(cg.curBB(), b.toString())
                 return codegen_types.newIRVal(cg.arena, res, targetLLVM, target)
             }
-            if vst.bits > target.bits {
+            if vBits > tBits {
                 b := arena_list.newArenaBuf(cg.arena, 64)
                 b.appendStr(res)
                 b.appendStr(" = trunc ")
@@ -578,7 +583,7 @@ pub {
                 return
             }
             let val64: string = v.reg
-            if st.bits < 64 {
+            if v.llvmType != "i64" {
                 op := if st.signed : "sext" ? "zext"
                 ext := cg.newTemp()
                 eb := arena_list.newArenaBuf(cg.arena, 64)

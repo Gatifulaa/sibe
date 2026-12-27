@@ -3,7 +3,9 @@ import {
     std/mem
 }
 
-const MAX_ARENA_ELEMS: usize = 576460752303423487
+func maxArenaElems() usize {
+    if sizeof(usize) <= 4 : usize(134217727) ? usize(576460752303423487)
+}
 
 pub {
     struct ArenaList {
@@ -94,7 +96,7 @@ pub {
 
     func newArenaList(a: *mem.Arena, initCap: usize) *ArenaList {
         c := if initCap < 8 : usize(8) ? initCap
-        if c > MAX_ARENA_ELEMS : panic("ArenaList: capacity overflow")
+        if c > maxArenaElems() : panic("ArenaList: capacity overflow")
         raw := arenaAllocZeroed(a, c * 8)
         hdr := arenaAllocZeroed(a, sizeof(ArenaList)) as *ArenaList
         hdr.arena = a
@@ -132,7 +134,7 @@ pub impl ArenaList {
 
     func push(l: *ArenaList, item: *u8) {
         if l.len >= l.cap {
-            nc := if l.cap == 0 : usize(8) ? (if l.cap > MAX_ARENA_ELEMS / 2 : MAX_ARENA_ELEMS ? l.cap * 2)
+            nc := if l.cap == 0 : usize(8) ? (if l.cap > maxArenaElems() / 2 : maxArenaElems() ? l.cap * 2)
             nr := arenaAllocZeroed(l.arena, nc * 8)
             if l.len > 0 {
                 __memcpy(nr, l.items as *u8, l.len * 8)

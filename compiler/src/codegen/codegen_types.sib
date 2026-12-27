@@ -632,12 +632,23 @@ pub impl CodeGen {
         cg.llvmTypeFromSibe(t)
     }
 
+    func sizeLLVMType(cg: *CodeGen) string {
+        if target.pointerBits(cg.tgt) == 32 { return "i32" }
+        "i64"
+    }
+
+    func effectiveBits(cg: *CodeGen, t: *types.Type) i32 {
+        if t.kind == types.KIND_INT && t.isSize { return target.pointerBits(cg.tgt) }
+        t.bits
+    }
+
     func llvmTypeFromSibe(cg: *CodeGen, tOpt: ?*types.Type) string {
         if tOpt == null { return "i32" }
         let t: *types.Type = tOpt
         if t.kind == types.KIND_VOID || t.kind == types.KIND_NEVER { return "{}" }
         if t.kind == types.KIND_BOOL { return "i1" }
         if t.kind == types.KIND_INT {
+            if t.isSize { return cg.sizeLLVMType() }
             b := arena_list.newArenaBuf(cg.arena, 8)
             b.push('i')
             b.appendI64(i64(t.bits))
@@ -729,7 +740,8 @@ pub impl CodeGen {
             return 1
         }
         if t.kind == types.KIND_INT || t.kind == types.KIND_FLOAT {
-            let sz: i64 = i64(t.bits / 8)
+            let bits: i32 = if t.kind == types.KIND_INT && t.isSize : target.pointerBits(cg.tgt) ? t.bits
+            let sz: i64 = i64(bits / 8)
             if sz == 0 { sz = 4 }
             let al: i64 = sz
             if al > 16 { al = 16 }
