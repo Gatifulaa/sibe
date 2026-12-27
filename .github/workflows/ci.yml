@@ -349,12 +349,14 @@ jobs:
             test "$HOST_HASH" = "206dd3cd3d4c8eea0e40744bca56352b06714f00d3f53dd8de17b0cdd3101cc0"
             cp "/c/Program Files/LLVM/bin/LLVM-C.dll" bootstrap-x64/
             export SIBE_STD="${GITHUB_WORKSPACE}/std"
+            git worktree add --detach intermediate-src "${INTERMEDIATE_SHA}"
             (
               export LLVM_HOME='C:\Program Files\LLVM'
               export PATH="/c/Program Files/LLVM/bin:${PATH}"
-              cd compiler
-              ../bootstrap-x64/sibe-x64.exe build . --verify-ir --no-cache -o ../bootstrap-x64/sibe-host-fixed.exe
+              cd intermediate-src/compiler
+              ../../bootstrap-x64/sibe-x64.exe build . --verify-ir --no-cache -o ../../bootstrap-x64/sibe-host-fixed.exe
             )
+            git worktree remove --force intermediate-src
             (
               cd compiler
               ../bootstrap-x64/sibe-host-fixed.exe build . --target i686-pc-windows-msvc --verify-ir --no-cache -o ../stage1/sibe.exe
