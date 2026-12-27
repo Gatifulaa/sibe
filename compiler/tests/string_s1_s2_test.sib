@@ -1,0 +1,100 @@
+import {
+    std/bytes
+    std/io
+    std/list
+    std/mem
+    std/os
+    driver/driver
+}
+
+func runOobCase(a: *mem.Arena, tag: string, optLevel: i32) {
+    src := "func main() {\n    s := \"hi\"\n    _ := s.byteAt(2)\n}\n"
+    srcPath := os.joinPath(os.tempDir(), bytes.strConcat("sibe_s1_oob_", bytes.strConcat(tag, ".sib")))
+    exePath := os.joinPath(os.tempDir(), bytes.strConcat("sibe_s1_oob_", bytes.strConcat(tag, os.exeExt())))
+    assert(io.writeFile(srcPath, src), "failed to write OOB test source")
+
+    cfg := driver.newBuildConfig(a)
+    cfg.inputFile = srcPath
+    cfg.outputFile = exePath
+    cfg.optLevel = optLevel
+    cfg.forceRebuild = true
+    cfg.quiet = true
+    buildErr := driver.runBuild(a, cfg)
+    assertEq(buildErr, "")
+
+    emptyArgs := list.newStrList()
+    res := os.exec(exePath, emptyArgs)
+    _ := os.removeFile(exePath)
+    _ := os.removeFile(srcPath)
+
+    assertEq(res.exitCode, i32(1))
+    assert(bytes.strContains(res.stderr, "index out of bounds"), bytes.strConcat("expected OOB panic message for ", tag))
+}
+
+@test
+func test_string_s1_len_byte_at_and_oob_panics() {
+    empty := ""
+    assertEq(empty.len(), usize(0))
+
+    s := "olá"
+    // UTF-8 byte length: 'o' (1) + 'l' (1) + 'á' (2: 0xC3, 0xA1) = 4
+    assertEq(s.len(), usize(4))
+    assertEq(s.byteAt(0), u8('o'))
+    assertEq(s.byteAt(1), u8('l'))
+    assertEq(s.byteAt(2), u8(0xC3))
+    assertEq(s.byteAt(3), u8(0xA1))
+
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    runOobCase(a, "O0", 0)
+    runOobCase(a, "O3", 3)
+    a.destroy()
+}
+
+@test
+func test_string_s2_len_helpers_preserve_embedded_nul() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    b1Opt := a.alloc(3)
+    b2Opt := a.alloc(3)
+    b3Opt := a.alloc(3)
+    assert(b1Opt != null && b2Opt != null && b3Opt != null, "alloc failed")
+    if b1Opt == null || b2Opt == null || b3Opt == null {
+        a.destroy()
+        return
+    }
+    let p1: *u8 = b1Opt
+    let p2: *u8 = b2Opt
+    let p3: *u8 = b3Opt
+    // p1 = "a\0b", p2 = "a\0b", p3 = "a\0c"
+    p1[0] = u8('a')
+    p1[1] = u8(0)
+    p1[2] = u8('b')
+    p2[0] = u8('a')
+    p2[1] = u8(0)
+    p2[2] = u8('b')
+    p3[0] = u8('a')
+    p3[1] = u8(0)
+    p3[2] = u8('c')
+
+    assert(__str_eq_len(p1, 3, p2, 3), "equal strings with embedded NUL must match")
+    assert(!__str_eq_len(p1, 3, p3, 3), "strings differing after embedded NUL must not match")
+    assert(!__str_eq_len(p1, 3, p2, 1), "different lengths must not match")
+
+    let joined: *u8 = __str_concat_len(p1, 3, p3, 3)
+    assertEq(joined[0], u8('a'))
+    assertEq(joined[1], u8(0))
+    assertEq(joined[2], u8('b'))
+    assertEq(joined[3], u8('a'))
+    assertEq(joined[4], u8(0))
+    assertEq(joined[5], u8('c'))
+    assertEq(joined[6], u8(0))
+
+    let h1: u64 = __siphash13_len(p1, 3, 123456789, 987654321)
+    let h2: u64 = __siphash13_len(p2, 3, 123456789, 987654321)
+    let h3: u64 = __siphash13_len(p3, 3, 123456789, 987654321)
+    assertEq(h1, h2)
+    assert(h1 != h3, "siphash13_len must distinguish bytes after embedded NUL")
+
+    a.destroy()
+}

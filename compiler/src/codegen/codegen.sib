@@ -1323,6 +1323,42 @@ pub {
             cg.pushInstr(cg.curBB(), tb.toString())
             return codegen_types.newIRVal(cg.arena, stPtr, i8p, ptrU64)
         }
+        if name == "__str_eq_len" {
+            ap := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8), ptrU8)
+            al0 := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tI64), tI64)
+            bp := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), ptrU8), ptrU8)
+            bl0 := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 3), tI64), tI64)
+            ca := arena_list.newArenaList(cg.arena, 4)
+            ca.push(ap as *u8)
+            ca.push(al0 as *u8)
+            ca.push(bp as *u8)
+            ca.push(bl0 as *u8)
+            return codegen_ops.emitTypedCall(cg, "@__sibe_str_eq_len", ca, "i1", codegen_ops.tyBool(cg.arena))
+        }
+        if name == "__str_concat_len" {
+            ap := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8), ptrU8)
+            al0 := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tI64), tI64)
+            bp := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), ptrU8), ptrU8)
+            bl0 := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 3), tI64), tI64)
+            ca := arena_list.newArenaList(cg.arena, 4)
+            ca.push(ap as *u8)
+            ca.push(al0 as *u8)
+            ca.push(bp as *u8)
+            ca.push(bl0 as *u8)
+            return codegen_ops.emitTypedCall(cg, "@__sibe_str_concat_len", ca, i8p, ptrU8)
+        }
+        if name == "__siphash13_len" {
+            kp := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8), ptrU8)
+            kl := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tI64), tI64)
+            k0 := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), codegen_ops.tyU64(cg.arena)), codegen_ops.tyU64(cg.arena))
+            k1 := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 3), codegen_ops.tyU64(cg.arena)), codegen_ops.tyU64(cg.arena))
+            ca := arena_list.newArenaList(cg.arena, 4)
+            ca.push(kp as *u8)
+            ca.push(kl as *u8)
+            ca.push(k0 as *u8)
+            ca.push(k1 as *u8)
+            return codegen_ops.emitTypedCall(cg, "@__sibe_siphash13_len", ca, "i64", codegen_ops.tyU64(cg.arena))
+        }
         if name == "__ptr_to_usize" {
             p := generateExpression(cg, ast.getExprId(rawArgs, 0))
             res := cg.newTemp()
@@ -2797,6 +2833,25 @@ vb.appendStr("__")
                 if structType.kind == types.KIND_POINTER && structType.elem != null {
                     let el: *types.Type = structType.elem
                     structType = el
+                }
+                // Built-in string methods (S1: additive, always bounds-checked at -O0..-O3)
+                if structType.kind == types.KIND_STRING {
+                    sv := codegen_ops.unwrapOptional(cg, generateExpression(cg, fnE.left))
+                    if fnE.text == "len" {
+                        cg.sc.needStrLen = true
+                        ca := arena_list.newArenaList(cg.arena, 1)
+                        ca.push(sv as *u8)
+                        return codegen_ops.emitTypedCall(cg, "@__sibe_strlen", ca, "i64", codegen_ops.tyUSize(cg.arena))
+                    }
+                    if fnE.text == "byteAt" {
+                        cg.sc.needStrLen = true
+                        tI64 := types.makePrimType(cg.arena, types.KIND_INT, "i64", 64, true, false, false)
+                        iv := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tI64), tI64)
+                        ca := arena_list.newArenaList(cg.arena, 2)
+                        ca.push(sv as *u8)
+                        ca.push(iv as *u8)
+                        return codegen_ops.emitTypedCall(cg, "@__sibe_str_byte_at", ca, "i8", codegen_ops.tyU8(cg.arena))
+                    }
                 }
                 // Monomorphized generic container methods: List<T> and Map<T>
                 if structType.kind == types.KIND_GENERIC && structType.elem != null {

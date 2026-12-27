@@ -1950,6 +1950,9 @@ impl Analyzer {
         else if name == "__next_arena_id" { ret = types.makePrimType(a.arena, types.KIND_INT, "u32", 32, false, false, false) }
         else if name == "__sys_entropy" { ret = a.i32Type() }
         else if name == "__rng_tls_state" { ret = types.makePtrType(a.arena, types.makePrimType(a.arena, types.KIND_INT, "u64", 64, false, false, false)) }
+        else if name == "__str_eq_len" { ret = a.boolType() }
+        else if name == "__str_concat_len" { ret = a.ptrU8Type() }
+        else if name == "__siphash13_len" { ret = types.makePrimType(a.arena, types.KIND_INT, "u64", 64, false, false, false) }
         else if name == "__cast_ptr_usize" { ret = a.ptrUsizeType() }
         else if name == "__cast_ptr_i64" { ret = a.ptrI64Type() }
         else if name == "__cast_ptr_u64" {
@@ -2532,6 +2535,26 @@ impl Analyzer {
             if recvT.kind == types.KIND_POINTER && recvT.elem != null {
                 let el: *types.Type = recvT.elem
                 recvT = el
+            }
+            if recvT.kind == types.KIND_STRING {
+                let mNm: string = fnE.text
+                if mNm == "len" {
+                    if ast.exprIdListLen(args) != 0 {
+                        a.addDiag(fnE.line, fnE.col, "E0501", "call", "string.len takes no arguments", "wrong argument count", "s.len()")
+                    }
+                    return a.usizeType()
+                }
+                if mNm == "byteAt" {
+                    if ast.exprIdListLen(args) != 1 {
+                        a.addDiag(fnE.line, fnE.col, "E0501", "call", "string.byteAt takes 1 index argument", "wrong argument count", "s.byteAt(0)")
+                    } else {
+                        it := a.analyzeExpr(ast.getExprId(args, 0), true)
+                        if it.kind != types.KIND_UNKNOWN && it.kind != types.KIND_INT {
+                            a.addDiag(fnE.line, fnE.col, "E0202", "type", "string.byteAt index must be an integer", "expected integer", "")
+                        }
+                    }
+                    return a.u8Type()
+                }
             }
             if recvT.kind == types.KIND_GENERIC && recvT.elem != null {
                 let elemT: *types.Type = recvT.elem
