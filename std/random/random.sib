@@ -116,7 +116,7 @@ pub {
     // bool returns a random boolean from this thread's OS-seeded Rng.
     // Not suitable for cryptographic secrets.
     func bool() bool {
-        (u64() & 1) == 1
+        (nextFromPtr(getThreadRng()) & 1) == 1
     }
 
     // range returns an unbiased random i64 in [min, max] inclusive.

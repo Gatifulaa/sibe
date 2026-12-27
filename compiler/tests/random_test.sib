@@ -2,6 +2,8 @@ import {
     std/random
     std/thread
     std/bytes
+    std/list
+    std/os
 }
 
 @test
@@ -147,4 +149,37 @@ func test_random_direct_threads_and_secure_bytes() {
         j = j + 1
     }
     assert(tailNz, "secureBytes(512) tail chunk must be filled")
+}
+
+@test
+func test_random_panics_subprocess() {
+    caseOpt := os.getenv("SIBE_RANDOM_PANIC_CASE")
+    if caseOpt != null {
+        let mode: string = caseOpt
+        if mode == "range" {
+            _ := random.range(5, 1)
+            return
+        }
+        if mode == "index" {
+            _ := random.index(0)
+            return
+        }
+    }
+
+    argv := os.args()
+    assert(argv.len() >= usize(1), "expected argv[0] for subprocess panic test")
+    exe := argv.get(0)
+    emptyArgs := list.newStrList()
+
+    assert(os.setenv("SIBE_RANDOM_PANIC_CASE", "range"), "setenv range failed")
+    resRange := os.exec(exe, emptyArgs)
+    assert(os.setenv("SIBE_RANDOM_PANIC_CASE", ""), "clear env failed")
+    assertEq(resRange.exitCode, i32(1))
+    assert(bytes.strContains(resRange.stderr, "min (5) must not be greater than max (1)"), "unexpected range panic stderr")
+
+    assert(os.setenv("SIBE_RANDOM_PANIC_CASE", "index"), "setenv index failed")
+    resIdx := os.exec(exe, emptyArgs)
+    assert(os.setenv("SIBE_RANDOM_PANIC_CASE", ""), "clear env failed")
+    assertEq(resIdx.exitCode, i32(1))
+    assert(bytes.strContains(resIdx.stderr, "len must be greater than 0"), "unexpected index panic stderr")
 }

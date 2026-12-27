@@ -2686,7 +2686,7 @@ vb.appendStr("__")
                 prim := types.primitiveByName(cg.arena, nm)
                 if prim != null {
                     let pt: *types.Type = prim
-                    if pt.kind != types.KIND_VOID && pt.kind != types.KIND_NULL && !cg.funcDecls.has(cg.mangleName(cg.packageName, nm)) && ast.exprIdListLen(rawArgs) == 1 {
+                    if pt.kind != types.KIND_VOID && pt.kind != types.KIND_NULL && ast.exprIdListLen(rawArgs) == 1 {
                         val := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), pt)
                         return codegen_ops.generateTypeCast(cg, pt, val)
                     }

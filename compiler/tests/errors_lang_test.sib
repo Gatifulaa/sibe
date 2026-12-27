@@ -166,34 +166,59 @@ func tailFallibleVoid(fail: bool) !void {
     _ := 1
 }
 
+func explicitVoidErr() !void {
+    return error(13, "explicit void")
+}
+
 @test
 func test_fallible_implicit_tail_returns() {
     a := tailFallibleIf(true)
-    if a == error { assert(false, "tailFallibleIf(true) failed"); return }
+    if a == error {
+        assert(false, "tailFallibleIf(true) failed")
+        return
+    }
     assertEq(a, 10)
 
     b := tailFallibleIf(false)
-    if b == error { assert(false, "tailFallibleIf(false) failed"); return }
+    if b == error {
+        assert(false, "tailFallibleIf(false) failed")
+        return
+    }
     assertEq(b, 20)
 
     c := tailFallibleIfExpr(true)
-    if c == error { assert(false, "tailFallibleIfExpr(true) failed"); return }
+    if c == error {
+        assert(false, "tailFallibleIfExpr(true) failed")
+        return
+    }
     assertEq(c, 11)
 
     d := tailFallibleIfExpr(false)
-    if d == error { assert(false, "tailFallibleIfExpr(false) failed"); return }
+    if d == error {
+        assert(false, "tailFallibleIfExpr(false) failed")
+        return
+    }
     assertEq(d, 22)
 
     m1 := tailFallibleMatch(1)
-    if m1 == error { assert(false, "tailFallibleMatch(1) failed"); return }
+    if m1 == error {
+        assert(false, "tailFallibleMatch(1) failed")
+        return
+    }
     assertEq(m1, 100)
 
     m2 := tailFallibleMatch(9)
-    if m2 == error { assert(false, "tailFallibleMatch(9) failed"); return }
+    if m2 == error {
+        assert(false, "tailFallibleMatch(9) failed")
+        return
+    }
     assertEq(m2, 300)
 
     v1 := tailFallibleVoid(false)
-    if v1 == error { assert(false, "tailFallibleVoid(false) failed"); return }
+    if v1 == error {
+        assert(false, "tailFallibleVoid(false) failed")
+        return
+    }
 
     v2 := tailFallibleVoid(true)
     if v2 == error {
@@ -202,4 +227,15 @@ func test_fallible_implicit_tail_returns() {
         return
     }
     assert(false, "expected tailFallibleVoid(true) to return error")
+}
+
+@test
+func test_explicit_void_error() {
+    ve := explicitVoidErr()
+    if ve == error {
+        assertEq(ve.code, 13)
+        assertEq(ve.msg, "explicit void")
+        return
+    }
+    assert(false, "expected explicitVoidErr() to return error")
 }

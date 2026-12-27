@@ -77,3 +77,57 @@ func test_sema_move_and_borrow_checks() {
     assert(bytes.strContains(__ptr_to_str(anStore.errors.get(0)), "E0624"), "expected E0624 code")
     a.destroy()
 }
+
+func checkPrimNameAmbiguity(a: *mem.Arena, primName: string, lit: string, retVal: string) {
+    // 1. Without a module function of that name, bare prim(x) is a valid cast
+    srcOk := bytes.strConcat("func f() ", bytes.strConcat(primName, bytes.strConcat(" { ", bytes.strConcat(primName, bytes.strConcat("(", bytes.strConcat(lit, ") }\n"))))))
+    pOk := parser.parseProgram(a, srcOk, "prim_ok.sib")
+    assertEq(pOk.errors.len(), usize(0))
+    anOk := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(anOk, pOk)
+    assertEq(anOk.errors.len(), usize(0))
+
+    // 2. With a module function of that name, bare prim(x) is E0108 with try: "x as prim"
+    srcErr := bytes.strConcat("func ", bytes.strConcat(primName, bytes.strConcat("() ", bytes.strConcat(primName, bytes.strConcat(" { ", bytes.strConcat(retVal, bytes.strConcat(" }\nfunc f() ", bytes.strConcat(primName, bytes.strConcat(" { ", bytes.strConcat(primName, bytes.strConcat("(", bytes.strConcat(lit, ") }\n"))))))))))))
+    pErr := parser.parseProgram(a, srcErr, "prim_err.sib")
+    assertEq(pErr.errors.len(), usize(0))
+    anErr := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(anErr, pErr)
+    assert(anErr.errors.len() >= 1, bytes.strConcat("expected E0108 for primitive ", primName))
+    msg := __ptr_to_str(anErr.errors.get(0))
+    assert(bytes.strContains(msg, "E0108"), bytes.strConcat("expected E0108 code for ", primName))
+    wantTry := bytes.strConcat("try: ", bytes.strConcat(lit, bytes.strConcat(" as ", primName)))
+    assert(bytes.strContains(msg, wantTry), bytes.strConcat("expected try suggestion for ", primName))
+
+    // 3. Applying the suggested "x as prim" compiles cleanly even when func prim() exists
+    srcFix := bytes.strConcat("func ", bytes.strConcat(primName, bytes.strConcat("() ", bytes.strConcat(primName, bytes.strConcat(" { ", bytes.strConcat(retVal, bytes.strConcat(" }\nfunc f() ", bytes.strConcat(primName, bytes.strConcat(" { ", bytes.strConcat(lit, bytes.strConcat(" as ", bytes.strConcat(primName, " }\n"))))))))))))
+    pFix := parser.parseProgram(a, srcFix, "prim_fix.sib")
+    assertEq(pFix.errors.len(), usize(0))
+    anFix := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(anFix, pFix)
+    assertEq(anFix.errors.len(), usize(0))
+}
+
+@test
+func test_primitive_name_func_ambiguity_all_types() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    checkPrimNameAmbiguity(a, "i8", "1", "1")
+    checkPrimNameAmbiguity(a, "i16", "1", "1")
+    checkPrimNameAmbiguity(a, "i32", "1", "1")
+    checkPrimNameAmbiguity(a, "i64", "1", "1")
+    checkPrimNameAmbiguity(a, "i128", "1", "1")
+    checkPrimNameAmbiguity(a, "isize", "1", "1")
+    checkPrimNameAmbiguity(a, "u8", "1", "1")
+    checkPrimNameAmbiguity(a, "u16", "1", "1")
+    checkPrimNameAmbiguity(a, "u32", "1", "1")
+    checkPrimNameAmbiguity(a, "u64", "1", "1")
+    checkPrimNameAmbiguity(a, "u128", "1", "1")
+    checkPrimNameAmbiguity(a, "usize", "1", "1")
+    checkPrimNameAmbiguity(a, "f32", "1", "1.0")
+    checkPrimNameAmbiguity(a, "f64", "1", "1.0")
+    checkPrimNameAmbiguity(a, "bool", "true", "true")
+
+    a.destroy()
+}
