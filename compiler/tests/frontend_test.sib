@@ -120,8 +120,8 @@ func test_diag_multispan_exact_alignment_tabs_and_utf8() {
     sp2 := arena_list.newArenaList(a, 2)
     sp2.push(diag.newDiagSpan(a, 2, 9, 3, false, "") as *u8)
     sp2.push(diag.newDiagSpan(a, 2, 15, 6, true, "this value is a 'string'") as *u8)
-    out2 := diag.formatDiagMulti(a, "error", "main.sib", "E0202", 2, 15, src2, "cannot assign a 'string' value to 'x' of type 'i32'", sp2, "note: use an 'i32' value or change the type of 'x'")
-    exp2 := "error[E0202]: cannot assign a 'string' value to 'x' of type 'i32'\n  > main.sib:2:15\n   |\n 2 | \tlet x: i32 = \"olá\"\n   | \t       ~~~   ^^^^^ this value is a 'string'\n  note: use an 'i32' value or change the type of 'x'"
+    out2 := diag.formatDiagMulti(a, "error", "main.sib", "E0202", 2, 15, src2, "cannot assign a value of type 'string' to 'x' of type 'i32'", sp2, "note: use a value of type 'i32' or change the type of 'x'")
+    exp2 := "error[E0202]: cannot assign a value of type 'string' to 'x' of type 'i32'\n  > main.sib:2:15\n   |\n 2 | \tlet x: i32 = \"olá\"\n   | \t       ~~~   ^^^^^ this value is a 'string'\n  note: use a value of type 'i32' or change the type of 'x'"
     assertEq(out2, exp2)
 
     // Full-line try: replacement for E0101

@@ -3050,7 +3050,7 @@ impl Analyzer {
                     dtStr := types.typeString(a.arena, dt)
                     vtStr := types.typeString(a.arena, vt)
                     msg := arena_list.arenaConcat(a.arena, "cannot assign a '", arena_list.arenaConcat(a.arena, vtStr, arena_list.arenaConcat(a.arena, "' value to '", arena_list.arenaConcat(a.arena, st.name, arena_list.arenaConcat(a.arena, "' of type '", arena_list.arenaConcat(a.arena, dtStr, "'"))))))
-                    note := arena_list.arenaConcat(a.arena, "note: use a '", arena_list.arenaConcat(a.arena, dtStr, arena_list.arenaConcat(a.arena, "' value or change the type of '", arena_list.arenaConcat(a.arena, st.name, "'"))))
+                    note := arena_list.arenaConcat(a.arena, "note: use a value of type '", arena_list.arenaConcat(a.arena, dtStr, arena_list.arenaConcat(a.arena, "' or change the type of '", arena_list.arenaConcat(a.arena, st.name, "'"))))
                     if !ast.isNoType(st.ty) && st.expr != null {
                         tyNode := ast.getTypeFromArenas(a.astArenas, st.ty)
                         exNode := st.expr as *ast.ExprNode
@@ -3088,8 +3088,14 @@ impl Analyzer {
                     a.pendingErrSym = null
                     a.pendingErrType = vt.elem
                     a.pendingErrRawType = vt
-                    a.pendingErrLine = st.line
-                    a.pendingErrCol = st.col
+                    if st.expr != null {
+                        let ex: *ast.ExprNode = st.expr
+                        a.pendingErrLine = ex.line
+                        a.pendingErrCol = ex.col
+                    } else {
+                        a.pendingErrLine = st.line
+                        a.pendingErrCol = st.col
+                    }
                     a.pendingErrIsDiscard = true
                     a.pendingErrStmt = stId
                 }
@@ -3165,8 +3171,14 @@ impl Analyzer {
                 a.pendingErrSym = sym
                 a.pendingErrType = vt.elem
                 a.pendingErrRawType = vt
-                a.pendingErrLine = st.line
-                a.pendingErrCol = st.col
+                if st.expr != null {
+                    let ex: *ast.ExprNode = st.expr
+                    a.pendingErrLine = ex.line
+                    a.pendingErrCol = ex.col
+                } else {
+                    a.pendingErrLine = st.line
+                    a.pendingErrCol = st.col
+                }
                 a.pendingErrIsDiscard = false
                 a.pendingErrStmt = stId
             }
@@ -3441,9 +3453,13 @@ impl Analyzer {
             return
         }
         if isDisc {
-            a.addDiag(pLine, pCol, "E0612", "error-safety", "cannot discard a fallible result in a function that does not return '!T'", "error must be handled here", "note: bind the result to a variable and handle it with 'if x == error { ... }'")
+            spans := arena_list.newArenaList(a.arena, 1)
+            spans.push(diag.newDiagSpan(a.arena, pLine, pCol, a.callSpanLenAt(pLine, pCol), true, "error must be handled here") as *u8)
+            a.addDiagMulti(pLine, pCol, "E0612", "cannot discard a fallible result in a function that does not return '!T'", spans, "note: bind the result to a variable and handle it with 'if x == error { ... }'")
         } else {
-            a.addDiag(pLine, pCol, "E0612", "error-safety", "cannot ignore a fallible result without checking it immediately", "error is not checked in the next statement", "note: add 'if x == error { return }' right after the call")
+            spans := arena_list.newArenaList(a.arena, 1)
+            spans.push(diag.newDiagSpan(a.arena, pLine, pCol, a.callSpanLenAt(pLine, pCol), true, "error is not checked in the next statement") as *u8)
+            a.addDiagMulti(pLine, pCol, "E0612", "cannot ignore a fallible result without checking it immediately", spans, "note: add 'if x == error { return }' right after the call")
         }
     }
 
