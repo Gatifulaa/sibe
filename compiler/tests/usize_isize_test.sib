@@ -1,6 +1,8 @@
 import {
     std/bytes
     std/mem
+    std/atomic
+    std/random
 }
 
 struct SizePair {
@@ -39,5 +41,25 @@ func test_usize_isize_match_pointer_width() {
     assert(mv != null, "Map<i32>.get hit")
     if mv != null {
         assertEq(mv, 99)
+    }
+
+    // Atomics and OS entropy must work natively on both 32-bit and 64-bit targets
+    let atm: atomic.AtomicI64 = atomic.atomicI64(10)
+    assertEq(atm.add(5), i64(10))
+    assertEq(atm.load(), i64(15))
+
+    sb := random.secureBytes(32)
+    if sb == error { panic("secureBytes(32) failed on native target") }
+    assertEq(sb.len(), usize(32))
+
+    // 2^32 boundary check
+    let big64: u64 = u64(4294967296)
+    if ptrSz == usize(4) {
+        // On 32-bit targets, max usize is 2^32 - 1 (4294967295)
+        let uMax: usize = usize(0) - usize(1)
+        assertEq(u64(uMax), u64(4294967295))
+    } else {
+        let uBig: usize = usize(big64)
+        assertEq(u64(uBig), big64)
     }
 }
