@@ -1575,7 +1575,7 @@ pub {
             cg.sc.needFileIO = true
             al := arena_list.newArenaList(cg.arena, 2)
             al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tISize), tI64) as *u8)
-            return emitCheckedI64ToSize(cg, codegen_ops.emitTypedCall(cg, "@__sibe_sys_fsize", al, "i64", tI64), true)
+            return codegen_ops.emitTypedCall(cg, "@__sibe_sys_fsize", al, "i64", tI64)
         }
         if name == "__sys_exit" {
             cg.sc.needExit = true
