@@ -1825,6 +1825,7 @@ pub {
         }
         if name == "__atomic_load_i64" {
             ptrV := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8)
+            emitAtomicAlignCheck(cg, ptrV.reg)
             res := cg.newTemp()
             b := arena_list.newArenaBuf(cg.arena, 64)
             b.appendStr(res)
@@ -1837,6 +1838,7 @@ pub {
         if name == "__atomic_store_i64" {
             ptrV := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8)
             valV := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tI64), tI64)
+            emitAtomicAlignCheck(cg, ptrV.reg)
             b := arena_list.newArenaBuf(cg.arena, 64)
             b.appendStr("store atomic i64 ")
             b.appendStr(valV.reg)
@@ -1849,6 +1851,7 @@ pub {
         if name == "__atomic_add_i64" || name == "__atomic_sub_i64" || name == "__atomic_swap_i64" {
             ptrV := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8)
             valV := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tI64), tI64)
+            emitAtomicAlignCheck(cg, ptrV.reg)
             rmwOp := if name == "__atomic_add_i64" : "add" ? if name == "__atomic_sub_i64" : "sub" ? "xchg"
             res := cg.newTemp()
             b := arena_list.newArenaBuf(cg.arena, 80)
@@ -1867,6 +1870,7 @@ pub {
             ptrV := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8)
             expV := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tI64), tI64)
             desV := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tI64), tI64)
+            emitAtomicAlignCheck(cg, ptrV.reg)
             pair := cg.newTemp()
             b := arena_list.newArenaBuf(cg.arena, 96)
             b.appendStr(pair)
@@ -2723,6 +2727,32 @@ vb.appendStr("__")
         res := cg.newTemp()
         cg.emitLoad(cg.curBB(), res, fieldPtr, fieldLLVM)
         codegen_types.newIRVal(cg.arena, res, fieldLLVM, fieldSibe)
+    }
+
+    func emitAtomicAlignCheck(cg: *codegen_types.CodeGen, ptrReg: string) {
+        if cg.currentFunc == null {
+            panic("codegen: atomic op outside function context")
+        }
+        let fc: *codegen_types.FunctionContext = cg.currentFunc
+        addr := cg.newTemp()
+        ab := arena_list.newArenaBuf(cg.arena, 64)
+        ab.appendStr(addr)
+        ab.appendStr(" = ptrtoint ptr ")
+        ab.appendStr(ptrReg)
+        ab.appendStr(" to i64")
+        cg.pushInstr(cg.curBB(), ab.toString())
+        rem := cg.newTemp()
+        cg.emitTypedOp(cg.curBB(), rem, "and", "i64", addr, "7")
+        isMis := cg.newTemp()
+        cg.emitTypedICmp(cg.curBB(), isMis, "ne", "i64", rem, "0")
+        badBB := cg.newBasicBlock("atmbad")
+        okBB := cg.newBasicBlock("atmok")
+        cg.emitCondBr(cg.curBB(), isMis, badBB.name, okBB.name)
+        fc.blocks.push(badBB as *u8)
+        cg.pushInstr(badBB, "call void @__sibe_atomic_align_panic()")
+        badBB.terminator = "unreachable"
+        fc.blocks.push(okBB as *u8)
+        fc.currentBB = okBB
     }
 
     func generateIndexExpression(cg: *codegen_types.CodeGen, ie: *ast.ExprNode) *codegen_types.IRValue {
