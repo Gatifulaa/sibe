@@ -1305,6 +1305,24 @@ pub {
             cg.pushInstr(cg.curBB(), tb.toString())
             return codegen_types.newIRVal(cg.arena, id32, "i32", types.makePrimType(cg.arena, types.KIND_INT, "u32", 32, false, false, false))
         }
+        if name == "__sys_entropy" {
+            bufVal := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8), ptrU8)
+            lenVal := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tI64), tI64)
+            al := arena_list.newArenaList(cg.arena, 2)
+            al.push(bufVal as *u8)
+            al.push(lenVal as *u8)
+            return codegen_ops.emitTypedCall(cg, "@__sibe_sys_entropy", al, "i32", tI32)
+        }
+        if name == "__rng_tls_state" {
+            stPtr := cg.newTemp()
+            tb := arena_list.newArenaBuf(cg.arena, 64)
+            tb.appendStr(stPtr)
+            tb.appendStr(" = call ")
+            tb.appendStr(i8p)
+            tb.appendStr(" @__sibe_rng_tls_state()")
+            cg.pushInstr(cg.curBB(), tb.toString())
+            return codegen_types.newIRVal(cg.arena, stPtr, i8p, ptrU64)
+        }
         if name == "__ptr_to_usize" {
             p := generateExpression(cg, ast.getExprId(rawArgs, 0))
             res := cg.newTemp()
@@ -2668,7 +2686,7 @@ vb.appendStr("__")
                 prim := types.primitiveByName(cg.arena, nm)
                 if prim != null {
                     let pt: *types.Type = prim
-                    if pt.kind != types.KIND_VOID && pt.kind != types.KIND_NULL && !cg.funcDecls.has(cg.mangleName(cg.packageName, nm)) && ast.exprIdListLen(rawArgs) == 1 {
+                    if pt.kind != types.KIND_VOID && pt.kind != types.KIND_NULL && ast.exprIdListLen(rawArgs) == 1 {
                         val := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), pt)
                         return codegen_ops.generateTypeCast(cg, pt, val)
                     }
@@ -3582,6 +3600,25 @@ lv.sibeType = fSibe
         fc.currentBB = dnBB
     }
 
+    func emitGenericSipHash13(cg: *codegen_types.CodeGen, keyPtr: string, k0Fld: string, k1Fld: string) string {
+        k0 := cg.newTemp()
+        cg.emitLoad(cg.curBB(), k0, k0Fld, "i64")
+        k1 := cg.newTemp()
+        cg.emitLoad(cg.curBB(), k1, k1Fld, "i64")
+        res := cg.newTemp()
+        hb := arena_list.newArenaBuf(cg.arena, 96)
+        hb.appendStr(res)
+        hb.appendStr(" = call i64 @__sibe_siphash13(ptr ")
+        hb.appendStr(keyPtr)
+        hb.appendStr(", i64 ")
+        hb.appendStr(k0)
+        hb.appendStr(", i64 ")
+        hb.appendStr(k1)
+        hb.appendStr(")")
+        cg.pushInstr(cg.curBB(), hb.toString())
+        res
+    }
+
     func emitGenericFnv1a64(cg: *codegen_types.CodeGen, keyPtr: string) string {
         let fc: *codegen_types.FunctionContext = cg.currentFunc as *codegen_types.FunctionContext
         // FNV-1a 64-bit: offset=0xcbf29ce484222325 (-3750763034362895579), prime=0x100000001b3 (1099511628211)
@@ -3783,6 +3820,26 @@ lv.sibeType = fSibe
             btp.appendStr(", i32 0, i32 5")
             cg.pushInstr(cg.curBB(), btp.toString())
 
+            mK0Fld := cg.newTemp()
+            bk0p := arena_list.newArenaBuf(cg.arena, 96)
+            bk0p.appendStr(mK0Fld)
+            bk0p.appendStr(" = getelementptr inbounds ")
+            bk0p.appendStr(cLLVM)
+            bk0p.appendStr(", ptr ")
+            bk0p.appendStr(recvPtr)
+            bk0p.appendStr(", i32 0, i32 6")
+            cg.pushInstr(cg.curBB(), bk0p.toString())
+
+            mK1Fld := cg.newTemp()
+            bk1p := arena_list.newArenaBuf(cg.arena, 96)
+            bk1p.appendStr(mK1Fld)
+            bk1p.appendStr(" = getelementptr inbounds ")
+            bk1p.appendStr(cLLVM)
+            bk1p.appendStr(", ptr ")
+            bk1p.appendStr(recvPtr)
+            bk1p.appendStr(", i32 0, i32 7")
+            cg.pushInstr(cg.curBB(), bk1p.toString())
+
             if mName == "len" {
                 lv := cg.newTemp()
                 cg.emitLoad(cg.curBB(), lv, mLenFld, "i64")
@@ -3908,6 +3965,21 @@ lv.sibeType = fSibe
                 ieb.appendStr(curCap0)
                 ieb.appendStr(", 0")
                 cg.pushInstr(cg.curBB(), ieb.toString())
+                initKeyBB := cg.newBasicBlock("map.initk")
+                afterInitKeyBB := cg.newBasicBlock("map.initk.dn")
+                cg.emitCondBr(cg.curBB(), isEight, initKeyBB.name, afterInitKeyBB.name)
+                fc.blocks.push(initKeyBB as *u8)
+                fc.currentBB = initKeyBB
+                ikb := arena_list.newArenaBuf(cg.arena, 96)
+                ikb.appendStr("call void @__sibe_map_init_key(ptr ")
+                ikb.appendStr(mK0Fld)
+                ikb.appendStr(", ptr ")
+                ikb.appendStr(mK1Fld)
+                ikb.appendStr(")")
+                cg.pushInstr(cg.curBB(), ikb.toString())
+                cg.emitBr(cg.curBB(), afterInitKeyBB.name)
+                fc.blocks.push(afterInitKeyBB as *u8)
+                fc.currentBB = afterInitKeyBB
                 nCap := cg.newTemp()
                 ncb := arena_list.newArenaBuf(cg.arena, 64)
                 ncb.appendStr(nCap)
@@ -4076,7 +4148,7 @@ lv.sibeType = fSibe
                 cg.pushInstr(cg.curBB(), ovpb.toString())
                 oVal := cg.newTemp()
                 cg.emitLoad(cg.curBB(), oVal, ovPtr, elemLLVM)
-                rhH := emitGenericFnv1a64(cg, oKey)
+                rhH := emitGenericSipHash13(cg, oKey, mK0Fld, mK1Fld)
                 rhSlot0 := cg.newTemp()
                 rs0b := arena_list.newArenaBuf(cg.arena, 48)
                 rs0b.appendStr(rhSlot0)
@@ -4194,7 +4266,7 @@ lv.sibeType = fSibe
                 mkb.appendStr(curC)
                 mkb.appendStr(", 1")
                 cg.pushInstr(cg.curBB(), mkb.toString())
-                kh := emitGenericFnv1a64(cg, keyVal.reg)
+                kh := emitGenericSipHash13(cg, keyVal.reg, mK0Fld, mK1Fld)
                 slot0 := cg.newTemp()
                 s0b := arena_list.newArenaBuf(cg.arena, 48)
                 s0b.appendStr(slot0)
@@ -4439,7 +4511,7 @@ lv.sibeType = fSibe
             mkb.appendStr(curC)
             mkb.appendStr(", 1")
             cg.pushInstr(cg.curBB(), mkb.toString())
-            kh := emitGenericFnv1a64(cg, keyVal.reg)
+            kh := emitGenericSipHash13(cg, keyVal.reg, mK0Fld, mK1Fld)
             slot0 := cg.newTemp()
             s0b := arena_list.newArenaBuf(cg.arena, 48)
             s0b.appendStr(slot0)
@@ -5408,6 +5480,17 @@ lv.isMut = false
             }
             val := generateExpressionWithTarget(cg, st.expr, retSibeOpt)
             if bytes.strLen(cg.curBB().terminator) == 0 {
+                if retSibeOpt != null {
+                    let rst: *types.Type = retSibeOpt
+                    if rst.kind == types.KIND_FALLIBLE {
+                        let alreadyFallible: bool = val.sibeType != null && val.sibeType.kind == types.KIND_FALLIBLE
+                        if !alreadyFallible {
+                            wrappedOk := emitWrapFallibleOk(cg, val, rst, retType)
+                            cg.emitRet(cg.curBB(), wrappedOk, retType)
+                            return
+                        }
+                    }
+                }
                 cval := codegen_ops.coerceValue(cg, val, retSibeOpt)
                 cg.emitRet(cg.curBB(), cval.reg, retType)
             }
@@ -5626,6 +5709,9 @@ lv.sibeType = elemSibe
             bb := fc.blocks.get(i) as *codegen_types.BasicBlock
             if bytes.strLen(bb.terminator) == 0 {
                 if retType == "void" { cg.emitRetVoid(bb) }
+                else if fc.retSibeType != null && fc.retSibeType.kind == types.KIND_FALLIBLE && (fc.retSibeType.elem == null || fc.retSibeType.elem.kind == types.KIND_VOID) {
+                    cg.emitRet(bb, "{ i1 true, i32 0, ptr null }", retType)
+                }
                 else { cg.emitRet(bb, cg.zeroValue(retType), retType) }
             }
             i = i + 1

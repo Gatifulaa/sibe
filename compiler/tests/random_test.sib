@@ -1,0 +1,185 @@
+import {
+    std/random
+    std/thread
+    std/bytes
+    std/list
+    std/os
+}
+
+@test
+func test_random_seeded_deterministic_and_bounds() {
+    let r1: random.Rng = random.seeded(42)
+    let r2: random.Rng = random.seeded(42)
+    let r3: random.Rng = random.seeded(43)
+
+    // Same seed produces identical sequence
+    let a0: u64 = r1.u64()
+    let a1: u64 = r1.u64()
+    let a2: u64 = r1.u64()
+    let a3: u64 = r1.u64()
+    assertEq(a0, r2.u64())
+    assertEq(a1, r2.u64())
+    assertEq(a2, r2.u64())
+    assertEq(a3, r2.u64())
+
+    // Golden sequence for seeded(42) (must match across all 8 targets)
+    assertEq(a0, u64(1546998764402558742))
+    assertEq(a1, u64(6990951692964543102))
+    assertEq(a2, u64(12544586762248559009))
+    assertEq(a3, u64(17057574109182124193))
+
+    // Different seed produces different sequence
+    assert(a0 != r3.u64(), "different seeds must produce different values")
+
+    // Exact bounds: min == max
+    assertEq(r1.range(7, 7), i64(7))
+    assertEq(r1.range(-123, -123), i64(-123))
+
+    // Inclusive range [-5, 5] hits bounds and never escapes
+    let seenMin: bool = false
+    let seenMax: bool = false
+    let i: usize = 0
+    while i < 400 {
+        v := r1.range(-5, 5)
+        assert(v >= i64(-5) && v <= i64(5), "range out of bounds")
+        if v == i64(-5) { seenMin = true }
+        if v == i64(5) { seenMax = true }
+        i = i + 1
+    }
+    assert(seenMin && seenMax, "inclusive range should hit both endpoints")
+
+    // Extreme i64 bounds (full 64-bit span, no overflow)
+    let i64Min: i64 = -9223372036854775807 - 1
+    let i64Max: i64 = 9223372036854775807
+    let seenNeg: bool = false
+    let seenPos: bool = false
+    let j: usize = 0
+    while j < 64 {
+        ev := r1.range(i64Min, i64Max)
+        if ev < i64(0) { seenNeg = true }
+        if ev > i64(0) { seenPos = true }
+        j = j + 1
+    }
+    assert(seenNeg && seenPos, "full i64 range should span negative and positive values")
+    assertEq(r1.range(i64Min, i64Min), i64Min)
+    assertEq(r1.range(i64Max, i64Max), i64Max)
+
+    // index(len)
+    assertEq(r1.index(1), usize(0))
+    let k: usize = 0
+    while k < 100 {
+        idx := r1.index(10)
+        assert(idx < usize(10), "index out of bounds")
+        k = k + 1
+    }
+
+    // bool()
+    let seenT: bool = false
+    let seenF: bool = false
+    let m: usize = 0
+    while m < 64 {
+        if r1.bool() { seenT = true } else { seenF = true }
+        m = m + 1
+    }
+    assert(seenT && seenF, "bool should produce both true and false")
+
+    println("seeded(42): {} {} {} {}", a0, a1, a2, a3)
+}
+
+@test
+func test_random_direct_threads_and_secure_bytes() {
+    // Direct module functions (thread-local OS-seeded)
+    let d0: u64 = random.u64()
+    let d1: u64 = random.u64()
+    assert(d0 != d1, "consecutive direct u64 calls should differ")
+    _ := random.bool()
+    rv := random.range(10, 20)
+    assert(rv >= i64(10) && rv <= i64(20), "direct range out of bounds")
+    ri := random.index(5)
+    assert(ri < usize(5), "direct index out of bounds")
+
+    // Two threads must get distinct TLS sequences
+    let t1Out: u64 = 0
+    let t2Out: u64 = 0
+    let p1: *u64 = &t1Out
+    let p2: *u64 = &t2Out
+    h1 := thread.spawn(func() i64 {
+        *p1 = random.u64()
+        0
+    })
+    h2 := thread.spawn(func() i64 {
+        *p2 = random.u64()
+        0
+    })
+    assert(h1.join() == i64(0), "thread 1 join failed")
+    assert(h2.join() == i64(0), "thread 2 join failed")
+    assert(t1Out != t2Out, "two threads must not repeat the same TLS random sequence")
+    assert(t1Out != d0 && t2Out != d0, "worker threads must not repeat main thread sequence")
+
+    // secureBytes (separate from Rng)
+    b0 := random.secureBytes(0)
+    if b0 == error { panic("secureBytes(0) failed") }
+    assertEq(b0.len(), usize(0))
+
+    b32a := random.secureBytes(32)
+    if b32a == error { panic("secureBytes(32) a failed") }
+    b32b := random.secureBytes(32)
+    if b32b == error { panic("secureBytes(32) b failed") }
+    assertEq(b32a.len(), usize(32))
+    assertEq(b32b.len(), usize(32))
+    p32a := b32a.dataPtr()
+    p32b := b32b.dataPtr()
+    let diff: bool = false
+    let i: usize = 0
+    while i < 32 {
+        if p32a[i] != p32b[i] { diff = true }
+        i = i + 1
+    }
+    assert(diff, "consecutive secureBytes(32) calls must differ")
+
+    // Multi-chunk > 256 bytes (macOS getentropy limit)
+    b512 := random.secureBytes(512)
+    if b512 == error { panic("secureBytes(512) failed") }
+    assertEq(b512.len(), usize(512))
+    p512 := b512.dataPtr()
+    let tailNz: bool = false
+    let j: usize = 256
+    while j < 512 {
+        if p512[j] != u8(0) { tailNz = true }
+        j = j + 1
+    }
+    assert(tailNz, "secureBytes(512) tail chunk must be filled")
+}
+
+@test
+func test_random_panics_subprocess() {
+    caseOpt := os.getenv("SIBE_RANDOM_PANIC_CASE")
+    if caseOpt != null {
+        let mode: string = caseOpt
+        if mode == "range" {
+            _ := random.range(5, 1)
+            return
+        }
+        if mode == "index" {
+            _ := random.index(0)
+            return
+        }
+    }
+
+    argv := os.args()
+    assert(argv.len() >= usize(1), "expected argv[0] for subprocess panic test")
+    exe := argv.get(0)
+    emptyArgs := list.newStrList()
+
+    assert(os.setenv("SIBE_RANDOM_PANIC_CASE", "range"), "setenv range failed")
+    resRange := os.exec(exe, emptyArgs)
+    assert(os.setenv("SIBE_RANDOM_PANIC_CASE", ""), "clear env failed")
+    assertEq(resRange.exitCode, i32(1))
+    assert(bytes.strContains(resRange.stderr, "min (5) must not be greater than max (1)"), "unexpected range panic stderr")
+
+    assert(os.setenv("SIBE_RANDOM_PANIC_CASE", "index"), "setenv index failed")
+    resIdx := os.exec(exe, emptyArgs)
+    assert(os.setenv("SIBE_RANDOM_PANIC_CASE", ""), "clear env failed")
+    assertEq(resIdx.exitCode, i32(1))
+    assert(bytes.strContains(resIdx.stderr, "len must be greater than 0"), "unexpected index panic stderr")
+}

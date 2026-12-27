@@ -1948,6 +1948,8 @@ impl Analyzer {
         if name == "__alloc" || name == "__usize_to_ptr" || name == "__cast_i64_ptr" { ret = a.ptrU8Type() }
         else if name == "__ptr_to_usize" { ret = a.usizeType() }
         else if name == "__next_arena_id" { ret = types.makePrimType(a.arena, types.KIND_INT, "u32", 32, false, false, false) }
+        else if name == "__sys_entropy" { ret = a.i32Type() }
+        else if name == "__rng_tls_state" { ret = types.makePtrType(a.arena, types.makePrimType(a.arena, types.KIND_INT, "u64", 64, false, false, false)) }
         else if name == "__cast_ptr_usize" { ret = a.ptrUsizeType() }
         else if name == "__cast_ptr_i64" { ret = a.ptrI64Type() }
         else if name == "__cast_ptr_u64" {
@@ -2362,6 +2364,34 @@ impl Analyzer {
             if nm == "i8" || nm == "i16" || nm == "i32" || nm == "i64" || nm == "i128" || nm == "isize" ||
                nm == "u8" || nm == "u16" || nm == "u32" || nm == "u64" || nm == "u128" || nm == "usize" ||
                nm == "f32" || nm == "f64" || nm == "bool" {
+                let pSymOpt: ?*null_own.Symbol = a.scope.resolve(nm)
+                let hasUserFunc: bool = false
+                if pSymOpt != null {
+                    let ps: *null_own.Symbol = pSymOpt
+                    if ps.kind == null_own.SYM_FUNC && !ps.isBuiltin {
+                        hasUserFunc = true
+                    }
+                }
+                if hasUserFunc {
+                    let ai: usize = 0
+                    while ai < ast.exprIdListLen(args) {
+                        _ := a.analyzeExpr(ast.getExprId(args, ai), true)
+                        ai = ai + 1
+                    }
+                    let tryHint: string = ""
+                    if ast.exprIdListLen(args) == 1 {
+                        let a0: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, ast.getExprId(args, 0))
+                        let argTxt: string = if a0.kind == ast.EXPR_IDENT || a0.kind == ast.EXPR_INT || a0.kind == ast.EXPR_FLOAT || a0.kind == ast.EXPR_BOOL : a0.text ? "x"
+                        tryHint = arena_list.arenaConcat(a.arena, argTxt, arena_list.arenaConcat(a.arena, " as ", nm))
+                    } else {
+                        tryHint = arena_list.arenaConcat(a.arena, "x as ", nm)
+                    }
+                    a.addDiag(fnE.line, fnE.col, "E0108", "resolution",
+                        arena_list.arenaConcat(a.arena, "cannot call '", arena_list.arenaConcat(a.arena, nm, "' without qualifier because a function with this name is declared in this module")),
+                        arena_list.arenaConcat(a.arena, "ambiguous between primitive cast and function '", arena_list.arenaConcat(a.arena, nm, "'")),
+                        tryHint)
+                    return a.unknownType()
+                }
                 if ast.exprIdListLen(args) > 0 { _ := a.analyzeExpr(ast.getExprId(args, 0), true) }
                 prim := types.primitiveByName(a.arena, nm)
                 if prim != null {

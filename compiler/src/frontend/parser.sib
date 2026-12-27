@@ -865,7 +865,8 @@ impl Parser {
             if !ast.isNoStmt(st) {
                 let sl: *ast.StmtIdList = blk.stmts
                 ast.pushStmtId(sl, st)
-            } else if p.pos == bp {
+            }
+            if p.pos == bp {
                 p.advance()
             }
         }
@@ -1558,6 +1559,12 @@ impl Parser {
         if k == lexer.TOK_LBRACKET {
             p.advance()
             items := p.parseArgList(lexer.TOK_RBRACKET)
+            if p.atKind(lexer.TOK_SEMICOLON) {
+                p.addErr(p.cur(), "cannot use array repeat syntax '[value; count]'; list each element explicitly or allocate with std/mem")
+                while !p.atKind(lexer.TOK_RBRACKET) && !p.atKind(lexer.TOK_RBRACE) && !p.atKind(lexer.TOK_EOF) {
+                    p.advance()
+                }
+            }
             p.expectKind(lexer.TOK_RBRACKET, "expected ']' closing array literal")
             ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
             ex.kind = ast.EXPR_ARRAY

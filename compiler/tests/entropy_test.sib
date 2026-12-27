@@ -1,0 +1,72 @@
+import {
+    std/mem
+}
+
+@test
+func test_sys_entropy_valid_multichunk_and_failures() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // 1. len == 0 succeeds even with null buffer
+    rc0 := __sys_entropy(null as *u8, 0)
+    assertEq(rc0, i32(0))
+
+    // 2. null buffer with len > 0 MUST fail explicitly (never silent success)
+    rcNull := __sys_entropy(null as *u8, 32)
+    assert(rcNull != i32(0), "null buffer with positive length must fail")
+
+    // 3. Two consecutive 32-byte reads succeed, are non-zero, and differ
+    b1Opt := a.alloc(32)
+    b2Opt := a.alloc(32)
+    assert(b1Opt != null, "b1 alloc failed")
+    assert(b2Opt != null, "b2 alloc failed")
+    if b1Opt == null || b2Opt == null {
+        a.destroy()
+        return
+    }
+    let b1: *u8 = b1Opt
+    let b2: *u8 = b2Opt
+    let z: usize = 0
+    while z < 32 {
+        b1[z] = u8(0)
+        b2[z] = u8(0)
+        z = z + 1
+    }
+    assertEq(__sys_entropy(b1, 32), i32(0))
+    assertEq(__sys_entropy(b2, 32), i32(0))
+
+    let anyNonZero: bool = false
+    let anyDiff: bool = false
+    let i: usize = 0
+    while i < 32 {
+        if b1[i] != u8(0) { anyNonZero = true }
+        if b1[i] != b2[i] { anyDiff = true }
+        i = i + 1
+    }
+    assert(anyNonZero, "entropy bytes must not be all zero")
+    assert(anyDiff, "consecutive 32-byte entropy calls must differ")
+
+    // 4. Multi-chunk read (512 bytes > macOS getentropy 256-byte limit)
+    bigOpt := a.alloc(512)
+    assert(bigOpt != null, "big alloc failed")
+    if bigOpt == null {
+        a.destroy()
+        return
+    }
+    let big: *u8 = bigOpt
+    let k: usize = 0
+    while k < 512 {
+        big[k] = u8(0)
+        k = k + 1
+    }
+    assertEq(__sys_entropy(big, 512), i32(0))
+    let tailNonZero: bool = false
+    let j: usize = 256
+    while j < 512 {
+        if big[j] != u8(0) { tailNonZero = true }
+        j = j + 1
+    }
+    assert(tailNonZero, "second chunk (>256 bytes) must be filled by OS entropy")
+
+    a.destroy()
+}
