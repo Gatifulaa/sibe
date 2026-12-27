@@ -229,6 +229,24 @@ pub {
                 cg.emitAllocaInEntry(arrPtr, arrVal.llvmType)
                 cg.emitStore(cg.curBB(), arrVal.reg, arrPtr, arrVal.llvmType)
             }
+            if leftSibe.size > 0 {
+                if cg.currentFunc == null {
+                    panic("codegen: array index outside function context")
+                }
+                let fc: *codegen_types.FunctionContext = cg.currentFunc
+                lenBuf := arena_list.newArenaBuf(cg.arena, 24)
+                lenBuf.appendU64(u64(leftSibe.size))
+                isOob := cg.newTemp()
+                cg.emitTypedICmp(cg.curBB(), isOob, "uge", "i64", idxVal.reg, lenBuf.toString())
+                oobBB := cg.newBasicBlock("arroob")
+                okBB := cg.newBasicBlock("arrok")
+                cg.emitCondBr(cg.curBB(), isOob, oobBB.name, okBB.name)
+                fc.blocks.push(oobBB as *u8)
+                cg.pushInstr(oobBB, "call void @__sibe_array_oob_panic()")
+                oobBB.terminator = "unreachable"
+                fc.blocks.push(okBB as *u8)
+                fc.currentBB = okBB
+            }
             arrLLVM := cg.llvmTypeFromSibe(leftSibe)
             elPtr := cg.newTemp()
             cg.emitArrayGEP(cg.curBB(), elPtr, arrLLVM, arrPtr, idxVal.reg)
@@ -1146,13 +1164,33 @@ pub {
             res := cg.newTemp()
             opType := left.llvmType
             let isSigned: bool = true
+            let bitWidth: string = "64"
             if left.sibeType != null {
                 let ls: *types.Type = left.sibeType
                 if ls.kind != types.KIND_INT || !ls.signed { isSigned = false }
+                if ls.bits == 8 { bitWidth = "8" }
+                else if ls.bits == 16 { bitWidth = "16" }
+                else if ls.bits == 32 { bitWidth = "32" }
+                else if ls.bits == 128 { bitWidth = "128" }
             }
+            if cg.currentFunc == null {
+                panic("codegen: shift outside function context")
+            }
+            let fc: *codegen_types.FunctionContext = cg.currentFunc
+            // Unsigned comparison catches both negative counts and counts >= bit width.
+            isOob := cg.newTemp()
+            cg.emitTypedICmp(cg.curBB(), isOob, "uge", opType, right.reg, bitWidth)
+            oobBB := cg.newBasicBlock("shoob")
+            okBB := cg.newBasicBlock("shok")
+            cg.emitCondBr(cg.curBB(), isOob, oobBB.name, okBB.name)
+            fc.blocks.push(oobBB as *u8)
+            cg.pushInstr(oobBB, "call void @__sibe_shift_oob_panic()")
+            oobBB.terminator = "unreachable"
+            fc.blocks.push(okBB as *u8)
+            fc.currentBB = okBB
             let sop: string = "shl"
             if ie.op == ">>" { sop = if isSigned : "ashr" ? "lshr" }
-            cg.emitTypedOp(cg.curBB(), res, sop, opType, left.reg, right.reg)
+            cg.emitTypedOp(okBB, res, sop, opType, left.reg, right.reg)
             return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
         }
 
@@ -1192,17 +1230,17 @@ pub {
             return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
         }
         if ie.op == "+" {
-            op := if isFloat : "fadd" ? if isSigned : "add nsw" ? "add"
+            op := if isFloat : "fadd" ? "add"
             cg.emitTypedOp(cg.curBB(), res, op, opType, left.reg, right.reg)
             return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
         }
         if ie.op == "-" {
-            op := if isFloat : "fsub" ? if isSigned : "sub nsw" ? "sub"
+            op := if isFloat : "fsub" ? "sub"
             cg.emitTypedOp(cg.curBB(), res, op, opType, left.reg, right.reg)
             return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
         }
         if ie.op == "*" {
-            op := if isFloat : "fmul" ? if isSigned : "mul nsw" ? "mul"
+            op := if isFloat : "fmul" ? "mul"
             cg.emitTypedOp(cg.curBB(), res, op, opType, left.reg, right.reg)
             return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
         }
@@ -1347,7 +1385,7 @@ pub {
             res := cg.newTemp()
             b := arena_list.newArenaBuf(cg.arena, 64)
             b.appendStr(res)
-            b.appendStr(" = getelementptr inbounds i8, ")
+            b.appendStr(" = getelementptr i8, ")
             b.appendStr(i8p)
             b.push(' ')
             b.appendStr(p.reg)
@@ -5730,7 +5768,7 @@ lv.sibeType = elemSibe
             stepCur := cg.newTemp()
             cg.emitLoad(stepBB, stepCur, idxAlloca, elemLLVM)
             nextIdx := cg.newTemp()
-            stepOp := if elemSibe.signed : "add nsw" ? "add"
+            stepOp := "add"
             cg.emitTypedOp(stepBB, nextIdx, stepOp, elemLLVM, stepCur, "1")
             cg.emitStore(stepBB, nextIdx, idxAlloca, elemLLVM)
             cg.emitBr(stepBB, condBB.name)
@@ -5807,7 +5845,7 @@ lv.sibeType = elemSibe
         stepCur := cg.newTemp()
         cg.emitLoad(stepBB, stepCur, idxAlloca, "i64")
         nextIdx := cg.newTemp()
-        cg.emitTypedOp(stepBB, nextIdx, "add nsw", "i64", stepCur, "1")
+        cg.emitTypedOp(stepBB, nextIdx, "add", "i64", stepCur, "1")
         cg.emitStore(stepBB, nextIdx, idxAlloca, "i64")
         cg.emitBr(stepBB, condBB.name)
 

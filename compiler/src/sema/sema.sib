@@ -1834,6 +1834,15 @@ impl Analyzer {
             return a.unknownType()
         }
 
+        if (ie.op == "<<" || ie.op == ">>") && lt.kind == types.KIND_INT && lt.bits > 0 {
+            let sNeg: bool = false
+            let sOk: bool = false
+            let sMag: u64 = a.evalConstIntMag(ie.right, &sNeg, &sOk)
+            if sOk && (sNeg || sMag >= u64(lt.bits)) {
+                a.addDiag(ie.line, ie.col, "E0211", "type", "cannot shift by count out of range", "constant shift count must be non-negative and less than the bit width", "")
+                return a.unknownType()
+            }
+        }
         if (ie.op == "/" || ie.op == "%") && (lt.kind == types.KIND_INT || rt.kind == types.KIND_INT) {
             if a.isConstIntZero(ie.right) {
                 a.addDiag(ie.line, ie.col, "E0208", "type", "cannot divide by zero", "divisor is constant zero", "")
@@ -2806,11 +2815,139 @@ impl Analyzer {
         }
         if lt.kind == types.KIND_STRING { return a.u8Type() }
         if (lt.kind == types.KIND_ARRAY || lt.kind == types.KIND_POINTER) && lt.elem != null {
+            if lt.kind == types.KIND_ARRAY && lt.size > 0 {
+                let isNeg: bool = false
+                let ok: bool = false
+                let mag: u64 = a.evalConstIntMag(ie.right, &isNeg, &ok)
+                if ok && (isNeg || mag >= u64(lt.size)) {
+                    a.addDiag(ie.line, ie.col, "E0209", "type", "cannot index array out of bounds", "constant index is outside the array bounds", "")
+                }
+            }
             let el: *types.Type = lt.elem
             return el
         }
         a.addDiag(ie.line, ie.col, "E0207", "type", "type is not indexable", "not array or pointer", "")
         a.unknownType()
+    }
+
+    func checkConstIntFits(a: *Analyzer, id: ast.ExprId, target: *types.Type, line: usize, col: usize) {
+        if target.kind != types.KIND_INT || target.untyped || target.bits <= 0 || target.bits > 64 { return }
+        if ast.isNoExpr(id) { return }
+        e := ast.getExprFromArenas(a.astArenas, id)
+        if e.kind != ast.EXPR_INT && !(e.kind == ast.EXPR_PREFIX && (e.op == "-" || e.op == "+")) { return }
+        let isNeg: bool = false
+        let ok: bool = false
+        let mag: u64 = a.evalConstIntMag(id, &isNeg, &ok)
+        if !ok { return }
+        let fits: bool = true
+        if !target.signed {
+            if isNeg { fits = false }
+            else if target.bits == 8 && mag > 255 { fits = false }
+            else if target.bits == 16 && mag > 65535 { fits = false }
+            else if target.bits == 32 && mag > 4294967295 { fits = false }
+        } else {
+            if target.bits == 8 {
+                if isNeg { fits = mag <= 128 } else { fits = mag <= 127 }
+            } else if target.bits == 16 {
+                if isNeg { fits = mag <= 32768 } else { fits = mag <= 32767 }
+            } else if target.bits == 32 {
+                if isNeg { fits = mag <= 2147483648 } else { fits = mag <= 2147483647 }
+            } else if target.bits == 64 {
+                if isNeg { fits = mag <= 9223372036854775808 } else { fits = mag <= 9223372036854775807 }
+            }
+        }
+        if !fits {
+            a.addDiag(line, col, "E0210", "type", arena_list.arenaConcat(a.arena, "cannot fit constant integer in type '", arena_list.arenaConcat(a.arena, target.name, "'")), "literal value is outside the range of this type", "")
+        }
+    }
+
+    func evalConstIntMag(a: *Analyzer, id: ast.ExprId, outNeg: *bool, outOk: *bool) u64 {
+        if ast.isNoExpr(id) {
+            *outOk = false
+            return 0
+        }
+        e := ast.getExprFromArenas(a.astArenas, id)
+        if e.kind == ast.EXPR_INT {
+            s := e.text
+            n := __str_len(s)
+            if n == 0 {
+                *outOk = false
+                return 0
+            }
+            p := __str_to_ptr(s)
+            let base: u64 = 10
+            let i: usize = 0
+            if n >= 2 && p[0] == u8('0') {
+                c1 := p[1]
+                if c1 == u8('x') || c1 == u8('X') {
+                    base = 16
+                    i = 2
+                } else if c1 == u8('b') || c1 == u8('B') {
+                    base = 2
+                    i = 2
+                } else if c1 == u8('o') || c1 == u8('O') {
+                    base = 8
+                    i = 2
+                }
+            }
+            let acc: u64 = 0
+            let sawDigit: bool = false
+            while i < n {
+                ch := p[i]
+                if ch == u8('_') {
+                    i = i + 1
+                    continue
+                }
+                let d: u64 = 99
+                if ch >= u8('0') && ch <= u8('9') { d = u64(ch - u8('0')) }
+                else if ch >= u8('a') && ch <= u8('f') { d = u64(ch - u8('a')) + 10 }
+                else if ch >= u8('A') && ch <= u8('F') { d = u64(ch - u8('A')) + 10 }
+                if d >= base {
+                    *outOk = false
+                    return 0
+                }
+                if acc > (u64(0) - u64(1) - d) / base {
+                    *outOk = false
+                    return 0
+                }
+                acc = acc * base + d
+                sawDigit = true
+                i = i + 1
+            }
+            if !sawDigit {
+                *outOk = false
+                return 0
+            }
+            *outNeg = false
+            *outOk = true
+            return acc
+        }
+        if e.kind == ast.EXPR_PREFIX && (e.op == "-" || e.op == "+") {
+            let subNeg: bool = false
+            let subOk: bool = false
+            let v: u64 = a.evalConstIntMag(e.right, &subNeg, &subOk)
+            if !subOk {
+                *outOk = false
+                return 0
+            }
+            if e.op == "-" && v > 0 { *outNeg = !subNeg } else { *outNeg = subNeg }
+            *outOk = true
+            return v
+        }
+        if e.kind == ast.EXPR_CAST {
+            return a.evalConstIntMag(e.left, outNeg, outOk)
+        }
+        if e.kind == ast.EXPR_CALL && e.exprItems != null && ast.exprIdListLen(e.exprItems) == 1 && !ast.isNoExpr(e.left) {
+            callee := ast.getExprFromArenas(a.astArenas, e.left)
+            if callee.kind == ast.EXPR_IDENT {
+                tn := callee.text
+                if tn == "i8" || tn == "i16" || tn == "i32" || tn == "i64" || tn == "i128" || tn == "isize" || tn == "u8" || tn == "u16" || tn == "u32" || tn == "u64" || tn == "u128" || tn == "usize" {
+                    return a.evalConstIntMag(ast.getExprId(e.exprItems, 0), outNeg, outOk)
+                }
+            }
+        }
+        *outOk = false
+        0
     }
 
     func analyzeArrayLitExpr(a: *Analyzer, al: *ast.ExprNode) *types.Type {
@@ -3210,6 +3347,10 @@ impl Analyzer {
             return
         }
 
+        if !ast.isNoExpr(st.expr) && declTypeOpt != null {
+            let dtChk: *types.Type = declTypeOpt
+            a.checkConstIntFits(st.expr, dtChk, st.line, st.col)
+        }
         let finalT: *types.Type = if declTypeOpt != null : declTypeOpt ? a.unknownType()
         sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
         sym.name = st.name

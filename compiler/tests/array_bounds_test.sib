@@ -1,0 +1,116 @@
+import {
+    std/bytes
+    std/io
+    std/list
+    std/mem
+    std/os
+    driver/driver
+    frontend/parser
+    sema/sema
+}
+
+func runArrayBoundsProbe(a: *mem.Arena, tag: string, optLevel: i32) {
+    src := "import { std/os }\n"
+    src = bytes.strConcat(src, "struct Box { pub arr: [i32; 3] }\n")
+    src = bytes.strConcat(src, "func parseI64(s: string) i64 {\n")
+    src = bytes.strConcat(src, "    let i: usize = 0\n")
+    src = bytes.strConcat(src, "    let neg: bool = false\n")
+    src = bytes.strConcat(src, "    if s.len() > 0 && s.byteAt(0) == u8('-') {\n")
+    src = bytes.strConcat(src, "        neg = true\n")
+    src = bytes.strConcat(src, "        i = 1\n")
+    src = bytes.strConcat(src, "    }\n")
+    src = bytes.strConcat(src, "    let acc: i64 = 0\n")
+    src = bytes.strConcat(src, "    while i < s.len() {\n")
+    src = bytes.strConcat(src, "        acc = acc * 10 + i64(s.byteAt(i) - u8('0'))\n")
+    src = bytes.strConcat(src, "        i = i + 1\n")
+    src = bytes.strConcat(src, "    }\n")
+    src = bytes.strConcat(src, "    if neg { return 0 - acc }\n")
+    src = bytes.strConcat(src, "    acc\n")
+    src = bytes.strConcat(src, "}\n")
+    src = bytes.strConcat(src, "func main() {\n")
+    src = bytes.strConcat(src, "    args := os.args()\n")
+    src = bytes.strConcat(src, "    mode := args.get(1)\n")
+    src = bytes.strConcat(src, "    idx := parseI64(args.get(2))\n")
+    src = bytes.strConcat(src, "    let arr: [i32; 3] = [10, 20, 30]\n")
+    src = bytes.strConcat(src, "    let mat: [[i32; 2]; 2] = [[1, 2], [3, 4]]\n")
+    src = bytes.strConcat(src, "    let b: Box = Box { arr: [7, 8, 9] }\n")
+    src = bytes.strConcat(src, "    if mode == \"read\" { v := arr[idx]; println(\"{v}\"); return }\n")
+    src = bytes.strConcat(src, "    if mode == \"write\" { arr[idx] = 99; a0 := arr[0]; println(\"{a0}\"); return }\n")
+    src = bytes.strConcat(src, "    if mode == \"nested\" { v := mat[1][idx]; println(\"{v}\"); return }\n")
+    src = bytes.strConcat(src, "    if mode == \"struct\" { v := b.arr[idx]; println(\"{v}\"); return }\n")
+    src = bytes.strConcat(src, "    a0 := arr[0]\n")
+    src = bytes.strConcat(src, "    m11 := mat[1][1]\n")
+    src = bytes.strConcat(src, "    b2 := b.arr[2]\n")
+    src = bytes.strConcat(src, "    println(\"{a0},{m11},{b2}\")\n")
+    src = bytes.strConcat(src, "}\n")
+
+    srcPath := os.joinPath(os.tempDir(), bytes.strConcat("sibe_arrb_", bytes.strConcat(tag, ".sib")))
+    exePath := os.joinPath(os.tempDir(), bytes.strConcat("sibe_arrb_", bytes.strConcat(tag, os.exeExt())))
+    assert(io.writeFile(srcPath, src), "failed to write arrb probe")
+
+    cfg := driver.newBuildConfig(a)
+    cfg.inputFile = srcPath
+    cfg.outputFile = exePath
+    cfg.optLevel = optLevel
+    cfg.forceRebuild = true
+    cfg.quiet = true
+    buildErr := driver.runBuild(a, cfg)
+    assertEq(buildErr, "")
+
+    // Valid read
+    okArgs := list.newStrList()
+    okArgs.push("read")
+    okArgs.push("2")
+    okRes := os.exec(exePath, okArgs)
+    assertEq(okRes.exitCode, i32(0))
+    assert(bytes.strContains(okRes.stdout, "30"), "expected 30")
+
+    // OOB cases: read, write, negative, nested, struct
+    modes := ["read", "write", "read", "nested", "struct"]
+    idxs := ["3", "3", "-1", "2", "-1"]
+    let i: usize = 0
+    while i < 5 {
+        badArgs := list.newStrList()
+        badArgs.push(modes[i])
+        badArgs.push(idxs[i])
+        badRes := os.exec(exePath, badArgs)
+        assertEq(badRes.exitCode, i32(1))
+        assert(bytes.strContains(badRes.stderr, "panic: array index out of bounds"), "expected array OOB panic")
+        i = i + 1
+    }
+
+    _ := os.removeFile(exePath)
+    _ := os.removeFile(srcPath)
+}
+
+@test
+func test_array_bounds_runtime_o0_and_o3() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    runArrayBoundsProbe(a, "O0", 0)
+    runArrayBoundsProbe(a, "O3", 3)
+    a.destroy()
+}
+
+@test
+func test_array_const_oob_compile_error() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    cases := [
+        "func main() { let arr: [i32; 3] = [1, 2, 3]; _ := arr[3] }",
+        "func main() { let arr: [i32; 3] = [1, 2, 3]; arr[5] = 1 }",
+        "func main() { let arr: [i32; 3] = [1, 2, 3]; _ := arr[-1] }",
+        "func main() { let m: [[i32; 2]; 2] = [[1, 2], [3, 4]]; _ := m[0][2] }"
+    ]
+    let i: usize = 0
+    while i < 4 {
+        prog := parser.parseProgram(a, cases[i], "arr.sib")
+        assertEq(prog.errors.len(), usize(0))
+        an := sema.newAnalyzer(a, "Main")
+        sema.analyzeProgram(an, prog)
+        assert(an.errors.len() >= 1, "expected E0209")
+        assert(bytes.strContains(__ptr_to_str(an.errors.get(0)), "E0209"), "expected E0209 code")
+        i = i + 1
+    }
+    a.destroy()
+}
