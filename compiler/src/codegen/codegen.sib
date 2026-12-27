@@ -1210,17 +1210,17 @@ pub {
             return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
         }
         if ie.op == "+" {
-            op := if isFloat : "fadd" ? if isSigned : "add nsw" ? "add"
+            op := if isFloat : "fadd" ? "add"
             cg.emitTypedOp(cg.curBB(), res, op, opType, left.reg, right.reg)
             return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
         }
         if ie.op == "-" {
-            op := if isFloat : "fsub" ? if isSigned : "sub nsw" ? "sub"
+            op := if isFloat : "fsub" ? "sub"
             cg.emitTypedOp(cg.curBB(), res, op, opType, left.reg, right.reg)
             return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
         }
         if ie.op == "*" {
-            op := if isFloat : "fmul" ? if isSigned : "mul nsw" ? "mul"
+            op := if isFloat : "fmul" ? "mul"
             cg.emitTypedOp(cg.curBB(), res, op, opType, left.reg, right.reg)
             return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
         }
@@ -5748,7 +5748,7 @@ lv.sibeType = elemSibe
             stepCur := cg.newTemp()
             cg.emitLoad(stepBB, stepCur, idxAlloca, elemLLVM)
             nextIdx := cg.newTemp()
-            stepOp := if elemSibe.signed : "add nsw" ? "add"
+            stepOp := "add"
             cg.emitTypedOp(stepBB, nextIdx, stepOp, elemLLVM, stepCur, "1")
             cg.emitStore(stepBB, nextIdx, idxAlloca, elemLLVM)
             cg.emitBr(stepBB, condBB.name)
@@ -5825,7 +5825,7 @@ lv.sibeType = elemSibe
         stepCur := cg.newTemp()
         cg.emitLoad(stepBB, stepCur, idxAlloca, "i64")
         nextIdx := cg.newTemp()
-        cg.emitTypedOp(stepBB, nextIdx, "add nsw", "i64", stepCur, "1")
+        cg.emitTypedOp(stepBB, nextIdx, "add", "i64", stepCur, "1")
         cg.emitStore(stepBB, nextIdx, idxAlloca, "i64")
         cg.emitBr(stepBB, condBB.name)
 

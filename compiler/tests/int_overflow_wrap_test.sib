@@ -1,0 +1,81 @@
+import {
+    std/bytes
+    std/io
+    std/list
+    std/mem
+    std/os
+    driver/driver
+    frontend/parser
+    sema/sema
+}
+
+func runWrapProbe(a: *mem.Arena, tag: string, optLevel: i32) {
+    src := "func main() {\n"
+    src = bytes.strConcat(src, "    let i8max: i8 = 127\n")
+    src = bytes.strConcat(src, "    let i8min: i8 = -128\n")
+    src = bytes.strConcat(src, "    let u8max: u8 = 255\n")
+    src = bytes.strConcat(src, "    let i32max: i32 = 2147483647\n")
+    src = bytes.strConcat(src, "    let i32min: i32 = -2147483648\n")
+    src = bytes.strConcat(src, "    let a: i8 = i8max + i8(1)\n")
+    src = bytes.strConcat(src, "    let b: i8 = i8min - i8(1)\n")
+    src = bytes.strConcat(src, "    let c: i8 = i8(64) * i8(2)\n")
+    src = bytes.strConcat(src, "    let d: i8 = i8(0) - i8min\n")
+    src = bytes.strConcat(src, "    let e: u8 = u8max + u8(1)\n")
+    src = bytes.strConcat(src, "    let f: i32 = i32max + i32(1)\n")
+    src = bytes.strConcat(src, "    let g: i32 = i32(0) - i32min\n")
+    src = bytes.strConcat(src, "    let h: i32 = i32(1073741824) * i32(2)\n")
+    src = bytes.strConcat(src, "    println(\"{a},{b},{c},{d},{e},{f},{g},{h}\")\n")
+    src = bytes.strConcat(src, "}\n")
+
+    srcPath := os.joinPath(os.tempDir(), bytes.strConcat("sibe_wrap_", bytes.strConcat(tag, ".sib")))
+    exePath := os.joinPath(os.tempDir(), bytes.strConcat("sibe_wrap_", bytes.strConcat(tag, os.exeExt())))
+    assert(io.writeFile(srcPath, src), "failed to write wrap probe")
+
+    cfg := driver.newBuildConfig(a)
+    cfg.inputFile = srcPath
+    cfg.outputFile = exePath
+    cfg.optLevel = optLevel
+    cfg.forceRebuild = true
+    cfg.quiet = true
+    buildErr := driver.runBuild(a, cfg)
+    assertEq(buildErr, "")
+
+    res := os.exec(exePath, list.newStrList())
+    _ := os.removeFile(exePath)
+    _ := os.removeFile(srcPath)
+    assertEq(res.exitCode, i32(0))
+    assert(bytes.strContains(res.stdout, "-128,127,-128,-128,0,-2147483648,-2147483648,-2147483648"), "wrap result mismatch")
+}
+
+@test
+func test_int_overflow_wraps_o0_and_o3() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    runWrapProbe(a, "O0", 0)
+    runWrapProbe(a, "O3", 3)
+    a.destroy()
+}
+
+@test
+func test_const_int_overflow_compile_error() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    cases := [
+        "func main() { let x: i8 = 128 }",
+        "func main() { let x: i8 = -129 }",
+        "func main() { let x: u8 = 256 }",
+        "func main() { let x: u8 = -1 }",
+        "func main() { let x: i32 = 2147483648 }"
+    ]
+    let i: usize = 0
+    while i < 5 {
+        prog := parser.parseProgram(a, cases[i], "ovf.sib")
+        assertEq(prog.errors.len(), usize(0))
+        an := sema.newAnalyzer(a, "Main")
+        sema.analyzeProgram(an, prog)
+        assert(an.errors.len() >= 1, "expected E0210")
+        assert(bytes.strContains(__ptr_to_str(an.errors.get(0)), "E0210"), "expected E0210 code")
+        i = i + 1
+    }
+    a.destroy()
+}

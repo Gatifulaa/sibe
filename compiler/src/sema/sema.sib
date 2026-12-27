@@ -2821,6 +2821,37 @@ impl Analyzer {
         a.unknownType()
     }
 
+    func checkConstIntFits(a: *Analyzer, id: ast.ExprId, target: *types.Type, line: usize, col: usize) {
+        if target.kind != types.KIND_INT || target.untyped || target.bits <= 0 || target.bits > 64 { return }
+        if ast.isNoExpr(id) { return }
+        e := ast.getExprFromArenas(a.astArenas, id)
+        if e.kind != ast.EXPR_INT && !(e.kind == ast.EXPR_PREFIX && (e.op == "-" || e.op == "+")) { return }
+        let isNeg: bool = false
+        let ok: bool = false
+        let mag: u64 = a.evalConstIntMag(id, &isNeg, &ok)
+        if !ok { return }
+        let fits: bool = true
+        if !target.signed {
+            if isNeg { fits = false }
+            else if target.bits == 8 && mag > 255 { fits = false }
+            else if target.bits == 16 && mag > 65535 { fits = false }
+            else if target.bits == 32 && mag > 4294967295 { fits = false }
+        } else {
+            if target.bits == 8 {
+                if isNeg { fits = mag <= 128 } else { fits = mag <= 127 }
+            } else if target.bits == 16 {
+                if isNeg { fits = mag <= 32768 } else { fits = mag <= 32767 }
+            } else if target.bits == 32 {
+                if isNeg { fits = mag <= 2147483648 } else { fits = mag <= 2147483647 }
+            } else if target.bits == 64 {
+                if isNeg { fits = mag <= 9223372036854775808 } else { fits = mag <= 9223372036854775807 }
+            }
+        }
+        if !fits {
+            a.addDiag(line, col, "E0210", "type", arena_list.arenaConcat(a.arena, "cannot fit constant integer in type '", arena_list.arenaConcat(a.arena, target.name, "'")), "literal value is outside the range of this type", "")
+        }
+    }
+
     func evalConstIntMag(a: *Analyzer, id: ast.ExprId, outNeg: *bool, outOk: *bool) u64 {
         if ast.isNoExpr(id) {
             *outOk = false
@@ -3307,6 +3338,10 @@ impl Analyzer {
             return
         }
 
+        if !ast.isNoExpr(st.expr) && declTypeOpt != null {
+            let dtChk: *types.Type = declTypeOpt
+            a.checkConstIntFits(st.expr, dtChk, st.line, st.col)
+        }
         let finalT: *types.Type = if declTypeOpt != null : declTypeOpt ? a.unknownType()
         sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
         sym.name = st.name
