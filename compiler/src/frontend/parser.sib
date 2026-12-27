@@ -253,8 +253,8 @@ impl Parser {
                         elemTxt = elNode.name
                     }
                 }
-                msg := arena_list.arenaConcat(p.arena, "array size must come after the element type; try: [", arena_list.arenaConcat(p.arena, elemTxt, arena_list.arenaConcat(p.arena, "; ", arena_list.arenaConcat(p.arena, nTok.lexeme, "]"))))
-                p.addErr(tok, msg)
+                tryTy := arena_list.arenaConcat(p.arena, "[", arena_list.arenaConcat(p.arena, elemTxt, arena_list.arenaConcat(p.arena, "; ", arena_list.arenaConcat(p.arena, nTok.lexeme, "]"))))
+                p.addErrCodeHelp(tok, "E0101", "cannot place array size before the element type", tryTy)
                 p.depth = p.depth - 1
                 tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode
                 tn.kind = ast.TY_ARRAY

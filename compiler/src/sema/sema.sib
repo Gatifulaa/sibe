@@ -1585,7 +1585,7 @@ impl Analyzer {
             }
             if rt.kind == types.KIND_UNKNOWN { return a.unknownType() }
             if rt.kind == types.KIND_OPTIONAL || rt.kind == types.KIND_NULL {
-                a.addDiag(pe.line, pe.col, "E0301", "null-safety", "cannot dereference nullable value without null check", "may be null", "check != null first")
+                a.addDiag(pe.line, pe.col, "E0301", "null-safety", "cannot dereference nullable value without a null check", "this value may be null", "note: check whether the value is null before dereferencing it (for example: 'if value != null { ... }')")
                 return a.unknownType()
             }
             if rt.kind != types.KIND_POINTER {
@@ -1958,7 +1958,7 @@ impl Analyzer {
         }
 
         if fn.isUnsafe && a.unsafeDepth == 0 {
-            a.addDiag(call.line, call.col, "E0625", "unsafe", arena_list.arenaConcat(a.arena, "cannot call unsafe function '", arena_list.arenaConcat(a.arena, fn.name, "' outside an 'unsafe' block")), "unsafe call requires explicit opt-in", arena_list.arenaConcat(a.arena, "unsafe ", arena_list.arenaConcat(a.arena, fn.name, "(...)")))
+            a.addDiag(call.line, call.col, "E0625", "unsafe", arena_list.arenaConcat(a.arena, "cannot call unsafe function '", arena_list.arenaConcat(a.arena, fn.name, "' outside an 'unsafe' block")), "unsafe calls require explicit opt-in", arena_list.arenaConcat(a.arena, "unsafe _ := ", arena_list.arenaConcat(a.arena, fn.name, "()")))
         }
         if hasReorderErr && !sawNamed && args.len() > expectedCount {
             let ri: usize = 0
@@ -2458,7 +2458,7 @@ impl Analyzer {
         objType := a.analyzeExpr(obj, false)
         if objType.kind == types.KIND_UNKNOWN { return a.unknownType() }
         if objType.kind == types.KIND_OPTIONAL || objType.kind == types.KIND_NULL {
-            a.addDiag(fa.line, fa.col, "E0301", "null-safety", arena_list.arenaConcat(a.arena, "cannot access field on nullable value: ", fa.text), "may be null", "check != null first")
+            a.addDiag(fa.line, fa.col, "E0301", "null-safety", arena_list.arenaConcat(a.arena, "cannot access field '", arena_list.arenaConcat(a.arena, fa.text, "' on a nullable value")), "this value may be null", "note: check whether the value is null before accessing the field (for example: 'if value != null { ... }')")
             return a.unknownType()
         }
         let stType: *types.Type = objType
@@ -2816,7 +2816,7 @@ impl Analyzer {
         a.warnSemi(st.hasSemi, st.semiLine, st.semiCol)
         isDiscard := st.name == "_"
         if !isDiscard && a.scope.resolveInCurrent(st.name) != null {
-            a.addDiag(st.line, st.col, "E0106", "redeclaration", arena_list.arenaConcat(a.arena, "variable already declared: ", st.name), "already declared", "")
+            a.addDiag(st.line, st.col, "E0106", "redeclaration", arena_list.arenaConcat(a.arena, "cannot redeclare variable '", arena_list.arenaConcat(a.arena, st.name, "' in the same scope")), "name is already bound in this scope", "note: assign to the existing variable with '=' or choose a different name")
             return
         }
         if st.isPub && a.curFunc != null {
@@ -3230,9 +3230,9 @@ impl Analyzer {
             return
         }
         if isDisc {
-            a.addDiag(pLine, pCol, "E0612", "error-safety", "cannot discard fallible result in a function that does not return '!T'", "unhandled error", "bind to a variable and check 'if x == error'")
+            a.addDiag(pLine, pCol, "E0612", "error-safety", "cannot discard a fallible result in a function that does not return '!T'", "error must be handled here", "note: bind the result to a variable and handle it with 'if x == error { ... }'")
         } else {
-            a.addDiag(pLine, pCol, "E0612", "error-safety", "fallible result must be checked immediately with 'if x == error'", "unhandled error", "add 'if x == error : ...' right after the call")
+            a.addDiag(pLine, pCol, "E0612", "error-safety", "cannot ignore a fallible result without checking it immediately", "error is not checked in the next statement", "note: add 'if x == error { return }' right after the call")
         }
     }
 

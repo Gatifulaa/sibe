@@ -28,7 +28,7 @@ func test_parser_go_style_array_type_no_loop() {
     let i: usize = 0
     while i < prog.errors.len() {
         pe := prog.errors.get(i) as *ast.ParseError
-        if bytes.strContains(pe.msg, "[*i32; 2]") {
+        if bytes.strContains(pe.help, "[*i32; 2]") {
             foundTry = true
         }
         i = i + 1

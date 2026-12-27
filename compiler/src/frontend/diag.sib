@@ -273,6 +273,13 @@ pub {
                         tokLen = tokLen + 1
                         ti = ti + 1
                     }
+                } else if limit < rawLen && srcPtr[lineStart + limit] != ' ' && srcPtr[lineStart + limit] != '\t' {
+                    tokLen = 0
+                    let ti: usize = limit
+                    while ti < rawLen && srcPtr[lineStart + ti] != ' ' && srcPtr[lineStart + ti] != '\t' && srcPtr[lineStart + ti] != ',' && srcPtr[lineStart + ti] != ';' && srcPtr[lineStart + ti] != '{' && srcPtr[lineStart + ti] != '}' {
+                        tokLen = tokLen + 1
+                        ti = ti + 1
+                    }
                 }
                 if tokLen < 1 { tokLen = 1 }
                 b.appendStr(cLvl)
@@ -281,7 +288,7 @@ pub {
                     b.push('^')
                     ui = ui + 1
                 }
-                if bytes.strLen(spanMsg) > 0 {
+                if bytes.strLen(spanMsg) > 0 && spanMsg != msg {
                     b.push(' ')
                     b.appendStr(spanMsg)
                 }
@@ -292,10 +299,17 @@ pub {
         if bytes.strLen(help) > 0 {
             b.push('\n')
             b.appendStr("  ")
-            b.appendStr(cCyan)
-            b.appendStr("try: ")
-            b.appendStr(cReset)
-            b.appendStr(help)
+            if bytes.strStartsWith(help, "note:") {
+                b.appendStr(cCyan)
+                b.appendStr("note:")
+                b.appendStr(cReset)
+                b.appendSlice(help, 5, bytes.strLen(help))
+            } else {
+                b.appendStr(cCyan)
+                b.appendStr("try: ")
+                b.appendStr(cReset)
+                b.appendStr(help)
+            }
         }
 
         b.toString()
