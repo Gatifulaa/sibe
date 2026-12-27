@@ -437,7 +437,17 @@ pub {
 
         limit := maxFileReadBytes()
         fsize := __sys_fsize(fd)
-        let buf: bytes.Bytes = if fsize > 0 && usize(fsize) < MAX_STREAM_READ : bytes.withCap(usize(fsize) + 1) ? bytes.withCap(4096)
+        if fsize > 0 && usize(fsize) >= limit {
+            __sys_close(fd)
+            return IoBytesResult{ok: false, errCode: ERR_NOMEM, data: emptyIoBytes()}
+        }
+        let initCap: usize = if fsize > 0 : usize(fsize) + 1 ? usize(4096)
+        rawBuf := __alloc(initCap)
+        if __ptr_to_usize(rawBuf) == 0 {
+            __sys_close(fd)
+            return IoBytesResult{ok: false, errCode: ERR_NOMEM, data: emptyIoBytes()}
+        }
+        let buf: bytes.Bytes = bytes.Bytes{data: rawBuf, len: 0, cap: initCap}
 
         scratch := __alloc(4096)
         if __ptr_to_usize(scratch) == 0 {
