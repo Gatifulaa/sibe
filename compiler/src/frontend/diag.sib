@@ -94,8 +94,7 @@ pub {
         b.toString()
     }
 
-    func formatDiagMulti(a: *mem.Arena, level: string, filename: string, code: string, line: usize, col: usize, source: string, msg: string, spans: *arena_list.ArenaList, help: string) string {
-        useColor := shouldUseColor()
+    func formatDiagMultiColor(a: *mem.Arena, level: string, filename: string, code: string, line: usize, col: usize, source: string, msg: string, spans: *arena_list.ArenaList, help: string, useColor: bool) string {
         let lvl: string = if bytes.strLen(level) == 0 : "error" ? level
         let fn: string = if bytes.strLen(filename) == 0 : "<input>" ? filename
         let ln: usize = if line < 1 : usize(1) ? line
@@ -295,6 +294,11 @@ pub {
         }
         b.toString()
     }
+
+    func formatDiagMulti(a: *mem.Arena, level: string, filename: string, code: string, line: usize, col: usize, source: string, msg: string, spans: *arena_list.ArenaList, help: string) string {
+        formatDiagMultiColor(a, level, filename, code, line, col, source, msg, spans, help, shouldUseColor())
+    }
+
     func formatLevel(a: *mem.Arena, level: string, filename: string, code: string, category: string, line: usize, col: usize, source: string, msg: string, spanMsg: string, help: string) string {
         let lvl: string = if bytes.strLen(level) == 0 : "error" ? level
         let fn: string = if bytes.strLen(filename) == 0 : "<input>" ? filename
