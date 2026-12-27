@@ -3394,6 +3394,7 @@ lv.sibeType = fSibe
             bi = bi + 1
         }
         if wildcardIdx < 0 {
+            cg.pushInstr(defaultBB, "call void @__sibe_match_tag_panic()")
             defaultBB.terminator = "unreachable"
             fc.blocks.push(defaultBB as *u8)
         }
