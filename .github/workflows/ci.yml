@@ -74,6 +74,9 @@ jobs:
   test-and-bootstrap:
     name: ${{ matrix.label }}
     needs: [macos-x86_64-stage1]
+    # Never let a cancelled/failed macos-x86_64-stage1 skip the other 7 targets.
+    # Only x86_64-apple-darwin depends on the uploaded stage1 object below.
+    if: always()
     strategy:
       fail-fast: false
       matrix:
@@ -313,8 +316,15 @@ jobs:
           "./bootstrap/sibe${{ matrix.ext }}" version
           EOF
 
+      - name: Require Stage 1 object for macos-x86_64
+        if: matrix.target == 'x86_64-apple-darwin' && needs.macos-x86_64-stage1.result != 'success'
+        shell: bash
+        run: |
+          echo "::error::macos-x86_64-stage1 finished with result '${{ needs.macos-x86_64-stage1.result }}'; cannot run macos-x86_64."
+          exit 1
+
       - name: Download Stage 1 object (macos-x86_64 exception)
-        if: matrix.target == 'x86_64-apple-darwin'
+        if: matrix.target == 'x86_64-apple-darwin' && needs.macos-x86_64-stage1.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: stage1-macos-x86_64-obj
