@@ -719,18 +719,128 @@ pub {
             return codegen_types.newIRVal(cg.arena, res, targetLLVM, target)
         }
         if vst.kind == types.KIND_FLOAT && target.kind == types.KIND_INT {
+            if targetLLVM == "i128" {
+                isF32 := val.llvmType == "float"
+                fnName := if isF32 : if target.signed : "@__sibe_f32_to_i128" ? "@__sibe_f32_to_u128" ? if target.signed : "@__sibe_f64_to_i128" ? "@__sibe_f64_to_u128"
+                cb := arena_list.newArenaBuf(cg.arena, 96)
+                cb.appendStr(res)
+                cb.appendStr(" = call i128 ")
+                cb.appendStr(fnName)
+                cb.push('(')
+                cb.appendStr(val.llvmType)
+                cb.push(' ')
+                cb.appendStr(val.reg)
+                cb.push(')')
+                cg.pushInstr(cg.curBB(), cb.toString())
+                return codegen_types.newIRVal(cg.arena, res, targetLLVM, target)
+            }
+            if cg.currentFunc == null {
+                panic("codegen: float-to-int conversion outside function context")
+            }
+            let fc: *codegen_types.FunctionContext = cg.currentFunc
+            let dReg: string = val.reg
+            if val.llvmType == "float" {
+                dReg = cg.newTemp()
+                eb := arena_list.newArenaBuf(cg.arena, 64)
+                eb.appendStr(dReg)
+                eb.appendStr(" = fpext float ")
+                eb.appendStr(val.reg)
+                eb.appendStr(" to double")
+                cg.pushInstr(cg.curBB(), eb.toString())
+            }
+            minD := if target.signed : if targetLLVM == "i8" : "-128.0" ? if targetLLVM == "i16" : "-32768.0" ? if targetLLVM == "i32" : "-2147483648.0" ? "-9223372036854775808.0" ? "0.0"
+            maxExclD := if target.signed : if targetLLVM == "i8" : "128.0" ? if targetLLVM == "i16" : "32768.0" ? if targetLLVM == "i32" : "2147483648.0" ? "9223372036854775808.0" ? if targetLLVM == "i8" : "256.0" ? if targetLLVM == "i16" : "65536.0" ? if targetLLVM == "i32" : "4294967296.0" ? "18446744073709551616.0"
+            minInt := if target.signed : if targetLLVM == "i8" : "-128" ? if targetLLVM == "i16" : "-32768" ? if targetLLVM == "i32" : "-2147483648" ? "-9223372036854775808" ? "0"
+            maxInt := if target.signed : if targetLLVM == "i8" : "127" ? if targetLLVM == "i16" : "32767" ? if targetLLVM == "i32" : "2147483647" ? "9223372036854775807" ? "-1"
+
+            // 1. NaN -> 0
+            isNan := cg.newTemp()
+            nb := arena_list.newArenaBuf(cg.arena, 64)
+            nb.appendStr(isNan)
+            nb.appendStr(" = fcmp uno double ")
+            nb.appendStr(dReg)
+            nb.appendStr(", ")
+            nb.appendStr(dReg)
+            cg.pushInstr(cg.curBB(), nb.toString())
+            nanBB := cg.newBasicBlock("ftoi_nan")
+            chkMinBB := cg.newBasicBlock("ftoi_min")
+            doneBB := cg.newBasicBlock("ftoi_done")
+            cg.emitCondBr(cg.curBB(), isNan, nanBB.name, chkMinBB.name)
+            fc.blocks.push(nanBB as *u8)
+            cg.emitBr(nanBB, doneBB.name)
+
+            // 2. <= MIN -> MIN
+            fc.blocks.push(chkMinBB as *u8)
+            fc.currentBB = chkMinBB
+            isLow := cg.newTemp()
+            lb := arena_list.newArenaBuf(cg.arena, 64)
+            lb.appendStr(isLow)
+            lb.appendStr(" = fcmp ole double ")
+            lb.appendStr(dReg)
+            lb.appendStr(", ")
+            lb.appendStr(minD)
+            cg.pushInstr(chkMinBB, lb.toString())
+            lowBB := cg.newBasicBlock("ftoi_low")
+            chkMaxBB := cg.newBasicBlock("ftoi_max")
+            cg.emitCondBr(chkMinBB, isLow, lowBB.name, chkMaxBB.name)
+            fc.blocks.push(lowBB as *u8)
+            cg.emitBr(lowBB, doneBB.name)
+
+            // 3. >= MAX_EXCL -> MAX
+            fc.blocks.push(chkMaxBB as *u8)
+            fc.currentBB = chkMaxBB
+            isHigh := cg.newTemp()
+            hb := arena_list.newArenaBuf(cg.arena, 64)
+            hb.appendStr(isHigh)
+            hb.appendStr(" = fcmp oge double ")
+            hb.appendStr(dReg)
+            hb.appendStr(", ")
+            hb.appendStr(maxExclD)
+            cg.pushInstr(chkMaxBB, hb.toString())
+            highBB := cg.newBasicBlock("ftoi_high")
+            okBB := cg.newBasicBlock("ftoi_ok")
+            cg.emitCondBr(chkMaxBB, isHigh, highBB.name, okBB.name)
+            fc.blocks.push(highBB as *u8)
+            cg.emitBr(highBB, doneBB.name)
+
+            // 4. In-range conversion (guaranteed no UB)
+            fc.blocks.push(okBB as *u8)
+            fc.currentBB = okBB
+            okRes := cg.newTemp()
             op := if target.signed : "fptosi" ? "fptoui"
             b := arena_list.newArenaBuf(cg.arena, 64)
-            b.appendStr(res)
+            b.appendStr(okRes)
             b.appendStr(" = ")
             b.appendStr(op)
-            b.push(' ')
-            b.appendStr(val.llvmType)
-            b.push(' ')
-            b.appendStr(val.reg)
+            b.appendStr(" double ")
+            b.appendStr(dReg)
             b.appendStr(" to ")
             b.appendStr(targetLLVM)
-            cg.pushInstr(cg.curBB(), b.toString())
+            cg.pushInstr(okBB, b.toString())
+            cg.emitBr(okBB, doneBB.name)
+
+            fc.blocks.push(doneBB as *u8)
+            fc.currentBB = doneBB
+            pb := arena_list.newArenaBuf(cg.arena, 192)
+            pb.appendStr(res)
+            pb.appendStr(" = phi ")
+            pb.appendStr(targetLLVM)
+            pb.appendStr(" [ 0, %")
+            pb.appendStr(nanBB.name)
+            pb.appendStr(" ], [ ")
+            pb.appendStr(minInt)
+            pb.appendStr(", %")
+            pb.appendStr(lowBB.name)
+            pb.appendStr(" ], [ ")
+            pb.appendStr(maxInt)
+            pb.appendStr(", %")
+            pb.appendStr(highBB.name)
+            pb.appendStr(" ], [ ")
+            pb.appendStr(okRes)
+            pb.appendStr(", %")
+            pb.appendStr(okBB.name)
+            pb.appendStr(" ]")
+            cg.pushInstr(doneBB, pb.toString())
             return codegen_types.newIRVal(cg.arena, res, targetLLVM, target)
         }
         if vst.kind == types.KIND_BOOL && target.kind == types.KIND_INT {

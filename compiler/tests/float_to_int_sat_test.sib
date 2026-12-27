@@ -1,0 +1,68 @@
+@test
+func test_float_to_int_saturating_and_nan_zero() {
+    let z: f64 = 0.0
+    let nan: f64 = z / z
+    let pinf: f64 = 1.0 / z
+    let ninf: f64 = -1.0 / z
+
+    let nan32: f32 = nan as f32
+    let pinf32: f32 = pinf as f32
+    let ninf32: f32 = ninf as f32
+
+    // NaN -> 0 for all signed and unsigned widths
+    assertEq(nan as i8, i8(0))
+    assertEq(nan as u8, u8(0))
+    assertEq(nan as i16, i16(0))
+    assertEq(nan as u16, u16(0))
+    assertEq(nan as i32, i32(0))
+    assertEq(nan as u32, u32(0))
+    assertEq(nan as i64, i64(0))
+    assertEq(nan as u64, u64(0))
+    assertEq(nan as i128, i128(0))
+    assertEq(nan as u128, u128(0))
+    assertEq(nan32 as i128, i128(0))
+    assertEq(nan32 as u128, u128(0))
+
+    // +Inf / overflow -> MAX
+    assertEq(pinf as i8, i8(127))
+    assertEq(pinf as u8, u8(255))
+    assertEq(pinf as i16, i16(32767))
+    assertEq(pinf as u16, u16(65535))
+    assertEq(pinf as i32, i32(2147483647))
+    assertEq(pinf as u32, u32(4294967295))
+    assertEq(pinf as i64, i64(9223372036854775807))
+    assertEq(pinf as u64, u64(0) - u64(1))
+    let umx: u128 = u128(0) - u128(1)
+    let imx: i128 = i128(umx >> 1)
+    let imn: i128 = i128(0) - imx - i128(1)
+    assertEq(pinf as u128, umx)
+    assertEq(pinf as i128, imx)
+    assertEq(pinf32 as u128, umx)
+    assertEq(pinf32 as i128, imx)
+
+    // -Inf / underflow -> MIN (0 for unsigned)
+    assertEq(ninf as i8, i8(-128))
+    assertEq(ninf as u8, u8(0))
+    assertEq(ninf as i16, i16(-32768))
+    assertEq(ninf as u16, u16(0))
+    assertEq(ninf as i32, i32(-2147483648))
+    assertEq(ninf as u32, u32(0))
+    assertEq(ninf as i64, i64(-9223372036854775807) - i64(1))
+    assertEq(ninf as u64, u64(0))
+    assertEq(ninf as u128, u128(0))
+    assertEq(ninf as i128, imn)
+    assertEq(ninf32 as u128, u128(0))
+    assertEq(ninf32 as i128, imn)
+
+    // Finite out-of-range and in-range values
+    assertEq(999.0 as i8, i8(127))
+    assertEq(-999.0 as i8, i8(-128))
+    assertEq(-1.5 as u8, u8(0))
+    assertEq(300.0 as u8, u8(255))
+    assertEq(123456789.9 as u128, u128(123456789))
+    assertEq(-987654321.1 as i128, i128(-987654321))
+    assertEq(0.5 as i128, i128(0))
+    assertEq(-0.5 as u128, u128(0))
+    assertEq(12345.0 as f32 as i128, i128(12345))
+    assertEq(12345.0 as f32 as u128, u128(12345))
+}
