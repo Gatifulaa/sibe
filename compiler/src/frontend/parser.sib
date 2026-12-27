@@ -410,7 +410,7 @@ impl Parser {
         ast.noType(p.prog.astArena.arenaId)
     }
 
-    func parseCondExpr(p: *Parser) ?*ast.ExprNode {
+    func parseCondExpr(p: *Parser) ast.ExprId {
         prevAllow := p.allowStructLit
         p.allowStructLit = false
         startedParen := p.atKind(lexer.TOK_LPAREN)
@@ -418,8 +418,8 @@ impl Parser {
         parenCol := p.cur().col
         c := p.parseExpr(PREC_LOWEST)
         p.allowStructLit = prevAllow
-        if c != null && startedParen {
-            let ce: *ast.ExprNode = c
+        if !ast.isNoExpr(c) && startedParen {
+            ce := ast.getExpr(p.prog.astArena, c)
             if ce.isOuterParen && (p.atKind(lexer.TOK_LBRACE) || p.atKind(lexer.TOK_COLON)) {
                 ce.condOuterParen = true
                 ce.condParenLine = parenLine
@@ -660,7 +660,7 @@ impl Parser {
                 p.expectKind(lexer.TOK_COLON, "expected ':' or '::' after parameter name")
             }
             pty := p.parseType()
-            let defVal: ?*ast.ExprNode = null
+            let defVal: ast.ExprId = ast.noExpr(p.prog.astArena.arenaId)
             if p.atKind(lexer.TOK_ASSIGN_SINGLE) {
                 p.advance()
                 defVal = p.parseExpr(PREC_LOWEST)
@@ -1222,7 +1222,7 @@ impl Parser {
         ast.pushStmt(p.prog.astArena, st)
     }
 
-    func parseStructLitAfterBrace(p: *Parser, tyName: string, leftObj: ?*ast.ExprNode, line: usize, col: usize) *ast.ExprNode {
+    func parseStructLitAfterBrace(p: *Parser, tyName: string, leftObj: ast.ExprId, line: usize, col: usize) ast.ExprId {
         p.advance() // '{'
         fields := arena_list.newArenaList(p.arena, 8)
         while !p.atKind(lexer.TOK_RBRACE) && !p.atKind(lexer.TOK_EOF) {
@@ -1255,7 +1255,7 @@ impl Parser {
         ex.items = fields
         ex.line = line
         ex.col = col
-        ex
+        ast.pushExpr(p.prog.astArena, ex)
     }
 
     func parseInlineIfStmtBody(p: *Parser) ast.StmtId {
@@ -1277,11 +1277,11 @@ impl Parser {
         ast.pushStmt(p.prog.astArena, st)
     }
 
-    func parseInlineIfExprAfterIf(p: *Parser, line: usize, col: usize) *ast.ExprNode {
+    func parseInlineIfExprAfterIf(p: *Parser, line: usize, col: usize) ast.ExprId {
         cond := p.parseCondExpr()
         p.expectKind(lexer.TOK_COLON, "expected ':' after condition in inline if expression")
         thenExpr := p.parseExpr(PREC_LOWEST)
-        let elseExpr: ?*ast.ExprNode = null
+        let elseExpr: ast.ExprId = ast.noExpr(p.prog.astArena.arenaId)
         if p.atKind(lexer.TOK_ELVIS) {
             et := p.advance()
             elseExpr = p.parseInlineIfExprAfterIf(et.line, et.col)
@@ -1298,16 +1298,16 @@ impl Parser {
         ex.right = elseExpr
         ex.line = line
         ex.col = col
-        ex
+        ast.pushExpr(p.prog.astArena, ex)
     }
 
-    func parseIfExpr(p: *Parser) *ast.ExprNode {
+    func parseIfExpr(p: *Parser) ast.ExprId {
         tok := p.advance() // 'if'
         cond := p.parseCondExpr()
         if p.atKind(lexer.TOK_COLON) {
             p.advance()
             thenExpr := p.parseExpr(PREC_LOWEST)
-            let elseExpr: ?*ast.ExprNode = null
+            let elseExpr: ast.ExprId = ast.noExpr(p.prog.astArena.arenaId)
             if p.atKind(lexer.TOK_ELVIS) {
                 et := p.advance()
                 elseExpr = p.parseInlineIfExprAfterIf(et.line, et.col)
@@ -1324,7 +1324,7 @@ impl Parser {
             ex.right = elseExpr
             ex.line = tok.line
             ex.col = tok.col
-            return ex
+            return ast.pushExpr(p.prog.astArena, ex)
         }
         // Fallback block-form if expression
         if p.atKind(lexer.TOK_LBRACE) {
@@ -1345,10 +1345,10 @@ impl Parser {
         ex.cond = cond
         ex.line = tok.line
         ex.col = tok.col
-        ex
+        ast.pushExpr(p.prog.astArena, ex)
     }
 
-    func parseMatchExpr(p: *Parser) *ast.ExprNode {
+    func parseMatchExpr(p: *Parser) ast.ExprId {
         tok := p.advance() // 'match'
         scrut := p.parseCondExpr()
         arms := arena_list.newArenaList(p.arena, 8)
@@ -1359,7 +1359,7 @@ impl Parser {
             ex.items = arms
             ex.line = tok.line
             ex.col = tok.col
-            return ex
+            return ast.pushExpr(p.prog.astArena, ex)
         }
         while !p.atKind(lexer.TOK_RBRACE) && !p.atKind(lexer.TOK_EOF) {
             bp := p.pos
@@ -1451,11 +1451,11 @@ impl Parser {
         ex.items = arms
         ex.line = tok.line
         ex.col = tok.col
-        ex
+        ast.pushExpr(p.prog.astArena, ex)
     }
 
-    func parseArgListOpts(p: *Parser, closeKind: i32, allowNamed: bool) *arena_list.ArenaList {
-        args := arena_list.newArenaList(p.arena, 8)
+    func parseArgListOpts(p: *Parser, closeKind: i32, allowNamed: bool) *ast.ExprIdList {
+        args := ast.newExprIdList(p.arena, 8)
         while !p.atKind(closeKind) && !p.atKind(lexer.TOK_EOF) {
             bp := p.pos
             let aname: string = ""
@@ -1465,10 +1465,9 @@ impl Parser {
                 aname = nt.lexeme
             }
             e := p.parseExpr(PREC_LOWEST)
-            if e != null {
-                let ep: *ast.ExprNode = e
-                ep.argName = aname
-                args.push(ep as *u8)
+            if !ast.isNoExpr(e) {
+                ast.getExpr(p.prog.astArena, e).argName = aname
+                ast.pushExprId(args, e)
             }
             if p.atKind(lexer.TOK_COMMA) {
                 p.advance()
@@ -1480,11 +1479,11 @@ impl Parser {
         args
     }
 
-    func parseArgList(p: *Parser, closeKind: i32) *arena_list.ArenaList {
+    func parseArgList(p: *Parser, closeKind: i32) *ast.ExprIdList {
         p.parseArgListOpts(closeKind, false)
     }
 
-    func parsePrefixExpr(p: *Parser) ?*ast.ExprNode {
+    func parsePrefixExpr(p: *Parser) ast.ExprId {
         tok := p.cur()
         k := tok.kind
 
@@ -1499,17 +1498,17 @@ impl Parser {
                 ex.ty = ty
                 ex.line = tok.line
                 ex.col = tok.col
-                return ex
+                return ast.pushExpr(p.prog.astArena, ex)
             }
             if p.allowStructLit && p.atKind(lexer.TOK_LBRACE) {
-                return p.parseStructLitAfterBrace(tok.lexeme, null, tok.line, tok.col)
+                return p.parseStructLitAfterBrace(tok.lexeme, ast.noExpr(p.prog.astArena.arenaId), tok.line, tok.col)
             }
             ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
             ex.kind = ast.EXPR_IDENT
             ex.text = tok.lexeme
             ex.line = tok.line
             ex.col = tok.col
-            return ex
+            return ast.pushExpr(p.prog.astArena, ex)
         }
 
         if k == lexer.TOK_INT || k == lexer.TOK_FLOAT || k == lexer.TOK_STRING || k == lexer.TOK_CHAR ||
@@ -1525,7 +1524,7 @@ impl Parser {
             ex.text = tok.lexeme
             ex.line = tok.line
             ex.col = tok.col
-            return ex
+            return ast.pushExpr(p.prog.astArena, ex)
         }
 
         if k == lexer.TOK_MINUS || k == lexer.TOK_BANG || k == lexer.TOK_AMPERSAND ||
@@ -1538,7 +1537,7 @@ impl Parser {
             ex.right = rhs
             ex.line = tok.line
             ex.col = tok.col
-            return ex
+            return ast.pushExpr(p.prog.astArena, ex)
         }
 
         if k == lexer.TOK_LPAREN {
@@ -1548,12 +1547,10 @@ impl Parser {
             inner := p.parseExpr(PREC_LOWEST)
             p.allowStructLit = prevAllow
             p.expectKind(lexer.TOK_RPAREN, "expected ')'")
-            if inner != null && (p.atKind(lexer.TOK_LBRACE) || p.atKind(lexer.TOK_COLON)) {
-                let inPtr: *ast.ExprNode = inner
-                inPtr.isOuterParen = true
-            } else if inner != null {
-                let inPtr: *ast.ExprNode = inner
-                inPtr.isOuterParen = false
+            if !ast.isNoExpr(inner) && (p.atKind(lexer.TOK_LBRACE) || p.atKind(lexer.TOK_COLON)) {
+                ast.getExpr(p.prog.astArena, inner).isOuterParen = true
+            } else if !ast.isNoExpr(inner) {
+                ast.getExpr(p.prog.astArena, inner).isOuterParen = false
             }
             return inner
         }
@@ -1564,10 +1561,10 @@ impl Parser {
             p.expectKind(lexer.TOK_RBRACKET, "expected ']' closing array literal")
             ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
             ex.kind = ast.EXPR_ARRAY
-            ex.items = items
+            ex.exprItems = items
             ex.line = tok.line
             ex.col = tok.col
-            return ex
+            return ast.pushExpr(p.prog.astArena, ex)
         }
 
         if k == lexer.TOK_IF {
@@ -1628,7 +1625,7 @@ impl Parser {
             ex.fnDecl = fn
             ex.line = tok.line
             ex.col = tok.col
-            return ex
+            return ast.pushExpr(p.prog.astArena, ex)
         }
 
         if k == lexer.TOK_PANIC {
@@ -1638,27 +1635,27 @@ impl Parser {
             ex.line = tok.line
             ex.col = tok.col
             if p.expectKind(lexer.TOK_LPAREN, "expected '(' after panic") {
-                ex.items = p.parseArgList(lexer.TOK_RPAREN)
+                ex.exprItems = p.parseArgList(lexer.TOK_RPAREN)
                 p.expectKind(lexer.TOK_RPAREN, "expected ')' after panic arguments")
             }
-            return ex
+            return ast.pushExpr(p.prog.astArena, ex)
         }
 
         p.addErr(tok, "expected expression")
-        null
+        ast.noExpr(p.prog.astArena.arenaId)
     }
 
-    func parseExpr(p: *Parser, prec: i32) ?*ast.ExprNode {
+    func parseExpr(p: *Parser, prec: i32) ast.ExprId {
         if p.depth >= MAX_PARSE_DEPTH {
             p.addErr(p.cur(), "maximum expression nesting depth exceeded")
             p.advance()
-            return null
+            return ast.noExpr(p.prog.astArena.arenaId)
         }
         p.depth = p.depth + 1
-        let left: ?*ast.ExprNode = p.parsePrefixExpr()
-        if left == null {
+        let left: ast.ExprId = p.parsePrefixExpr()
+        if ast.isNoExpr(left) {
             p.depth = p.depth - 1
-            return null
+            return ast.noExpr(p.prog.astArena.arenaId)
         }
 
         while !p.atKind(lexer.TOK_EOF) && prec < precedenceOf(p.cur().kind) {
@@ -1671,7 +1668,7 @@ impl Parser {
                        okKind == lexer.TOK_AMPERSAND || okKind == lexer.TOK_TILDE ||
                        okKind == lexer.TOK_LPAREN || okKind == lexer.TOK_LBRACKET {
                         p.depth = p.depth - 1
-                        return left
+                        return ast.ExprId { idx: left.idx, arenaId: left.arenaId }
                     }
                 }
             }
@@ -1682,17 +1679,17 @@ impl Parser {
                 p.expectKind(lexer.TOK_RPAREN, "expected ')' closing call arguments")
                 call := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
                 call.kind = ast.EXPR_CALL
-                call.left = left
-                call.items = args
-                if left != null {
-                    let lNode: *ast.ExprNode = left
+                call.left = ast.ExprId { idx: left.idx, arenaId: left.arenaId }
+                call.exprItems = args
+                if left.idx != 0 {
+                    lNode := ast.getExpr(p.prog.astArena, ast.ExprId { idx: left.idx, arenaId: left.arenaId })
                     call.line = lNode.line
                     call.col = lNode.col
                 } else {
                     call.line = opTok.line
                     call.col = opTok.col
                 }
-                left = call
+                left = ast.pushExpr(p.prog.astArena, call)
                 continue
             }
 
@@ -1702,11 +1699,11 @@ impl Parser {
                 p.expectKind(lexer.TOK_RBRACKET, "expected ']' closing index expression")
                 ix := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
                 ix.kind = ast.EXPR_INDEX
-                ix.left = left
+                ix.left = ast.ExprId { idx: left.idx, arenaId: left.arenaId }
                 ix.right = idx
                 ix.line = opTok.line
                 ix.col = opTok.col
-                left = ix
+                left = ast.pushExpr(p.prog.astArena, ix)
                 continue
             }
 
@@ -1720,16 +1717,16 @@ impl Parser {
                     p.addErr(p.cur(), "expected field or method name after '.'")
                 }
                 if p.allowStructLit && p.atKind(lexer.TOK_LBRACE) {
-                    left = p.parseStructLitAfterBrace(fname, left, opTok.line, opTok.col)
+                    left = p.parseStructLitAfterBrace(fname, ast.ExprId { idx: left.idx, arenaId: left.arenaId }, opTok.line, opTok.col)
                     continue
                 }
                 fa := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
                 fa.kind = ast.EXPR_FIELD
-                fa.left = left
+                fa.left = ast.ExprId { idx: left.idx, arenaId: left.arenaId }
                 fa.text = fname
                 fa.line = opTok.line
                 fa.col = opTok.col
-                left = fa
+                left = ast.pushExpr(p.prog.astArena, fa)
                 continue
             }
 
@@ -1738,11 +1735,11 @@ impl Parser {
                 ty := p.parseType()
                 cx := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
                 cx.kind = ast.EXPR_CAST
-                cx.left = left
+                cx.left = ast.ExprId { idx: left.idx, arenaId: left.arenaId }
                 cx.ty = ty
                 cx.line = opTok.line
                 cx.col = opTok.col
-                left = cx
+                left = ast.pushExpr(p.prog.astArena, cx)
                 continue
             }
 
@@ -1753,11 +1750,11 @@ impl Parser {
             inf := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
             inf.kind = if okKind == lexer.TOK_DOTDOT : ast.EXPR_RANGE ? ast.EXPR_INFIX
             inf.op = opTok.lexeme
-            inf.left = left
+            inf.left = ast.ExprId { idx: left.idx, arenaId: left.arenaId }
             inf.right = rhs
             inf.line = opTok.line
             inf.col = opTok.col
-            left = inf
+            left = ast.pushExpr(p.prog.astArena, inf)
         }
 
         p.depth = p.depth - 1

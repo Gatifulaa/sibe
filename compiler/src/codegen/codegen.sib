@@ -36,8 +36,8 @@ func mergeImplCG(a: *mem.Arena, implMap: *arena_map.ArenaStrMap, key: string, ib
     }
 }
 
-func findFieldInit(itemsOpt: ?*arena_list.ArenaList, name: string) ?*ast.ExprNode {
-    if itemsOpt == null { return null }
+func findFieldInit(itemsOpt: ?*arena_list.ArenaList, name: string) ast.ExprId {
+    if itemsOpt == null { return ast.noExpr(0) }
     let items: *arena_list.ArenaList = itemsOpt
     let i: usize = 0
     while i < items.len() {
@@ -45,7 +45,7 @@ func findFieldInit(itemsOpt: ?*arena_list.ArenaList, name: string) ?*ast.ExprNod
         if fi.name == name { return fi.val }
         i = i + 1
     }
-    null
+    ast.noExpr(0)
 }
 
 pub {
@@ -58,12 +58,12 @@ pub {
         loaded
     }
 
-    func generateLValueAddress(cg: *codegen_types.CodeGen, targetOpt: ?*ast.ExprNode, outType: *?*types.Type) string {
-        if targetOpt == null {
+    func generateLValueAddress(cg: *codegen_types.CodeGen, targetId: ast.ExprId, outType: *?*types.Type) string {
+        if ast.isNoExpr(targetId) {
             *outType = codegen_ops.tyUnknown(cg.arena)
             return ""
         }
-        let t: *ast.ExprNode = targetOpt
+        let t: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, targetId)
         if t.kind == ast.EXPR_IDENT {
             if cg.currentFunc != null {
                 let fc: *codegen_types.FunctionContext = cg.currentFunc
@@ -325,7 +325,7 @@ pub {
         packFuncClosureVal(cg, arena_list.arenaConcat(cg.arena, "@", thunkName), "null", fnSibe)
     }
 
-    func emitClosureCall(cg: *codegen_types.CodeGen, fnVal: *codegen_types.IRValue, rawArgs: *arena_list.ArenaList) *codegen_types.IRValue {
+    func emitClosureCall(cg: *codegen_types.CodeGen, fnVal: *codegen_types.IRValue, rawArgs: *ast.ExprIdList) *codegen_types.IRValue {
         if fnVal.sibeType == null { return codegen_ops.i32ZeroIRVal(cg) }
         let fnSibe: *types.Type = fnVal.sibeType
         if fnSibe.kind != types.KIND_FUNC {
@@ -347,11 +347,11 @@ pub {
         b2.appendStr(", 1")
         cg.pushInstr(cg.curBB(), b2.toString())
 
-        args := arena_list.newArenaList(cg.arena, rawArgs.len() + 2)
+        args := arena_list.newArenaList(cg.arena, ast.exprIdListLen(rawArgs) + 2)
         args.push(codegen_types.newIRVal(cg.arena, envPtr, cg.i8PtrType(), codegen_ops.ptrU8Type(cg.arena)) as *u8)
         let i: usize = 0
-        while i < rawArgs.len() {
-            arg := rawArgs.get(i) as *ast.ExprNode
+        while i < ast.exprIdListLen(rawArgs) {
+            arg := ast.getExprId(rawArgs, i)
             let pSibe: ?*types.Type = null
             if fnSibe.params != null {
                 pl := fnSibe.params as *arena_list.ArenaList
@@ -545,13 +545,13 @@ pub {
         packFuncClosureVal(cg, lamIRName, envPtrReg, fnSibe)
     }
 
-    func generateExpression(cg: *codegen_types.CodeGen, exprOpt: ?*ast.ExprNode) *codegen_types.IRValue {
-        generateExpressionWithTarget(cg, exprOpt, null)
+    func generateExpression(cg: *codegen_types.CodeGen, exprId: ast.ExprId) *codegen_types.IRValue {
+        generateExpressionWithTarget(cg, exprId, null)
     }
 
-    func generateExpressionWithTarget(cg: *codegen_types.CodeGen, exprOpt: ?*ast.ExprNode, targetOpt: ?*types.Type) *codegen_types.IRValue {
-        if exprOpt == null { return codegen_ops.i32ZeroIRVal(cg) }
-        let e: *ast.ExprNode = exprOpt
+    func generateExpressionWithTarget(cg: *codegen_types.CodeGen, exprId: ast.ExprId, targetOpt: ?*types.Type) *codegen_types.IRValue {
+        if ast.isNoExpr(exprId) { return codegen_ops.i32ZeroIRVal(cg) }
+        let e: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, exprId)
         if e.kind == ast.EXPR_INT {
             let t: *types.Type = codegen_ops.tyI32(cg.arena)
             let ok: bool = false
@@ -626,7 +626,7 @@ pub {
             return generateCallExpression(cg, e)
         }
         if e.kind == ast.EXPR_IF {
-            return generateIfExpression(cg, e, targetOpt)
+            return generateIfExpression(cg, exprId, targetOpt)
         }
         if e.kind == ast.EXPR_STRUCT_LIT {
             return generateStructLiteral(cg, e)
@@ -638,7 +638,7 @@ pub {
             return generateSizeOfExpr(cg, e)
         }
         if e.kind == ast.EXPR_MATCH {
-            return generateMatchExpr(cg, e, targetOpt, false, "", null)
+            return generateMatchExpr(cg, exprId, targetOpt, false, "", null)
         }
         if e.kind == ast.EXPR_FUNC {
             return generateLambdaExpr(cg, e)
@@ -647,7 +647,7 @@ pub {
             return generateFieldAccess(cg, e)
         }
         if e.kind == ast.EXPR_ARRAY {
-            return generateArrayLiteral(cg, e, targetOpt)
+            return generateArrayLiteral(cg, exprId, targetOpt)
         }
         if e.kind == ast.EXPR_INDEX {
             return generateIndexExpression(cg, e)
@@ -1003,14 +1003,14 @@ pub {
         fc.currentBB = okBB
     }
 
-    func generateAssertCall(cg: *codegen_types.CodeGen, ce: *ast.ExprNode, rawArgs: *arena_list.ArenaList) *codegen_types.IRValue {
-        if rawArgs.len() == 0 { return codegen_ops.voidIRVal(cg) }
-        cond := codegen_ops.toBool(cg, generateExpression(cg, rawArgs.get(0) as *ast.ExprNode))
+    func generateAssertCall(cg: *codegen_types.CodeGen, ce: *ast.ExprNode, rawArgs: *ast.ExprIdList) *codegen_types.IRValue {
+        if ast.exprIdListLen(rawArgs) == 0 { return codegen_ops.voidIRVal(cg) }
+        cond := codegen_ops.toBool(cg, generateExpression(cg, ast.getExprId(rawArgs, 0)))
         let fd: string = "2"
         okOpt := beginAssertFailBlock(cg, cond.reg, ce.line, &fd)
         if okOpt != null {
-            if rawArgs.len() >= 2 {
-                mv := generateExpression(cg, rawArgs.get(1) as *ast.ExprNode)
+            if ast.exprIdListLen(rawArgs) >= 2 {
+                mv := generateExpression(cg, ast.getExprId(rawArgs, 1))
                 emitAssertPrintVal(cg, fd, mv)
             } else {
                 codegen_ops.emitWriteLiteral(cg, fd, "condition was false")
@@ -1020,10 +1020,10 @@ pub {
         codegen_ops.voidIRVal(cg)
     }
 
-    func generateAssertEqCall(cg: *codegen_types.CodeGen, ce: *ast.ExprNode, rawArgs: *arena_list.ArenaList) *codegen_types.IRValue {
-        if rawArgs.len() < 2 { return codegen_ops.voidIRVal(cg) }
-        aExpr := rawArgs.get(0) as *ast.ExprNode
-        eExpr := rawArgs.get(1) as *ast.ExprNode
+    func generateAssertEqCall(cg: *codegen_types.CodeGen, ce: *ast.ExprNode, rawArgs: *ast.ExprIdList) *codegen_types.IRValue {
+        if ast.exprIdListLen(rawArgs) < 2 { return codegen_ops.voidIRVal(cg) }
+        aExpr := ast.getExprId(rawArgs, 0)
+        eExpr := ast.getExprId(rawArgs, 1)
         let lTarget: ?*types.Type = null
         let rTarget: ?*types.Type = null
         lt := codegen_ops.inferSibeType(cg, aExpr)
@@ -1053,9 +1053,9 @@ pub {
             emitAssertPrintVal(cg, fd, expected)
             codegen_ops.emitWriteLiteral(cg, fd, ", got ")
             emitAssertPrintVal(cg, fd, actual)
-            if rawArgs.len() >= 3 {
+            if ast.exprIdListLen(rawArgs) >= 3 {
                 codegen_ops.emitWriteLiteral(cg, fd, " (")
-                mv := generateExpression(cg, rawArgs.get(2) as *ast.ExprNode)
+                mv := generateExpression(cg, ast.getExprId(rawArgs, 2))
                 emitAssertPrintVal(cg, fd, mv)
                 codegen_ops.emitWriteLiteral(cg, fd, ")")
             }
@@ -1071,12 +1071,12 @@ pub {
         if ie.op == "==" || ie.op == "!=" {
             let lIsNullLit: bool = false
             let rIsNullLit: bool = false
-            if ie.left != null {
-                let le: *ast.ExprNode = ie.left
+            if !ast.isNoExpr(ie.left) {
+                let le: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, ie.left)
                 if le.kind == ast.EXPR_NULL { lIsNullLit = true }
             }
-            if ie.right != null {
-                let re: *ast.ExprNode = ie.right
+            if !ast.isNoExpr(ie.right) {
+                let re: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, ie.right)
                 if re.kind == ast.EXPR_NULL { rIsNullLit = true }
             }
             if lIsNullLit && rIsNullLit {
@@ -1101,8 +1101,8 @@ pub {
                 rightTargetOpt = tgt
             }
         }
-        if ie.right != null {
-            let re: *ast.ExprNode = ie.right
+        if !ast.isNoExpr(ie.right) {
+            let re: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, ie.right)
             if re.kind == ast.EXPR_NULL {
                 rightTargetOpt = left.sibeType
             }
@@ -1249,7 +1249,7 @@ pub {
         left
     }
 
-    func generateIntrinsicCall(cg: *codegen_types.CodeGen, name: string, rawArgs: *arena_list.ArenaList, handledOut: *bool) *codegen_types.IRValue {
+    func generateIntrinsicCall(cg: *codegen_types.CodeGen, name: string, rawArgs: *ast.ExprIdList, handledOut: *bool) *codegen_types.IRValue {
         *handledOut = true
         i8p := cg.i8PtrType()
         ptrU8 := codegen_ops.ptrU8Type(cg.arena)
@@ -1266,16 +1266,16 @@ pub {
 
         if name == "__alloc" {
             cg.sc.needAlloc = true
-            sz := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tUSize), tUSize)
+            sz := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tUSize), tUSize)
             al := arena_list.newArenaList(cg.arena, 2)
             al.push(sz as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_alloc", al, i8p, ptrU8)
         }
         if name == "__memcpy" {
             cg.sc.needMemcpy = true
-            dst := generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, ptrU8)
-            src := generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, ptrU8)
-            n := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(2) as *ast.ExprNode, tUSize), tUSize)
+            dst := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8)
+            src := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrU8)
+            n := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tUSize), tUSize)
             al := arena_list.newArenaList(cg.arena, 4)
             al.push(dst as *u8)
             al.push(src as *u8)
@@ -1283,8 +1283,8 @@ pub {
             return codegen_ops.emitTypedCall(cg, "@__sibe_memcpy", al, "void", codegen_ops.tyVoid(cg.arena))
         }
         if name == "__ptr_add" {
-            p := generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, ptrU8)
-            off := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, tUSize), tUSize)
+            p := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8)
+            off := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tUSize), tUSize)
             res := cg.newTemp()
             b := arena_list.newArenaBuf(cg.arena, 64)
             b.appendStr(res)
@@ -1306,7 +1306,7 @@ pub {
             return codegen_types.newIRVal(cg.arena, id32, "i32", types.makePrimType(cg.arena, types.KIND_INT, "u32", 32, false, false, false))
         }
         if name == "__ptr_to_usize" {
-            p := generateExpression(cg, rawArgs.get(0) as *ast.ExprNode)
+            p := generateExpression(cg, ast.getExprId(rawArgs, 0))
             res := cg.newTemp()
             b := arena_list.newArenaBuf(cg.arena, 64)
             b.appendStr(res)
@@ -1319,7 +1319,7 @@ pub {
             return codegen_types.newIRVal(cg.arena, res, "i64", tUSize)
         }
         if name == "__usize_to_ptr" {
-            v := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tUSize), tUSize)
+            v := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tUSize), tUSize)
             res := cg.newTemp()
             b := arena_list.newArenaBuf(cg.arena, 64)
             b.appendStr(res)
@@ -1331,7 +1331,7 @@ pub {
             return codegen_types.newIRVal(cg.arena, res, i8p, ptrU8)
         }
         if name == "__cast_ptr_usize" || name == "__cast_ptr_u64" || name == "__cast_ptr_i64" || name == "__cast_i64_ptr" {
-            v := generateExpression(cg, rawArgs.get(0) as *ast.ExprNode)
+            v := generateExpression(cg, ast.getExprId(rawArgs, 0))
             let dstSibe: *types.Type = ptrU8
             if name == "__cast_ptr_usize" { dstSibe = ptrUSize }
             else if name == "__cast_ptr_u64" { dstSibe = ptrU64 }
@@ -1353,16 +1353,16 @@ pub {
             return codegen_types.newIRVal(cg.arena, res, dstLLVM, dstSibe)
         }
         if name == "__str_to_ptr" {
-            v := generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tStr)
+            v := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tStr)
             return codegen_types.newIRVal(cg.arena, v.reg, i8p, ptrU8)
         }
         if name == "__ptr_to_str" {
-            v := generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, ptrU8)
+            v := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8)
             return codegen_types.newIRVal(cg.arena, v.reg, i8p, tStr)
         }
         if name == "__str_len" {
             cg.sc.needStrLen = true
-            s := generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tStr)
+            s := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tStr)
             al := arena_list.newArenaList(cg.arena, 2)
             al.push(s as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_strlen", al, "i64", tUSize)
@@ -1373,7 +1373,7 @@ pub {
         }
         if name == "__argv" {
             cg.sc.needArgs = true
-            idx := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tI32), tI32)
+            idx := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tI32), tI32)
             al := arena_list.newArenaList(cg.arena, 2)
             al.push(idx as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_argv", al, i8p, types.wrapOptional(cg.arena, tStr))
@@ -1381,44 +1381,44 @@ pub {
         if name == "__sys_open" {
             cg.sc.needFileIO = true
             al := arena_list.newArenaList(cg.arena, 4)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tStr) as *u8)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, tI32), tI32) as *u8)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(2) as *ast.ExprNode, tI32), tI32) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tStr) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tI32), tI32) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tI32), tI32) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_sys_open", al, "i64", tISize)
         }
         if name == "__sys_read" {
             cg.sc.needFileIO = true
             al := arena_list.newArenaList(cg.arena, 4)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tISize), tISize) as *u8)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, ptrU8) as *u8)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(2) as *ast.ExprNode, tUSize), tUSize) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tISize), tISize) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrU8) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tUSize), tUSize) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_sys_read", al, "i64", tISize)
         }
         if name == "__sys_write_fd" {
             cg.sc.needFileIO = true
             cg.sc.needWrite = true
             al := arena_list.newArenaList(cg.arena, 4)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tISize), tISize) as *u8)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, ptrU8) as *u8)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(2) as *ast.ExprNode, tUSize), tUSize) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tISize), tISize) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrU8) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tUSize), tUSize) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_sys_write_fd", al, "i64", tISize)
         }
         if name == "__sys_close" {
             cg.sc.needFileIO = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tISize), tISize) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tISize), tISize) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_sys_close", al, "i32", tI32)
         }
         if name == "__sys_fsize" {
             cg.sc.needFileIO = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tISize), tISize) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tISize), tISize) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_sys_fsize", al, "i64", tISize)
         }
         if name == "__sys_exit" {
             cg.sc.needExit = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tI32), tI32) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tI32), tI32) as *u8)
             _ := codegen_ops.emitTypedCall(cg, "@__sibe_sys_exit", al, "void", codegen_ops.tyVoid(cg.arena))
             cg.curBB().terminator = "unreachable"
             return codegen_ops.neverIRVal(cg)
@@ -1426,34 +1426,34 @@ pub {
         if name == "__sys_exec" {
             cg.sc.needExec = true
             al := arena_list.newArenaList(cg.arena, 4)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tStr) as *u8)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, ptrUSize) as *u8)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(2) as *ast.ExprNode, types.wrapOptional(cg.arena, ptrUSize)), ptrUSize) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tStr) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrUSize) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), types.wrapOptional(cg.arena, ptrUSize)), ptrUSize) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_sys_exec", al, "i32", tI32)
         }
         if name == "__sys_exec_io" {
             cg.sc.needExec = true
             al := arena_list.newArenaList(cg.arena, 8)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tStr) as *u8)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, ptrUSize) as *u8)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(2) as *ast.ExprNode, types.wrapOptional(cg.arena, ptrUSize)), ptrUSize) as *u8)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(3) as *ast.ExprNode, ptrU8) as *u8)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(4) as *ast.ExprNode, tUSize), tUSize) as *u8)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(5) as *ast.ExprNode, ptrUSize) as *u8)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(6) as *ast.ExprNode, ptrUSize) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tStr) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrUSize) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), types.wrapOptional(cg.arena, ptrUSize)), ptrUSize) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 3), ptrU8) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 4), tUSize), tUSize) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 5), ptrUSize) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 6), ptrUSize) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_sys_exec_io", al, "i32", tI32)
         }
         if name == "__sys_getenv" {
             cg.sc.needEnv = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tStr) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tStr) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_sys_getenv", al, i8p, types.wrapOptional(cg.arena, tStr))
         }
         if name == "__sys_setenv" {
             cg.sc.needEnv = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tStr) as *u8)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, tStr) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tStr) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tStr) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_sys_setenv", al, "i32", tI32)
         }
         if name == "__sys_getcwd" {
@@ -1463,46 +1463,46 @@ pub {
         if name == "__sys_chdir" {
             cg.sc.needFS = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tStr) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tStr) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_sys_chdir", al, "i32", tI32)
         }
         if name == "__sys_mtime" {
             cg.sc.needStat = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tStr) as *u8)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, ptrI64) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tStr) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrI64) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_sys_mtime", al, "i32", tI32)
         }
         if name == "__sys_mkdir" {
             cg.sc.needFS = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tStr) as *u8)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, tI32), tI32) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tStr) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tI32), tI32) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_sys_mkdir", al, "i32", tI32)
         }
         if name == "__sys_unlink" {
             cg.sc.needFS = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tStr) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tStr) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_sys_unlink", al, "i32", tI32)
         }
         if name == "__sys_rmdir" {
             cg.sc.needFS = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tStr) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tStr) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_sys_rmdir", al, "i32", tI32)
         }
         if name == "__sys_rename" {
             cg.sc.needFS = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tStr) as *u8)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, tStr) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tStr) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tStr) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_sys_rename", al, "i32", tI32)
         }
         if name == "__sys_isdir" {
             cg.sc.needIsDir = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tStr) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tStr) as *u8)
             r32 := codegen_ops.emitTypedCall(cg, "@__sibe_sys_isdir", al, "i32", tI32)
             res := cg.newTemp()
             cg.emitTypedICmp(cg.curBB(), res, "ne", "i32", r32.reg, "0")
@@ -1511,19 +1511,19 @@ pub {
         if name == "__sys_dir_open" {
             cg.sc.needDir = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tStr) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tStr) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_sys_dir_open", al, "i64", tISize)
         }
         if name == "__sys_dir_next" {
             cg.sc.needDir = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tISize), tISize) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tISize), tISize) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_sys_dir_next", al, i8p, types.wrapOptional(cg.arena, tStr))
         }
         if name == "__sys_dir_close" {
             cg.sc.needDir = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tISize), tISize) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tISize), tISize) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_sys_dir_close", al, "void", codegen_ops.tyVoid(cg.arena))
         }
         if name == "__sys_getpid" {
@@ -1539,32 +1539,32 @@ pub {
         if name == "__arena_create" {
             cg.sc.needMemArena = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tUSize), tUSize) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tUSize), tUSize) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_arena_create", al, i8p, types.wrapOptional(cg.arena, ptrU8))
         }
         if name == "__arena_alloc" {
             cg.sc.needMemArena = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, ptrU8) as *u8)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, tUSize), tUSize) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tUSize), tUSize) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_arena_alloc", al, i8p, types.wrapOptional(cg.arena, ptrU8))
         }
         if name == "__arena_reset" {
             cg.sc.needMemArena = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, ptrU8) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_arena_reset", al, "void", codegen_ops.tyVoid(cg.arena))
         }
         if name == "__arena_destroy" {
             cg.sc.needMemArena = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, ptrU8) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_arena_destroy", al, "void", codegen_ops.tyVoid(cg.arena))
         }
         if name == "__stdin_poll" {
             cg.sc.needStdinPoll = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tI32), tI32) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tI32), tI32) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_stdin_poll", al, "i32", tI32)
         }
         if name == "__clock_ms" {
@@ -1578,13 +1578,13 @@ pub {
         if name == "__sleep_ms" {
             cg.sc.needClock = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tI64), tI64) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tI64), tI64) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_sleep_ms", al, "void", codegen_ops.tyVoid(cg.arena))
         }
         if name == "__log_set_level" {
             cg.sc.needWrite = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tI32), tI32) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tI32), tI32) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_log_set_level", al, "void", codegen_ops.tyVoid(cg.arena))
         }
         if name == "__log_get_level" {
@@ -1597,8 +1597,8 @@ pub {
             cg.sc.needMemcpy = true
             cg.sc.needAlloc = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tI32), tI32) as *u8)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, tStr), tStr) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tI32), tI32) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tStr), tStr) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_log_write", al, "void", codegen_ops.tyVoid(cg.arena))
         }
         if name == "__net_socket" {
@@ -1608,72 +1608,72 @@ pub {
         if name == "__net_resolve_ipv4" {
             cg.sc.needNet = true
             al := arena_list.newArenaList(cg.arena, 4)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tStr), tStr) as *u8)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, ptrU8) as *u8)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(2) as *ast.ExprNode, tI32), tI32) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tStr), tStr) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrU8) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tI32), tI32) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_net_resolve_ipv4", al, "i32", tI32)
         }
         if name == "__net_connect" {
             cg.sc.needNet = true
             al := arena_list.newArenaList(cg.arena, 4)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tI64), tI64) as *u8)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, tU32), tU32) as *u8)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(2) as *ast.ExprNode, tU16), tU16) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tI64), tI64) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tU32), tU32) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tU16), tU16) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_net_connect", al, "i32", tI32)
         }
         if name == "__net_bind_listen" {
             cg.sc.needNet = true
             al := arena_list.newArenaList(cg.arena, 4)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tI64), tI64) as *u8)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, tU32), tU32) as *u8)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(2) as *ast.ExprNode, tU16), tU16) as *u8)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(3) as *ast.ExprNode, tI32), tI32) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tI64), tI64) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tU32), tU32) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tU16), tU16) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 3), tI32), tI32) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_net_bind_listen", al, "i32", tI32)
         }
         if name == "__net_accept" {
             cg.sc.needNet = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tI64), tI64) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tI64), tI64) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_net_accept", al, "i64", tI64)
         }
         if name == "__net_read" {
             cg.sc.needNet = true
             al := arena_list.newArenaList(cg.arena, 4)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tI64), tI64) as *u8)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, ptrU8) as *u8)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(2) as *ast.ExprNode, tUSize), tUSize) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tI64), tI64) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrU8) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tUSize), tUSize) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_net_read", al, "i64", tISize)
         }
         if name == "__net_write" {
             cg.sc.needNet = true
             al := arena_list.newArenaList(cg.arena, 4)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tI64), tI64) as *u8)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, ptrU8) as *u8)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(2) as *ast.ExprNode, tUSize), tUSize) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tI64), tI64) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrU8) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tUSize), tUSize) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_net_write", al, "i64", tISize)
         }
         if name == "__net_close" {
             cg.sc.needNet = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tI64), tI64) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tI64), tI64) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_net_close", al, "i32", tI32)
         }
         if name == "__net_set_timeout" {
             cg.sc.needNet = true
             al := arena_list.newArenaList(cg.arena, 4)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tI64), tI64) as *u8)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, tI32), tI32) as *u8)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(2) as *ast.ExprNode, tI64), tI64) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tI64), tI64) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tI32), tI32) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tI64), tI64) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_net_set_timeout", al, "i32", tI32)
         }
         if name == "__net_local_port" {
             cg.sc.needNet = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tI64), tI64) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tI64), tI64) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_net_local_port", al, "i16", tU16)
         }
         if name == "__atomic_load_i64" {
-            ptrV := generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, ptrU8)
+            ptrV := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8)
             res := cg.newTemp()
             b := arena_list.newArenaBuf(cg.arena, 64)
             b.appendStr(res)
@@ -1684,8 +1684,8 @@ pub {
             return codegen_types.newIRVal(cg.arena, res, "i64", tI64)
         }
         if name == "__atomic_store_i64" {
-            ptrV := generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, ptrU8)
-            valV := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, tI64), tI64)
+            ptrV := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8)
+            valV := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tI64), tI64)
             b := arena_list.newArenaBuf(cg.arena, 64)
             b.appendStr("store atomic i64 ")
             b.appendStr(valV.reg)
@@ -1696,8 +1696,8 @@ pub {
             return codegen_ops.voidIRVal(cg)
         }
         if name == "__atomic_add_i64" || name == "__atomic_sub_i64" || name == "__atomic_swap_i64" {
-            ptrV := generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, ptrU8)
-            valV := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, tI64), tI64)
+            ptrV := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8)
+            valV := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tI64), tI64)
             rmwOp := if name == "__atomic_add_i64" : "add" ? if name == "__atomic_sub_i64" : "sub" ? "xchg"
             res := cg.newTemp()
             b := arena_list.newArenaBuf(cg.arena, 80)
@@ -1713,9 +1713,9 @@ pub {
             return codegen_types.newIRVal(cg.arena, res, "i64", tI64)
         }
         if name == "__atomic_cas_i64" {
-            ptrV := generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, ptrU8)
-            expV := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, tI64), tI64)
-            desV := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(2) as *ast.ExprNode, tI64), tI64)
+            ptrV := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8)
+            expV := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tI64), tI64)
+            desV := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tI64), tI64)
             pair := cg.newTemp()
             b := arena_list.newArenaBuf(cg.arena, 96)
             b.appendStr(pair)
@@ -1741,21 +1741,21 @@ pub {
             ptZero := arena_list.newArenaList(cg.arena, 0)
             fnT := types.makeFuncType(cg.arena, ptZero, tI64)
             al := arena_list.newArenaList(cg.arena, 4)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, fnT), fnT) as *u8)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, ptrU8) as *u8)
-            al.push(generateExpressionWithTarget(cg, rawArgs.get(2) as *ast.ExprNode, ptrU8) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), fnT), fnT) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrU8) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), ptrU8) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_thread_spawn", al, "i64", tI64)
         }
         if name == "__thread_join" {
             cg.sc.needThread = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tI64), tI64) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tI64), tI64) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_thread_join", al, "i32", tI32)
         }
         if name == "__thread_detach" {
             cg.sc.needThread = true
             al := arena_list.newArenaList(cg.arena, 2)
-            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, tI64), tI64) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tI64), tI64) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_thread_detach", al, "i32", tI32)
         }
         if name == "__thread_yield" {
@@ -1774,7 +1774,7 @@ pub {
         codegen_ops.i32ZeroIRVal(cg)
     }
 
-    func generateNamedFuncCall(cg: *codegen_types.CodeGen, mangledName: string, defPkg: string, fnAST: ?*ast.FuncDecl, rawArgs: *arena_list.ArenaList) *codegen_types.IRValue {
+    func generateNamedFuncCall(cg: *codegen_types.CodeGen, mangledName: string, defPkg: string, fnAST: ?*ast.FuncDecl, rawArgs: *ast.ExprIdList) *codegen_types.IRValue {
         let actualName: string = mangledName
         if fnAST != null {
             let efn: *ast.FuncDecl = fnAST
@@ -1782,10 +1782,10 @@ pub {
                 actualName = efn.name
             }
         }
-        args := arena_list.newArenaList(cg.arena, rawArgs.len() + 2)
+        args := arena_list.newArenaList(cg.arena, ast.exprIdListLen(rawArgs) + 2)
         let i: usize = 0
-        while i < rawArgs.len() {
-            arg := rawArgs.get(i) as *ast.ExprNode
+        while i < ast.exprIdListLen(rawArgs) {
+            arg := ast.getExprId(rawArgs, i)
             let pSibe: ?*types.Type = null
             if fnAST != null {
                 let fn: *ast.FuncDecl = fnAST
@@ -1807,15 +1807,15 @@ pub {
         codegen_ops.emitTypedCall(cg, arena_list.arenaConcat(cg.arena, "@", actualName), args, retLLVM, retSibe)
     }
 
-    func emitFormatPartsToFD(cg: *codegen_types.CodeGen, fd: string, withNewline: bool, parts: *arena_list.ArenaList, rawArgs: *arena_list.ArenaList) {
+    func emitFormatPartsToFD(cg: *codegen_types.CodeGen, fd: string, withNewline: bool, parts: *arena_list.ArenaList, rawArgs: *ast.ExprIdList) {
         let i: usize = 0
         while i < parts.len() {
             part := parts.get(i) as *null_own.FormatPart
             if part.kind == null_own.FMT_LIT {
                 codegen_ops.emitWriteLiteral(cg, fd, part.text)
             } else if part.kind == null_own.FMT_POS {
-                if part.argIdx < rawArgs.len() {
-                    v := generateExpression(cg, rawArgs.get(part.argIdx) as *ast.ExprNode)
+                if part.argIdx < ast.exprIdListLen(rawArgs) {
+                    v := generateExpression(cg, ast.getExprId(rawArgs, part.argIdx))
                     codegen_ops.emitWriteValue(cg, fd, v)
                 }
             } else if part.kind == null_own.FMT_NAMED {
@@ -1834,11 +1834,11 @@ pub {
 
     func generatePanicExpr(cg: *codegen_types.CodeGen, pe: *ast.ExprNode) *codegen_types.IRValue {
         codegen_ops.emitWriteLiteral(cg, "2", "panic: ")
-        if pe.items == null {
+        if pe.exprItems == null {
             codegen_ops.emitWriteLiteral(cg, "2", "explicit panic\n")
         } else {
-            args := pe.items as *arena_list.ArenaList
-            if args.len() == 0 {
+            args := pe.exprItems as *ast.ExprIdList
+            if ast.exprIdListLen(args) == 0 {
                 codegen_ops.emitWriteLiteral(cg, "2", "explicit panic\n")
             } else {
                 parts := codegen_ops.resolveFormatParts(cg, pe as *u8, args)
@@ -1851,7 +1851,7 @@ pub {
         codegen_ops.neverIRVal(cg)
     }
 
-    func generateFormatCall(cg: *codegen_types.CodeGen, ce: *ast.ExprNode, rawArgs: *arena_list.ArenaList) *codegen_types.IRValue {
+    func generateFormatCall(cg: *codegen_types.CodeGen, ce: *ast.ExprNode, rawArgs: *ast.ExprIdList) *codegen_types.IRValue {
         i8p := cg.i8PtrType()
         parts := codegen_ops.resolveFormatParts(cg, ce as *u8, rawArgs)
         segPtrs := arena_list.newArenaList(cg.arena, 16)
@@ -1874,8 +1874,8 @@ pub {
             }
             let valOpt: ?*codegen_types.IRValue = null
             if part.kind == null_own.FMT_POS {
-                if part.argIdx < rawArgs.len() {
-                    valOpt = generateExpression(cg, rawArgs.get(part.argIdx) as *ast.ExprNode)
+                if part.argIdx < ast.exprIdListLen(rawArgs) {
+                    valOpt = generateExpression(cg, ast.getExprId(rawArgs, part.argIdx))
                 }
             } else if part.kind == null_own.FMT_NAMED {
                 id := arena_list.arenaAllocZeroed(cg.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
@@ -2140,9 +2140,9 @@ sb.appendStr(endPtr)
         codegen_types.newIRVal(cg.arena, outPtr, i8p, codegen_ops.tyString(cg.arena))
     }
 
-    func generateBoxCall(cg: *codegen_types.CodeGen, arg: *ast.ExprNode) *codegen_types.IRValue {
+    func generateBoxCall(cg: *codegen_types.CodeGen, argId: ast.ExprId) *codegen_types.IRValue {
         cg.sc.needAlloc = true
-        val := generateExpression(cg, arg)
+        val := generateExpression(cg, argId)
         ptrLLVM := cg.ptrType(val.llvmType)
         szPtr := cg.newTemp()
         b1 := arena_list.newArenaBuf(cg.arena, 96)
@@ -2288,7 +2288,7 @@ b.appendStr(" to ")
         codegen_types.newIRVal(cg.arena, loaded, enumLLVM, enumSibe)
     }
 
-    func generateEnumTupleValue(cg: *codegen_types.CodeGen, enumSibe: *types.Type, en: *ast.EnumDecl, varName: string, rawArgs: *arena_list.ArenaList) *codegen_types.IRValue {
+    func generateEnumTupleValue(cg: *codegen_types.CodeGen, enumSibe: *types.Type, en: *ast.EnumDecl, varName: string, rawArgs: *ast.ExprIdList) *codegen_types.IRValue {
         pkg := if bytes.strLen(enumSibe.pkg) == 0 : cg.packageName ? enumSibe.pkg
         let tagIdx: usize = 0
         varOpt := codegen_ops.findEnumVariant(en, varName, &tagIdx)
@@ -2313,11 +2313,11 @@ vb.appendStr("__")
                 vb.appendStr(v.name)
                 varLLVM := vb.toString()
                 let i: usize = 0
-                while i < ast.typeIdListLen(v.tupleTypes) && i < rawArgs.len() {
+                while i < ast.typeIdListLen(v.tupleTypes) && i < ast.exprIdListLen(rawArgs) {
                     tt := ast.getTypeId(v.tupleTypes, i)
                     fSibe := cg.resolveSibeTypeInPkg(tt, pkg)
                     fLLVM := cg.llvmTypeFromSibe(fSibe)
-                    val := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(i) as *ast.ExprNode, fSibe), fSibe)
+                    val := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, i), fSibe), fSibe)
                     fp := codegen_ops.enumPayloadFieldPtr(cg, enumLLVM, alloca, varLLVM, i)
                     cg.emitStore(cg.curBB(), val.reg, fp, fLLVM)
                     i = i + 1
@@ -2358,7 +2358,7 @@ vb.appendStr("__")
                 while idx < v.fields.len() {
                     f := v.fields.get(idx) as *ast.FieldDecl
                     feOpt := findFieldInit(sl.items, f.name)
-                    if feOpt != null {
+                    if !ast.isNoExpr(feOpt) {
                         fSibe := cg.resolveSibeTypeInPkg(f.ty, pkg)
                         fLLVM := cg.llvmTypeFromSibe(fSibe)
                         val := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, feOpt, fSibe), fSibe)
@@ -2372,8 +2372,8 @@ vb.appendStr("__")
     }
 
     func isStructLitEnumVariant(cg: *codegen_types.CodeGen, sl: *ast.ExprNode, enumSibeOut: *?*types.Type) bool {
-        if sl.left == null { return false }
-        let obj: *ast.ExprNode = sl.left
+        if ast.isNoExpr(sl.left) { return false }
+        let obj: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, sl.left)
         if obj.kind == ast.EXPR_IDENT {
             if cg.lookupEnum(cg.packageName, obj.text) != null {
                 *enumSibeOut = types.makeCompositeType(cg.arena, types.KIND_ENUM, obj.text, cg.packageName, null, 0)
@@ -2381,8 +2381,8 @@ vb.appendStr("__")
             }
             return false
         }
-        if obj.kind == ast.EXPR_FIELD && obj.left != null {
-            let pObj: *ast.ExprNode = obj.left
+        if obj.kind == ast.EXPR_FIELD && !ast.isNoExpr(obj.left) {
+            let pObj: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, obj.left)
             if pObj.kind == ast.EXPR_IDENT && cg.lookupEnum(pObj.text, obj.text) != null {
                 *enumSibeOut = types.makeCompositeType(cg.arena, types.KIND_ENUM, obj.text, pObj.text, null, 0)
                 return true
@@ -2392,8 +2392,8 @@ vb.appendStr("__")
     }
 
     func resolveStructLitType(cg: *codegen_types.CodeGen, sl: *ast.ExprNode) *types.Type {
-        if sl.left != null {
-            let obj: *ast.ExprNode = sl.left
+        if !ast.isNoExpr(sl.left) {
+            let obj: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, sl.left)
             if obj.kind == ast.EXPR_IDENT {
                 return types.makeCompositeType(cg.arena, types.KIND_STRUCT, sl.text, obj.text, null, 0)
             }
@@ -2412,7 +2412,7 @@ vb.appendStr("__")
         while idx < st.fields.len() {
             f := st.fields.get(idx) as *ast.FieldDecl
             feOpt := findFieldInit(sl.items, f.name)
-            if feOpt != null {
+            if !ast.isNoExpr(feOpt) {
                 fieldSibe := cg.resolveSibeTypeInPkg(f.ty, pkg)
                 fieldLLVM := cg.llvmTypeFromSibe(fieldSibe)
                 val := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, feOpt, fieldSibe), fieldSibe)
@@ -2450,17 +2450,17 @@ vb.appendStr("__")
         arrLLVM := cg.llvmTypeFromSibe(arrSibe)
         elemSibe := if arrSibe.elem != null : arrSibe.elem ? codegen_ops.tyI32(cg.arena)
         elemLLVM := cg.llvmTypeFromSibe(elemSibe)
-        if al.items == null {
+        if al.exprItems == null {
             cg.emitStore(cg.curBB(), "zeroinitializer", destAlloca, arrLLVM)
             return
         }
-        items := al.items as *arena_list.ArenaList
-        if i64(items.len()) < arrSibe.size {
+        items := al.exprItems as *ast.ExprIdList
+        if i64(ast.exprIdListLen(items)) < arrSibe.size {
             cg.emitStore(cg.curBB(), "zeroinitializer", destAlloca, arrLLVM)
         }
         let i: usize = 0
-        while i < items.len() {
-            val := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, items.get(i) as *ast.ExprNode, elemSibe), elemSibe)
+        while i < ast.exprIdListLen(items) {
+            val := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(items, i), elemSibe), elemSibe)
             elPtr := cg.newTemp()
             ib := arena_list.newArenaBuf(cg.arena, 16)
             ib.appendU64(u64(i))
@@ -2470,9 +2470,10 @@ vb.appendStr("__")
         }
     }
 
-    func generateArrayLiteral(cg: *codegen_types.CodeGen, al: *ast.ExprNode, targetOpt: ?*types.Type) *codegen_types.IRValue {
+    func generateArrayLiteral(cg: *codegen_types.CodeGen, exprId: ast.ExprId, targetOpt: ?*types.Type) *codegen_types.IRValue {
+        let al: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, exprId)
         let elemSibe: *types.Type = codegen_ops.tyI32(cg.arena)
-        let cnt: i64 = if al.items != null : i64((al.items as *arena_list.ArenaList).len()) ? 0
+        let cnt: i64 = if al.exprItems != null : i64(ast.exprIdListLen(al.exprItems as *ast.ExprIdList)) ? 0
         let setElem: bool = false
         if targetOpt != null {
             let tgt: *types.Type = targetOpt
@@ -2484,7 +2485,7 @@ vb.appendStr("__")
             }
         }
         if !setElem {
-            ntPtr := cg.nodeTypes.get(al as *u8)
+            ntPtr := ast.getExprType(cg.astArenas, exprId)
             if ntPtr != null {
                 nt := ntPtr as *types.Type
                 if nt.kind == types.KIND_ARRAY && nt.elem != null {
@@ -2495,10 +2496,10 @@ vb.appendStr("__")
                 }
             }
         }
-        if !setElem && al.items != null {
-            items := al.items as *arena_list.ArenaList
-            if items.len() > 0 {
-                elemSibe = codegen_ops.inferSibeType(cg, items.get(0) as *ast.ExprNode)
+        if !setElem && al.exprItems != null {
+            items := al.exprItems as *ast.ExprIdList
+            if ast.exprIdListLen(items) > 0 {
+                elemSibe = codegen_ops.inferSibeType(cg, ast.getExprId(items, 0))
             }
         }
         arrSibe := types.makeArrayType(cg.arena, elemSibe, cnt)
@@ -2512,8 +2513,8 @@ vb.appendStr("__")
     }
 
     func generateFieldAccess(cg: *codegen_types.CodeGen, fa: *ast.ExprNode) *codegen_types.IRValue {
-        if fa.left != null {
-            let obj: *ast.ExprNode = fa.left
+        if !ast.isNoExpr(fa.left) {
+            let obj: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, fa.left)
             if obj.kind == ast.EXPR_IDENT {
                 if bytes.strLen(cg.errNarrowVar) > 0 && obj.text == cg.errNarrowVar {
                     if fa.text == "code" {
@@ -2552,8 +2553,8 @@ vb.appendStr("__")
                     }
                 }
             }
-            if obj.kind == ast.EXPR_FIELD && obj.left != null {
-                let pObj: *ast.ExprNode = obj.left
+            if obj.kind == ast.EXPR_FIELD && !ast.isNoExpr(obj.left) {
+                let pObj: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, obj.left)
                 if pObj.kind == ast.EXPR_IDENT {
                     enOpt := cg.lookupEnum(pObj.text, obj.text)
                     if enOpt != null {
@@ -2585,9 +2586,9 @@ vb.appendStr("__")
     }
 
     func generateCallExpression(cg: *codegen_types.CodeGen, ce: *ast.ExprNode) *codegen_types.IRValue {
-        rawArgs := if ce.items != null : ce.items as *arena_list.ArenaList ? arena_list.newArenaList(cg.arena, 2)
-        if ce.left != null {
-            let fnE: *ast.ExprNode = ce.left
+        rawArgs := if ce.exprItems != null : ce.exprItems as *ast.ExprIdList ? ast.newExprIdList(cg.arena, 2)
+        if !ast.isNoExpr(ce.left) {
+            let fnE: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, ce.left)
             if fnE.kind == ast.EXPR_IDENT {
                 nm := fnE.text
                 if nm == "print" {
@@ -2618,12 +2619,12 @@ vb.appendStr("__")
                     let errLLVM: string = arena_list.arenaConcat(cg.arena, arena_list.arenaConcat(cg.arena, "{ i32, ", pTy), " }")
                     let codeReg: string = "1"
                     let msgVal: *codegen_types.IRValue = codegen_types.newIRVal(cg.arena, "null", pTy, codegen_ops.tyString(cg.arena))
-                    if rawArgs.len() == 1 {
-                        msgVal = codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, codegen_ops.tyString(cg.arena)), codegen_ops.tyString(cg.arena))
-                    } else if rawArgs.len() >= 2 {
-                        cv := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, codegen_ops.tyI32(cg.arena)), codegen_ops.tyI32(cg.arena))
+                    if ast.exprIdListLen(rawArgs) == 1 {
+                        msgVal = codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), codegen_ops.tyString(cg.arena)), codegen_ops.tyString(cg.arena))
+                    } else if ast.exprIdListLen(rawArgs) >= 2 {
+                        cv := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), codegen_ops.tyI32(cg.arena)), codegen_ops.tyI32(cg.arena))
                         codeReg = cv.reg
-                        msgVal = codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, codegen_ops.tyString(cg.arena)), codegen_ops.tyString(cg.arena))
+                        msgVal = codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), codegen_ops.tyString(cg.arena)), codegen_ops.tyString(cg.arena))
                     }
                     r1 := cg.newTemp()
                     b1 := arena_list.newArenaBuf(cg.arena, 96)
@@ -2656,10 +2657,10 @@ vb.appendStr("__")
                     return generateAssertEqCall(cg, ce, rawArgs)
                 }
                 if nm == "box" {
-                    if rawArgs.len() == 0 {
+                    if ast.exprIdListLen(rawArgs) == 0 {
                         return codegen_types.newIRVal(cg.arena, "null", cg.i8PtrType(), codegen_ops.ptrU8Type(cg.arena))
                     }
-                    return generateBoxCall(cg, rawArgs.get(0) as *ast.ExprNode)
+                    return generateBoxCall(cg, ast.getExprId(rawArgs, 0))
                 }
                 let handled: bool = false
                 ires := generateIntrinsicCall(cg, nm, rawArgs, &handled)
@@ -2667,8 +2668,8 @@ vb.appendStr("__")
                 prim := types.primitiveByName(cg.arena, nm)
                 if prim != null {
                     let pt: *types.Type = prim
-                    if pt.kind != types.KIND_VOID && pt.kind != types.KIND_NULL && !cg.funcDecls.has(cg.mangleName(cg.packageName, nm)) && rawArgs.len() == 1 {
-                        val := generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, pt)
+                    if pt.kind != types.KIND_VOID && pt.kind != types.KIND_NULL && !cg.funcDecls.has(cg.mangleName(cg.packageName, nm)) && ast.exprIdListLen(rawArgs) == 1 {
+                        val := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), pt)
                         return codegen_ops.generateTypeCast(cg, pt, val)
                     }
                 }
@@ -2688,8 +2689,8 @@ vb.appendStr("__")
                 let fnOpt: ?*ast.FuncDecl = if fnPtr != null : fnPtr as *ast.FuncDecl ? null
                 return generateNamedFuncCall(cg, mangled, cg.packageName, fnOpt, rawArgs)
             }
-            if fnE.kind == ast.EXPR_FIELD && fnE.left != null {
-                let obj: *ast.ExprNode = fnE.left
+            if fnE.kind == ast.EXPR_FIELD && !ast.isNoExpr(fnE.left) {
+                let obj: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, fnE.left)
                 if obj.kind == ast.EXPR_IDENT {
                     let isLocal: bool = false
                     if cg.currentFunc != null {
@@ -2752,8 +2753,8 @@ vb.appendStr("__")
                         }
                     }
                 }
-                if obj.kind == ast.EXPR_FIELD && obj.left != null {
-                    let pObj: *ast.ExprNode = obj.left
+                if obj.kind == ast.EXPR_FIELD && !ast.isNoExpr(obj.left) {
+                    let pObj: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, obj.left)
                     if pObj.kind == ast.EXPR_IDENT {
                         enOpt := cg.lookupEnum(pObj.text, obj.text)
                         if enOpt != null {
@@ -2769,7 +2770,7 @@ vb.appendStr("__")
                 }
 
                 // Receiver method call
-                let objType: *types.Type = codegen_ops.inferSibeType(cg, obj)
+                let objType: *types.Type = codegen_ops.inferSibeType(cg, fnE.left)
                 if objType.kind == types.KIND_OPTIONAL && objType.elem != null {
                     let el: *types.Type = objType.elem
                     objType = el
@@ -2781,7 +2782,7 @@ vb.appendStr("__")
                 }
                 // Monomorphized generic container methods: List<T> and Map<T>
                 if structType.kind == types.KIND_GENERIC && structType.elem != null {
-                    return emitGenericContainerMethod(cg, obj, structType, fnE.text, rawArgs)
+                    return emitGenericContainerMethod(cg, fnE.left, structType, fnE.text, rawArgs)
                 }
 
                 pkg := if bytes.strLen(structType.pkg) == 0 : cg.packageName ? structType.pkg
@@ -2810,14 +2811,14 @@ vb.appendStr("__")
                 let passReceiver: bool = true
                 if hasExplicitReceiver && methodOpt != null {
                     let mfn: *ast.FuncDecl = methodOpt
-                    if rawArgs.len() == mfn.params.len() { passReceiver = false }
+                    if ast.exprIdListLen(rawArgs) == mfn.params.len() { passReceiver = false }
                 }
 
-                argVals := arena_list.newArenaList(cg.arena, rawArgs.len() + 2)
+                argVals := arena_list.newArenaList(cg.arena, ast.exprIdListLen(rawArgs) + 2)
                 if passReceiver {
                     if hasExplicitReceiver && explicitRecvOpt != null && explicitRecvOpt.kind == types.KIND_STRUCT {
                         let expT: *types.Type = explicitRecvOpt
-                        let objVal: *codegen_types.IRValue = codegen_ops.unwrapOptional(cg, generateExpression(cg, obj))
+                        let objVal: *codegen_types.IRValue = codegen_ops.unwrapOptional(cg, generateExpression(cg, fnE.left))
                         if objVal.sibeType != null && objVal.sibeType.kind == types.KIND_POINTER {
                             elemLLVM := cg.llvmTypeFromSibe(expT)
                             loaded := cg.newTemp()
@@ -2828,12 +2829,12 @@ vb.appendStr("__")
                     } else {
                         let recvPtr: string = ""
                         if objType.kind == types.KIND_POINTER {
-                            recvPtr = codegen_ops.unwrapOptional(cg, generateExpression(cg, obj)).reg
+                            recvPtr = codegen_ops.unwrapOptional(cg, generateExpression(cg, fnE.left)).reg
                         } else {
                             let dummy: ?*types.Type = null
-                            recvPtr = generateLValueAddress(cg, obj, &dummy)
+                            recvPtr = generateLValueAddress(cg, fnE.left, &dummy)
                             if bytes.strLen(recvPtr) == 0 {
-                                v := codegen_ops.unwrapOptional(cg, generateExpression(cg, obj))
+                                v := codegen_ops.unwrapOptional(cg, generateExpression(cg, fnE.left))
                                 recvPtr = cg.newTemp()
                                 cg.emitAllocaInEntry(recvPtr, v.llvmType)
                                 cg.emitStore(cg.curBB(), v.reg, recvPtr, v.llvmType)
@@ -2844,8 +2845,8 @@ vb.appendStr("__")
                     }
                 }
                 let ai: usize = 0
-                while ai < rawArgs.len() {
-                    arg := rawArgs.get(ai) as *ast.ExprNode
+                while ai < ast.exprIdListLen(rawArgs) {
+                    arg := ast.getExprId(rawArgs, ai)
                     let pSibe: ?*types.Type = null
                     if methodOpt != null {
                         let mfn: *ast.FuncDecl = methodOpt
@@ -2867,14 +2868,14 @@ vb.appendStr("__")
                 retLLVM := cg.llvmReturnType(retSibe)
                 return codegen_ops.emitTypedCall(cg, arena_list.arenaConcat(cg.arena, "@", mangledMethod), argVals, retLLVM, retSibe)
             }
-            fnVal := generateExpression(cg, fnE)
+            fnVal := generateExpression(cg, ce.left)
             if fnVal.sibeType != null && fnVal.sibeType.kind == types.KIND_FUNC {
                 return emitClosureCall(cg, fnVal, rawArgs)
             }
-            args := arena_list.newArenaList(cg.arena, rawArgs.len() + 2)
+            args := arena_list.newArenaList(cg.arena, ast.exprIdListLen(rawArgs) + 2)
             let i: usize = 0
-            while i < rawArgs.len() {
-                args.push(generateExpression(cg, rawArgs.get(i) as *ast.ExprNode) as *u8)
+            while i < ast.exprIdListLen(rawArgs) {
+                args.push(generateExpression(cg, ast.getExprId(rawArgs, i)) as *u8)
                 i = i + 1
             }
             return codegen_ops.emitTypedCall(cg, fnVal.reg, args, "i32", codegen_ops.tyI32(cg.arena))
@@ -2882,9 +2883,10 @@ vb.appendStr("__")
         codegen_ops.i32ZeroIRVal(cg)
     }
 
-    func generateIfExpression(cg: *codegen_types.CodeGen, ie: *ast.ExprNode, targetOpt: ?*types.Type) *codegen_types.IRValue {
+    func generateIfExpression(cg: *codegen_types.CodeGen, exprId: ast.ExprId, targetOpt: ?*types.Type) *codegen_types.IRValue {
+        let ie: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, exprId)
         let resultOpt: ?*types.Type = targetOpt
-        ntPtr := cg.nodeTypes.get(ie as *u8)
+        ntPtr := ast.getExprType(cg.astArenas, exprId)
         if ntPtr != null {
             nt := ntPtr as *types.Type
             if nt.kind != types.KIND_UNKNOWN && nt.kind != types.KIND_NEVER {
@@ -2914,7 +2916,7 @@ vb.appendStr("__")
         fc.currentBB = elseBB
         fc.blocks.push(elseBB as *u8)
         let elseVal: *codegen_types.IRValue = codegen_ops.voidIRVal(cg)
-        if ie.right != null {
+        if !ast.isNoExpr(ie.right) {
             elseVal = generateExpressionWithTarget(cg, ie.right, resultOpt)
         } else {
             let fallbackTy: string = "{}"
@@ -2986,9 +2988,10 @@ vb.appendStr("__")
         codegen_ops.voidIRVal(cg)
     }
 
-    func generateMatchExpr(cg: *codegen_types.CodeGen, me: *ast.ExprNode, targetOpt: ?*types.Type, isTailReturn: bool, retType: string, retSibeOpt: ?*types.Type) *codegen_types.IRValue {
+    func generateMatchExpr(cg: *codegen_types.CodeGen, exprId: ast.ExprId, targetOpt: ?*types.Type, isTailReturn: bool, retType: string, retSibeOpt: ?*types.Type) *codegen_types.IRValue {
+        let me: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, exprId)
         let resultOpt: ?*types.Type = targetOpt
-        ntPtr := cg.nodeTypes.get(me as *u8)
+        ntPtr := ast.getExprType(cg.astArenas, exprId)
         if ntPtr != null {
             nt := ntPtr as *types.Type
             if nt.kind != types.KIND_UNKNOWN && nt.kind != types.KIND_NEVER {
@@ -3699,7 +3702,7 @@ lv.sibeType = fSibe
         codegen_types.newIRVal(cg.arena, r1, optLLVM, optT)
     }
 
-    func emitGenericContainerMethod(cg: *codegen_types.CodeGen, obj: *ast.ExprNode, cType: *types.Type, mName: string, rawArgs: *arena_list.ArenaList) *codegen_types.IRValue {
+    func emitGenericContainerMethod(cg: *codegen_types.CodeGen, objId: ast.ExprId, cType: *types.Type, mName: string, rawArgs: *ast.ExprIdList) *codegen_types.IRValue {
         if cg.currentFunc == null || cType.elem == null {
             return codegen_ops.voidIRVal(cg)
         }
@@ -3710,7 +3713,7 @@ lv.sibeType = fSibe
         let elemSz: i64 = cg.sibeTypeSizeAndAlign(elemT, 0, &ea)
         if elemSz < 1 { elemSz = 1 }
         let dummy: ?*types.Type = null
-        let recvPtr: string = generateLValueAddress(cg, obj, &dummy)
+        let recvPtr: string = generateLValueAddress(cg, objId, &dummy)
         let isList: bool = bytes.strStartsWith(cType.name, "List<")
         let cLLVM: string = cg.llvmTypeFromSibe(cType)
 
@@ -3786,10 +3789,10 @@ lv.sibeType = fSibe
                 return codegen_types.newIRVal(cg.arena, lv, "i64", types.makePrimType(cg.arena, types.KIND_INT, "usize", 64, false, false, false))
             }
 
-            keyVal := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, codegen_ops.tyString(cg.arena)), codegen_ops.tyString(cg.arena))
+            keyVal := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), codegen_ops.tyString(cg.arena)), codegen_ops.tyString(cg.arena))
 
             if mName == "set" {
-                vVal := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(1) as *ast.ExprNode, elemT), elemT)
+                vVal := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), elemT), elemT)
                 // Rehash when cap == 0 OR (len + tomb + 1) * 4 >= cap * 3 (75% load factor incl. tombstones)
                 curLen0 := cg.newTemp()
                 cg.emitLoad(cg.curBB(), curLen0, mLenFld, "i64")
@@ -4621,7 +4624,7 @@ lv.sibeType = fSibe
         }
 
         if mName == "push" {
-            val := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, elemT), elemT)
+            val := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), elemT), elemT)
             curLen := cg.newTemp()
             cg.emitLoad(cg.curBB(), curLen, lenPtrFld, "i64")
             curCap := cg.newTemp()
@@ -4712,7 +4715,7 @@ lv.sibeType = fSibe
         }
 
         usizeTy := types.makePrimType(cg.arena, types.KIND_INT, "usize", 64, false, false, false)
-        idxVal := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, rawArgs.get(0) as *ast.ExprNode, usizeTy), usizeTy)
+        idxVal := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), usizeTy), usizeTy)
         curLen := cg.newTemp()
         cg.emitLoad(cg.curBB(), curLen, lenPtrFld, "i64")
         curData := cg.newTemp()
@@ -5034,12 +5037,12 @@ lv.sibeType = fSibe
         fc.currentBB = contBB
     }
 
-    func isCodegenErrCheckCond(condOpt: ?*ast.ExprNode, varName: string) bool {
-        if condOpt == null || bytes.strLen(varName) == 0 { return false }
-        let c: *ast.ExprNode = condOpt
-        if c.kind != ast.EXPR_INFIX || c.op != "==" || c.left == null || c.right == null { return false }
-        let l: *ast.ExprNode = c.left
-        let r: *ast.ExprNode = c.right
+    func isCodegenErrCheckCond(cg: *codegen_types.CodeGen, condId: ast.ExprId, varName: string) bool {
+        if ast.isNoExpr(condId) || bytes.strLen(varName) == 0 { return false }
+        let c: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, condId)
+        if c.kind != ast.EXPR_INFIX || c.op != "==" || ast.isNoExpr(c.left) || ast.isNoExpr(c.right) { return false }
+        let l: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, c.left)
+        let r: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, c.right)
         l.kind == ast.EXPR_IDENT && l.text == varName && r.kind == ast.EXPR_IDENT && r.text == "error"
     }
 
@@ -5054,7 +5057,7 @@ lv.sibeType = fSibe
             stId := ast.getStmtId(sl, i)
             st := ast.getStmtFromArenas(cg.astArenas, stId)
             if bytes.strLen(cg.pendingErrOk) > 0 {
-                let matchesCheck: bool = (st.kind == ast.STMT_IF && isCodegenErrCheckCond(st.cond, cg.pendingErrVar))
+                let matchesCheck: bool = (st.kind == ast.STMT_IF && isCodegenErrCheckCond(cg, st.cond, cg.pendingErrVar))
                 if !matchesCheck {
                     flushPendingErrCodegen(cg)
                 }
@@ -5121,7 +5124,7 @@ lv.sibeType = fSibe
 
     func generateLetStmt(cg: *codegen_types.CodeGen, st: *ast.StmtNode) {
         if st.name == "_" {
-            if st.expr != null {
+            if !ast.isNoExpr(st.expr) {
                 dv := generateExpression(cg, st.expr)
                 if dv.sibeType != null {
                     let dt: *types.Type = dv.sibeType
@@ -5140,8 +5143,8 @@ lv.sibeType = fSibe
             if ntPtr != null {
                 nt := ntPtr as *types.Type
                 if nt.kind != types.KIND_UNKNOWN && !nt.untyped { varSibe = nt }
-                else if st.expr != null { varSibe = codegen_ops.inferSibeType(cg, st.expr) }
-            } else if st.expr != null {
+                else if !ast.isNoExpr(st.expr) { varSibe = codegen_ops.inferSibeType(cg, st.expr) }
+            } else if !ast.isNoExpr(st.expr) {
                 varSibe = codegen_ops.inferSibeType(cg, st.expr)
             }
         }
@@ -5152,15 +5155,15 @@ lv.sibeType = fSibe
         if st.isMut {
             alloca := cg.newTemp()
             cg.emitAllocaInEntry(alloca, varLLVM)
-            if st.expr != null {
-                let ex: *ast.ExprNode = st.expr
+            if !ast.isNoExpr(st.expr) {
+                let ex: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, st.expr)
                 if ex.kind == ast.EXPR_STRUCT_LIT {
                     if varSibe.kind == types.KIND_STRUCT {
                         generateStructLiteralInto(cg, ex, alloca, varSibe)
                     } else if varSibe.kind == types.KIND_ENUM {
                         generateEnumStructVariantInto(cg, ex, alloca, varSibe)
                     } else {
-                        val := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ex, varSibe), varSibe)
+                        val := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, st.expr, varSibe), varSibe)
                         cg.emitStore(cg.curBB(), val.reg, alloca, varLLVM)
                     }
                 } else if ex.kind == ast.EXPR_ARRAY && varSibe.kind == types.KIND_ARRAY {
@@ -5168,7 +5171,7 @@ lv.sibeType = fSibe
                 } else if ex.kind == ast.EXPR_ARRAY && varSibe.kind == types.KIND_GENERIC {
                     cg.emitStore(cg.curBB(), "zeroinitializer", alloca, varLLVM)
                 } else {
-                    let rawVal: *codegen_types.IRValue = generateExpressionWithTarget(cg, ex, varSibe)
+                    let rawVal: *codegen_types.IRValue = generateExpressionWithTarget(cg, st.expr, varSibe)
                     if rawVal.sibeType != null {
                         let rvt: *types.Type = rawVal.sibeType
                         if rvt.kind == types.KIND_FALLIBLE {
@@ -5190,7 +5193,7 @@ lv.isMut = true
             fc.defineLocal(st.name, lv)
             return
         }
-        if st.expr != null {
+        if !ast.isNoExpr(st.expr) {
             let rawVal: *codegen_types.IRValue = generateExpressionWithTarget(cg, st.expr, varSibe)
             if rawVal.sibeType != null {
                 let rvt: *types.Type = rawVal.sibeType
@@ -5240,7 +5243,7 @@ lv.isMut = false
         }
         if retIsFallible {
             let retSibe: *types.Type = fc.retSibeType
-            if st.expr != null {
+            if !ast.isNoExpr(st.expr) {
                 val := generateExpressionWithTarget(cg, st.expr, retSibe)
                 if bytes.strLen(cg.curBB().terminator) > 0 { return }
                 if val.sibeType != null {
@@ -5281,7 +5284,7 @@ lv.isMut = false
             cg.emitRet(cg.curBB(), wrappedVoid, fc.retType)
             return
         }
-        if st.expr != null {
+        if !ast.isNoExpr(st.expr) {
             val := generateExpressionWithTarget(cg, st.expr, fc.retSibeType)
             if bytes.strLen(cg.curBB().terminator) > 0 { return }
             if fc.retType == "void" {
@@ -5296,7 +5299,7 @@ lv.isMut = false
     }
 
     func generateIfStmt(cg: *codegen_types.CodeGen, st: *ast.StmtNode) {
-        if bytes.strLen(cg.pendingErrOk) > 0 && isCodegenErrCheckCond(st.cond, cg.pendingErrVar) {
+        if bytes.strLen(cg.pendingErrOk) > 0 && isCodegenErrCheckCond(cg, st.cond, cg.pendingErrVar) {
             okReg := cg.pendingErrOk
             codeReg := cg.pendingErrCode
             msgReg := cg.pendingErrMsg
@@ -5374,7 +5377,7 @@ lv.isMut = false
             stId := ast.getStmtId(sl, i)
             st := ast.getStmtFromArenas(cg.astArenas, stId)
             if bytes.strLen(cg.pendingErrOk) > 0 {
-                let matchesCheck: bool = (st.kind == ast.STMT_IF && isCodegenErrCheckCond(st.cond, cg.pendingErrVar))
+                let matchesCheck: bool = (st.kind == ast.STMT_IF && isCodegenErrCheckCond(cg, st.cond, cg.pendingErrVar))
                 if !matchesCheck {
                     flushPendingErrCodegen(cg)
                 }
@@ -5396,10 +5399,10 @@ lv.isMut = false
         if ast.isNoStmt(stId) { return }
         let st: *ast.StmtNode = ast.getStmtFromArenas(cg.astArenas, stId)
         if st.kind == ast.STMT_EXPR {
-            if st.expr != null {
-                let ex: *ast.ExprNode = st.expr
+            if !ast.isNoExpr(st.expr) {
+                let ex: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, st.expr)
                 if ex.kind == ast.EXPR_MATCH {
-                    _ := generateMatchExpr(cg, ex, retSibeOpt, true, retType, retSibeOpt)
+                    _ := generateMatchExpr(cg, st.expr, retSibeOpt, true, retType, retSibeOpt)
                     return
                 }
             }
@@ -5484,11 +5487,11 @@ lv.isMut = false
     }
 
     func generateForInStmt(cg: *codegen_types.CodeGen, st: *ast.StmtNode) {
-        if st.expr == null || cg.currentFunc == null { return }
-        let it: *ast.ExprNode = st.expr
+        if ast.isNoExpr(st.expr) || cg.currentFunc == null { return }
+        let it: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, st.expr)
         let fc: *codegen_types.FunctionContext = cg.currentFunc
         if it.kind == ast.EXPR_RANGE {
-            elemSibe := codegen_ops.inferRangeElemType(cg, it)
+            elemSibe := codegen_ops.inferRangeElemType(cg, st.expr)
             elemLLVM := cg.llvmTypeFromSibe(elemSibe)
             startVal := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, it.left, elemSibe), elemSibe)
             endVal := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, it.right, elemSibe), elemSibe)
@@ -5541,10 +5544,10 @@ lv.sibeType = elemSibe
         }
 
         let arrSibeOut: ?*types.Type = null
-        let arrPtr: string = generateLValueAddress(cg, it, &arrSibeOut)
+        let arrPtr: string = generateLValueAddress(cg, st.expr, &arrSibeOut)
         let arrSibeOpt: ?*types.Type = arrSibeOut
         if bytes.strLen(arrPtr) == 0 {
-            arrVal := generateExpression(cg, it)
+            arrVal := generateExpression(cg, st.expr)
             arrSibeOpt = arrVal.sibeType
             arrPtr = cg.newTemp()
             cg.emitAllocaInEntry(arrPtr, arrVal.llvmType)

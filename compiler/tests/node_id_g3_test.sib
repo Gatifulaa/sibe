@@ -202,3 +202,66 @@ func test_info_consts_stmt_id_cross_package_and_transitive() {
 
     a.destroy()
 }
+
+@test
+func test_expr_id_no_expr_cross_package_and_same_index_arenas() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // 1. NO_EXPR on optional nodes (bare return)
+    srcOpt := "func f() {\n    return\n}\n"
+    progOpt := parser.parseProgram(a, srcOpt, "opt_expr.sib")
+    assertEq(progOpt.errors.len(), usize(0))
+    let fnDecl: *ast.FuncDecl = progOpt.funcs.get(0) as *ast.FuncDecl
+    let bodyStmt: *ast.StmtNode = ast.getStmt(progOpt.astArena, fnDecl.body)
+    let retStmt: *ast.StmtNode = ast.getStmt(progOpt.astArena, ast.getStmtId(bodyStmt.stmts as *ast.StmtIdList, 0))
+    assert(ast.isNoExpr(retStmt.expr), "bare return should have NO_EXPR")
+    assert(ast.isNoExpr(ast.noExpr(progOpt.astArena.arenaId)), "NO_EXPR with any arenaId is still NO_EXPR")
+
+    // 2. Two distinct arenas with the SAME ExprId index (idx == 1) and distinct exprTypes
+    prog1 := parser.parseProgram(a, "pub const V: i32 = 111\n", "arena1.sib")
+    prog2 := parser.parseProgram(a, "pub const V: string = \"two\"\n", "arena2.sib")
+    assertEq(prog1.errors.len(), usize(0))
+    assertEq(prog2.errors.len(), usize(0))
+    assert(prog1.astArena.arenaId != prog2.astArena.arenaId, "arenas must have distinct arenaId")
+
+    st1 := ast.getStmt(prog1.astArena, ast.getStmtId(prog1.stmts, 0))
+    st2 := ast.getStmt(prog2.astArena, ast.getStmtId(prog2.stmts, 0))
+    id1 := ast.ExprId { idx: st1.expr.idx, arenaId: st1.expr.arenaId }
+    id2 := ast.ExprId { idx: st2.expr.idx, arenaId: st2.expr.arenaId }
+
+    assertEq(id1.idx, u32(1))
+    assertEq(id2.idx, u32(1))
+    assert(id1.arenaId != id2.arenaId, "same idx in different arenas must differ in arenaId")
+
+    an := sema.newAnalyzer(a, "cross_pkg_consumer")
+    ast.registerAstArena(an.astArenas, prog1.astArena)
+    ast.registerAstArena(an.astArenas, prog2.astArena)
+
+    // Store distinct type pointers by ExprId into each arena's exprTypes
+    let tag1: usize = 1001
+    let tag2: usize = 2002
+    ast.setExprType(an.astArenas, id1, tag1 as *u8)
+    ast.setExprType(an.astArenas, id2, tag2 as *u8)
+
+    gotE1 := ast.getExprFromArenas(an.astArenas, id1)
+    gotE2 := ast.getExprFromArenas(an.astArenas, id2)
+    assertEq(gotE1.text, "111")
+    assertEq(gotE2.text, "two")
+    assertEq(ast.getExprType(an.astArenas, id1) as usize, tag1)
+    assertEq(ast.getExprType(an.astArenas, id2) as usize, tag2)
+
+    // 3. Cross-package ExprId resolution from a parsed package
+    srcA := "pub const MAGIC: i32 = 777\n"
+    progA := parser.parseProgram(a, srcA, "pkgA_expr.sib")
+    progA.packageName = "pkgA"
+    assertEq(progA.errors.len(), usize(0))
+    stA := ast.getStmt(progA.astArena, ast.getStmtId(progA.stmts, 0))
+    assert(!ast.isNoExpr(stA.expr), "const MAGIC must have an initializer ExprId")
+    ast.registerAstArena(an.astArenas, progA.astArena)
+    exprFromOtherPkg := ast.getExprFromArenas(an.astArenas, stA.expr)
+    assertEq(exprFromOtherPkg.text, "777")
+    assertEq(stA.expr.arenaId, progA.astArena.arenaId)
+
+    a.destroy()
+}

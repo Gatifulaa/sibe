@@ -145,24 +145,24 @@ func isIdentByte(ch: u8) bool {
     (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_'
 }
 
-func rootIdent(eOpt: ?*ast.ExprNode) ?*ast.ExprNode {
-    let curOpt: ?*ast.ExprNode = eOpt
-    while curOpt != null {
-        let cur: *ast.ExprNode = curOpt
+func rootIdent(arenas: *arena_list.ArenaList, eId: ast.ExprId) ast.ExprId {
+    let curId: ast.ExprId = eId
+    while !ast.isNoExpr(curId) {
+        let cur: *ast.ExprNode = ast.getExprFromArenas(arenas, curId)
         if cur.kind == ast.EXPR_IDENT {
-            return cur
+            return ast.ExprId { idx: curId.idx, arenaId: curId.arenaId }
         }
         if cur.kind == ast.EXPR_FIELD || cur.kind == ast.EXPR_INDEX {
-            curOpt = cur.left
+            curId = cur.left
             continue
         }
         if cur.kind == ast.EXPR_PREFIX && cur.op == "*" {
-            curOpt = cur.right
+            curId = cur.right
             continue
         }
-        return null
+        return ast.noExpr(0)
     }
-    null
+    ast.noExpr(0)
 }
 
 func stmtContainsBreak(arenas: *arena_list.ArenaList, sId: ast.StmtId) bool {
@@ -184,9 +184,9 @@ func stmtContainsBreak(arenas: *arena_list.ArenaList, sId: ast.StmtId) bool {
     false
 }
 
-func isCopyExprKind(eOpt: ?*ast.ExprNode) bool {
-    if eOpt == null { return false }
-    let e: *ast.ExprNode = eOpt
+func isCopyExprKind(arenas: *arena_list.ArenaList, eId: ast.ExprId) bool {
+    if ast.isNoExpr(eId) { return false }
+    let e: *ast.ExprNode = ast.getExprFromArenas(arenas, eId)
     e.kind == ast.EXPR_INT || e.kind == ast.EXPR_FLOAT || e.kind == ast.EXPR_STRING ||
     e.kind == ast.EXPR_CHAR || e.kind == ast.EXPR_BOOL || e.kind == ast.EXPR_NULL ||
     (e.kind == ast.EXPR_PREFIX && e.op == "-")
@@ -859,9 +859,9 @@ impl Analyzer {
         null
     }
 
-    func nullPathKey(a: *Analyzer, exprOpt: ?*ast.ExprNode, rootOut: *?*null_own.Symbol) string {
-        if exprOpt == null { return "" }
-        let e: *ast.ExprNode = exprOpt
+    func nullPathKey(a: *Analyzer, exprId: ast.ExprId, rootOut: *?*null_own.Symbol) string {
+        if ast.isNoExpr(exprId) { return "" }
+        let e: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, exprId)
         if e.kind == ast.EXPR_IDENT {
             symOpt := a.scope.resolve(e.text)
             if symOpt == null { return "" }
@@ -884,8 +884,8 @@ impl Analyzer {
             *rootOut = prOpt
             return arena_list.arenaConcat(a.arena, pk, arena_list.arenaConcat(a.arena, ".", e.text))
         }
-        if e.kind == ast.EXPR_INDEX && e.right != null {
-            let idxE: *ast.ExprNode = e.right
+        if e.kind == ast.EXPR_INDEX && !ast.isNoExpr(e.right) {
+            let idxE: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, e.right)
             if idxE.kind == ast.EXPR_INT {
                 let prOpt: ?*null_own.Symbol = null
                 pk := a.nullPathKey(e.left, &prOpt)
@@ -897,9 +897,9 @@ impl Analyzer {
         ""
     }
 
-    func declaredTypeOfExpr(a: *Analyzer, exprOpt: ?*ast.ExprNode) ?*types.Type {
-        if exprOpt == null { return null }
-        let e: *ast.ExprNode = exprOpt
+    func declaredTypeOfExpr(a: *Analyzer, exprId: ast.ExprId) ?*types.Type {
+        if ast.isNoExpr(exprId) { return null }
+        let e: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, exprId)
         if e.kind == ast.EXPR_IDENT {
             sOpt := a.scope.resolve(e.text)
             if sOpt != null {
@@ -955,12 +955,12 @@ impl Analyzer {
         null
     }
 
-    func applyNullRefinement(a: *Analyzer, expr: *ast.ExprNode, base: *types.Type) *types.Type {
+    func applyNullRefinement(a: *Analyzer, exprId: ast.ExprId, base: *types.Type) *types.Type {
         if base.kind != types.KIND_OPTIONAL {
             return base
         }
         let rootOut: ?*null_own.Symbol = null
-        k := a.nullPathKey(expr, &rootOut)
+        k := a.nullPathKey(exprId, &rootOut)
         if bytes.strLen(k) == 0 {
             return base
         }
@@ -971,14 +971,14 @@ impl Analyzer {
         base
     }
 
-    func exprAliases(a: *Analyzer, exprOpt: ?*ast.ExprNode) *arena_list.ArenaList {
+    func exprAliases(a: *Analyzer, exprId: ast.ExprId) *arena_list.ArenaList {
         out := arena_list.newArenaList(a.arena, 4)
-        if exprOpt == null { return out }
-        let e: *ast.ExprNode = exprOpt
+        if ast.isNoExpr(exprId) { return out }
+        let e: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, exprId)
         if e.kind == ast.EXPR_PREFIX && e.op == "&" {
-            rid := rootIdent(e.right)
-            if rid != null {
-                let id: *ast.ExprNode = rid
+            rid := rootIdent(a.astArenas, e.right)
+            if !ast.isNoExpr(rid) {
+                let id: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, rid)
                 sOpt := a.scope.resolve(id.text)
                 if sOpt != null {
                     let s: *null_own.Symbol = sOpt
@@ -1025,7 +1025,7 @@ impl Analyzer {
                 arm := arms.get(i) as *ast.MatchArmNode
                 if !ast.isNoStmt(arm.body) {
                     let b: *ast.StmtNode = ast.getStmtFromArenas(a.astArenas, arm.body)
-                    let tailExpr: ?*ast.ExprNode = null
+                    let tailExpr: ast.ExprId = ast.noExpr(0)
                     if b.kind == ast.STMT_EXPR { tailExpr = b.expr }
                     else if b.kind == ast.STMT_BLOCK && b.stmts != null {
                         sl := b.stmts as *ast.StmtIdList
@@ -1047,13 +1047,13 @@ impl Analyzer {
         out
     }
 
-    func checkReturnEscapeAt(a: *Analyzer, exprOpt: ?*ast.ExprNode, minDepth: i32, line: usize, col: usize) {
-        if exprOpt == null { return }
-        let e: *ast.ExprNode = exprOpt
+    func checkReturnEscapeAt(a: *Analyzer, exprId: ast.ExprId, minDepth: i32, line: usize, col: usize) {
+        if ast.isNoExpr(exprId) { return }
+        let e: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, exprId)
         if e.kind == ast.EXPR_PREFIX && e.op == "&" {
-            rid := rootIdent(e.right)
-            if rid != null {
-                let id: *ast.ExprNode = rid
+            rid := rootIdent(a.astArenas, e.right)
+            if !ast.isNoExpr(rid) {
+                let id: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, rid)
                 sOpt := a.scope.resolve(id.text)
                 if sOpt != null {
                     let s: *null_own.Symbol = sOpt
@@ -1094,19 +1094,20 @@ impl Analyzer {
             }
             return
         }
-        if e.kind == ast.EXPR_CALL && e.items != null {
+        if e.kind == ast.EXPR_CALL && e.exprItems != null {
             // Conservative: if a call returns a pointer and receives a local verified ref, treat as escaping
             if a.curRetType != null {
                 let crt: *types.Type = a.curRetType
                 if crt.kind == types.KIND_POINTER {
-                    args := e.items as *arena_list.ArenaList
+                    args := e.exprItems as *ast.ExprIdList
                     let ci: usize = 0
-                    while ci < args.len() {
-                        arg := args.get(ci) as *ast.ExprNode
+                    while ci < ast.exprIdListLen(args) {
+                        argId := ast.getExprId(args, ci)
+                        let arg: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, argId)
                         if arg.kind == ast.EXPR_PREFIX && arg.op == "&" {
-                            rid := rootIdent(arg.right)
-                            if rid != null {
-                                let id: *ast.ExprNode = rid
+                            rid := rootIdent(a.astArenas, arg.right)
+                            if !ast.isNoExpr(rid) {
+                                let id: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, rid)
                                 sOpt := a.scope.resolve(id.text)
                                 if sOpt != null {
                                     let s: *null_own.Symbol = sOpt
@@ -1121,7 +1122,7 @@ impl Analyzer {
                                 }
                             }
                         } else if arg.kind == ast.EXPR_IDENT {
-                            a.checkReturnEscapeAt(arg, minDepth, line, col)
+                            a.checkReturnEscapeAt(argId, minDepth, line, col)
                         }
                         ci = ci + 1
                     }
@@ -1155,13 +1156,13 @@ impl Analyzer {
         }
     }
 
-    func isVerifiedRefExpr(a: *Analyzer, exprOpt: ?*ast.ExprNode) bool {
-        if exprOpt == null { return false }
-        let e: *ast.ExprNode = exprOpt
+    func isVerifiedRefExpr(a: *Analyzer, exprId: ast.ExprId) bool {
+        if ast.isNoExpr(exprId) { return false }
+        let e: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, exprId)
         if e.kind == ast.EXPR_PREFIX && e.op == "&" {
-            rid := rootIdent(e.right)
-            if rid == null { return false }
-            let id: *ast.ExprNode = rid
+            rid := rootIdent(a.astArenas, e.right)
+            if ast.isNoExpr(rid) { return false }
+            let id: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, rid)
             sOpt := a.scope.resolve(id.text)
             if sOpt == null { return false }
             let s: *null_own.Symbol = sOpt
@@ -1174,7 +1175,7 @@ impl Analyzer {
             return s.isVerifiedRef
         }
         if e.kind == ast.EXPR_FIELD {
-            etOpt := a.nodeTypes.get(e as *u8)
+            etOpt := ast.getExprType(a.astArenas, exprId)
             if etOpt != null {
                 let et: *types.Type = etOpt as *types.Type
                 if et.kind != types.KIND_POINTER { return false }
@@ -1204,17 +1205,17 @@ impl Analyzer {
             }
             return false
         }
-        if e.kind == ast.EXPR_CALL && e.items != null {
-            etOpt := a.nodeTypes.get(e as *u8)
+        if e.kind == ast.EXPR_CALL && e.exprItems != null {
+            etOpt := ast.getExprType(a.astArenas, exprId)
             if etOpt == null { return false }
             let et: *types.Type = etOpt as *types.Type
             if et.kind != types.KIND_POINTER { return false }
-            args := e.items as *arena_list.ArenaList
+            args := e.exprItems as *ast.ExprIdList
             let i: usize = 0
-            while i < args.len() {
-                arg := args.get(i) as *ast.ExprNode
-                if a.isVerifiedRefExpr(arg) {
-                    atOpt := a.nodeTypes.get(arg as *u8)
+            while i < ast.exprIdListLen(args) {
+                argId := ast.getExprId(args, i)
+                if a.isVerifiedRefExpr(argId) {
+                    atOpt := ast.getExprType(a.astArenas, argId)
                     if atOpt != null && types.areTypesCompatible(et, atOpt as *types.Type) {
                         return true
                     }
@@ -1225,9 +1226,9 @@ impl Analyzer {
         false
     }
 
-    func isRawPtrExpr(a: *Analyzer, exprOpt: ?*ast.ExprNode) bool {
-        if exprOpt == null { return false }
-        let e: *ast.ExprNode = exprOpt
+    func isRawPtrExpr(a: *Analyzer, exprId: ast.ExprId) bool {
+        if ast.isNoExpr(exprId) { return false }
+        let e: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, exprId)
         if e.kind == ast.EXPR_PREFIX && e.op == "&" {
             return false
         }
@@ -1245,8 +1246,8 @@ impl Analyzer {
                 if tn.kind == ast.TY_POINTER { return true }
             }
         }
-        if e.kind == ast.EXPR_CALL && e.left != null {
-            let callee: *ast.ExprNode = e.left
+        if e.kind == ast.EXPR_CALL && !ast.isNoExpr(e.left) {
+            let callee: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, e.left)
             if callee.kind == ast.EXPR_IDENT {
                 fnOpt := a.funcDecls.get(mangleName(a.arena, a.pkgName, callee.text))
                 if fnOpt != null {
@@ -1258,18 +1259,18 @@ impl Analyzer {
         false
     }
 
-    func checkReturnEscape(a: *Analyzer, exprOpt: ?*ast.ExprNode, line: usize, col: usize) {
-        a.checkReturnEscapeAt(exprOpt, a.fnScopeDepth, line, col)
+    func checkReturnEscape(a: *Analyzer, exprId: ast.ExprId, line: usize, col: usize) {
+        a.checkReturnEscapeAt(exprId, a.fnScopeDepth, line, col)
     }
 
-    func collectMutatedInExpr(a: *Analyzer, exprOpt: ?*ast.ExprNode, out: *arena_map.ArenaPtrMap) {
-        if exprOpt == null { return }
-        let e: *ast.ExprNode = exprOpt
+    func collectMutatedInExpr(a: *Analyzer, exprId: ast.ExprId, out: *arena_map.ArenaPtrMap) {
+        if ast.isNoExpr(exprId) { return }
+        let e: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, exprId)
         if e.kind == ast.EXPR_PREFIX {
             if e.op == "&" {
-                rid := rootIdent(e.right)
-                if rid != null {
-                    let id: *ast.ExprNode = rid
+                rid := rootIdent(a.astArenas, e.right)
+                if !ast.isNoExpr(rid) {
+                    let id: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, rid)
                     sOpt := a.scope.resolve(id.text)
                     if sOpt != null {
                         let s: *null_own.Symbol = sOpt
@@ -1283,14 +1284,14 @@ impl Analyzer {
         a.collectMutatedInExpr(e.left, out)
         a.collectMutatedInExpr(e.right, out)
         a.collectMutatedInExpr(e.cond, out)
-        if e.items != null && e.kind == ast.EXPR_CALL {
-            args := e.items as *arena_list.ArenaList
-            if e.left != null {
-                let fnE: *ast.ExprNode = e.left
+        if e.exprItems != null && e.kind == ast.EXPR_CALL {
+            args := e.exprItems as *ast.ExprIdList
+            if !ast.isNoExpr(e.left) {
+                let fnE: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, e.left)
                 if fnE.kind == ast.EXPR_FIELD {
-                    rid := rootIdent(fnE.left)
-                    if rid != null {
-                        let id: *ast.ExprNode = rid
+                    rid := rootIdent(a.astArenas, fnE.left)
+                    if !ast.isNoExpr(rid) {
+                        let id: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, rid)
                         sOpt := a.scope.resolve(id.text)
                         if sOpt != null {
                             let s: *null_own.Symbol = sOpt
@@ -1300,8 +1301,8 @@ impl Analyzer {
                 }
             }
             let i: usize = 0
-            while i < args.len() {
-                a.collectMutatedInExpr(args.get(i) as *ast.ExprNode, out)
+            while i < ast.exprIdListLen(args) {
+                a.collectMutatedInExpr(ast.getExprId(args, i), out)
                 i = i + 1
             }
         }
@@ -1326,9 +1327,9 @@ impl Analyzer {
                 let r: *null_own.Symbol = rootOpt
                 out.set(r as *u8, r as *u8)
             } else {
-                rid := rootIdent(s.target)
-                if rid != null {
-                    let id: *ast.ExprNode = rid
+                rid := rootIdent(a.astArenas, s.target)
+                if !ast.isNoExpr(rid) {
+                    let id: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, rid)
                     sOpt := a.scope.resolve(id.text)
                     if sOpt != null {
                         let sym: *null_own.Symbol = sOpt
@@ -1356,13 +1357,13 @@ impl Analyzer {
         }
     }
 
-    func analyzeCondition(a: *Analyzer, condOpt: ?*ast.ExprNode, env: *null_own.NullEnv, trueOut: *?*null_own.NullEnv, falseOut: *?*null_own.NullEnv) {
-        if condOpt == null {
+    func analyzeCondition(a: *Analyzer, condId: ast.ExprId, env: *null_own.NullEnv, trueOut: *?*null_own.NullEnv, falseOut: *?*null_own.NullEnv) {
+        if ast.isNoExpr(condId) {
             *trueOut = env.clone()
             *falseOut = env.clone()
             return
         }
-        let cond: *ast.ExprNode = condOpt
+        let cond: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, condId)
         prevEnv := a.nullEnv
         a.nullEnv = env
 
@@ -1370,9 +1371,9 @@ impl Analyzer {
             let tE: ?*null_own.NullEnv = null
             let fE: ?*null_own.NullEnv = null
             a.analyzeCondition(cond.right, env, &tE, &fE)
-            if cond.right != null {
-                let re: *ast.ExprNode = cond.right
-                rtOpt := a.nodeTypes.get(re as *u8)
+            if !ast.isNoExpr(cond.right) {
+                let re: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, cond.right)
+                rtOpt := ast.getExprType(a.astArenas, condId)
                 if rtOpt != null {
                     rt := rtOpt as *types.Type
                     if rt.kind != types.KIND_UNKNOWN && rt.kind != types.KIND_BOOL {
@@ -1381,7 +1382,7 @@ impl Analyzer {
                 }
             }
             bt := a.boolType()
-            a.nodeTypes.set(cond as *u8, bt as *u8)
+            ast.setExprType(a.astArenas, condId, bt as *u8)
             a.nullEnv = prevEnv
             *trueOut = fE
             *falseOut = tE
@@ -1400,7 +1401,7 @@ impl Analyzer {
                     a.analyzeCondition(cond.right, ltp, &rt, &rf)
                 }
                 bt := a.boolType()
-                a.nodeTypes.set(cond as *u8, bt as *u8)
+                ast.setExprType(a.astArenas, condId, bt as *u8)
                 a.nullEnv = prevEnv
                 *trueOut = rt
                 *falseOut = null_own.joinNullEnvs(a.arena, lf, rf)
@@ -1417,7 +1418,7 @@ impl Analyzer {
                     a.analyzeCondition(cond.right, lfp, &rt, &rf)
                 }
                 bt := a.boolType()
-                a.nodeTypes.set(cond as *u8, bt as *u8)
+                ast.setExprType(a.astArenas, condId, bt as *u8)
                 a.nullEnv = prevEnv
                 *trueOut = null_own.joinNullEnvs(a.arena, lt, rt)
                 *falseOut = rf
@@ -1425,25 +1426,25 @@ impl Analyzer {
             }
             if cond.op == "==" || cond.op == "!=" {
                 a.nullEnv = env
-                t := a.analyzeInfixExpr(cond)
-                a.nodeTypes.set(cond as *u8, t as *u8)
+                t := a.analyzeInfixExpr(condId)
+                ast.setExprType(a.astArenas, condId, t as *u8)
 
-                let targetOpt: ?*ast.ExprNode = null
-                if cond.right != null {
-                    let r: *ast.ExprNode = cond.right
-                    if r.kind == ast.EXPR_NULL { targetOpt = cond.left }
+                let targetId: ast.ExprId = ast.noExpr(0)
+                if !ast.isNoExpr(cond.right) {
+                    let r: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, cond.right)
+                    if r.kind == ast.EXPR_NULL { targetId = ast.ExprId { idx: cond.left.idx, arenaId: cond.left.arenaId } }
                 }
-                if targetOpt == null && cond.left != null {
-                    let l: *ast.ExprNode = cond.left
-                    if l.kind == ast.EXPR_NULL { targetOpt = cond.right }
+                if ast.isNoExpr(targetId) && !ast.isNoExpr(cond.left) {
+                    let l: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, cond.left)
+                    if l.kind == ast.EXPR_NULL { targetId = ast.ExprId { idx: cond.right.idx, arenaId: cond.right.arenaId } }
                 }
 
                 te := env.clone()
                 fe := env.clone()
-                if targetOpt != null {
+                if !ast.isNoExpr(targetId) {
                     let rootOut: ?*null_own.Symbol = null
-                    k := a.nullPathKey(targetOpt, &rootOut)
-                    declOpt := a.declaredTypeOfExpr(targetOpt)
+                    k := a.nullPathKey(targetId, &rootOut)
+                    declOpt := a.declaredTypeOfExpr(targetId)
                     if bytes.strLen(k) > 0 && declOpt != null {
                         let decl: *types.Type = declOpt
                         if decl.kind == types.KIND_OPTIONAL {
@@ -1465,19 +1466,19 @@ impl Analyzer {
         }
 
         a.nullEnv = env
-        _ := a.analyzeExpr(cond, true)
+        _ := a.analyzeExpr(condId, true)
         a.nullEnv = prevEnv
         *trueOut = env.clone()
         *falseOut = env.clone()
     }
 
-    func analyzeExpr(a: *Analyzer, exprOpt: ?*ast.ExprNode, moveIfNonCopy: bool) *types.Type {
-        if exprOpt == null { return a.unknownType() }
-        let expr: *ast.ExprNode = exprOpt
+    func analyzeExpr(a: *Analyzer, exprId: ast.ExprId, moveIfNonCopy: bool) *types.Type {
+        if ast.isNoExpr(exprId) { return a.unknownType() }
+        let expr: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, exprId)
         let res: *types.Type = a.unknownType()
 
         if expr.kind == ast.EXPR_IDENT {
-            res = a.analyzeIdentExpr(expr, moveIfNonCopy)
+            res = a.analyzeIdentExpr(exprId, moveIfNonCopy)
         } else if expr.kind == ast.EXPR_INT {
             res = types.makePrimType(a.arena, types.KIND_INT, "i32", 32, true, false, true)
         } else if expr.kind == ast.EXPR_FLOAT {
@@ -1493,7 +1494,7 @@ impl Analyzer {
         } else if expr.kind == ast.EXPR_PREFIX {
             res = a.analyzePrefixExpr(expr)
         } else if expr.kind == ast.EXPR_INFIX {
-            res = a.analyzeInfixExpr(expr)
+            res = a.analyzeInfixExpr(exprId)
         } else if expr.kind == ast.EXPR_RANGE {
             lt := a.analyzeExpr(expr.left, true)
             rt := a.analyzeExpr(expr.right, true)
@@ -1507,7 +1508,7 @@ impl Analyzer {
         } else if expr.kind == ast.EXPR_CALL {
             res = a.analyzeCallExpr(expr)
         } else if expr.kind == ast.EXPR_FIELD {
-            res = a.analyzeFieldExpr(expr)
+            res = a.analyzeFieldExpr(exprId)
         } else if expr.kind == ast.EXPR_INDEX {
             res = a.analyzeIndexExpr(expr)
         } else if expr.kind == ast.EXPR_CAST {
@@ -1529,15 +1530,15 @@ impl Analyzer {
         } else if expr.kind == ast.EXPR_FUNC {
             res = a.analyzeFuncExpr(expr)
         } else if expr.kind == ast.EXPR_PANIC {
-            args := if expr.items != null : expr.items as *arena_list.ArenaList ? arena_list.newArenaList(a.arena, 1)
-            if args.len() > 0 {
+            args := if expr.exprItems != null : expr.exprItems as *ast.ExprIdList ? ast.newExprIdList(a.arena, 1)
+            if ast.exprIdListLen(args) > 0 {
                 plan := a.analyzeFormatBuiltin("panic", expr.line, expr.col, args)
                 a.formatPlans.set(expr as *u8, plan as *u8)
             }
             res = a.neverType()
         }
 
-        a.nodeTypes.set(expr as *u8, res as *u8)
+        ast.setExprType(a.astArenas, exprId, res as *u8)
         res
     }
 
@@ -1657,7 +1658,8 @@ impl Analyzer {
         fnType
     }
 
-    func analyzeIdentExpr(a: *Analyzer, id: *ast.ExprNode, moveIfNonCopy: bool) *types.Type {
+    func analyzeIdentExpr(a: *Analyzer, idId: ast.ExprId, moveIfNonCopy: bool) *types.Type {
+        let id: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, idId)
         symOpt := a.scope.resolve(id.text)
         if symOpt == null {
             if a.importedPkgs.has(id.text) {
@@ -1683,7 +1685,7 @@ impl Analyzer {
         }
         let baseT: *types.Type = if sym.resolvedType != null : sym.resolvedType ? a.unknownType()
         a.recordClosureCapture(sym, baseT)
-        a.applyNullRefinement(id, baseT)
+        a.applyNullRefinement(idId, baseT)
     }
 
     func analyzePrefixExpr(a: *Analyzer, pe: *ast.ExprNode) *types.Type {
@@ -1715,8 +1717,8 @@ impl Analyzer {
             return rt
         }
         if pe.op == "&" {
-            if pe.right != null {
-                let r: *ast.ExprNode = pe.right
+            if !ast.isNoExpr(pe.right) {
+                let r: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, pe.right)
                 if r.kind == ast.EXPR_IDENT {
                     symOpt := a.scope.resolve(r.text)
                     if symOpt == null {
@@ -1733,9 +1735,9 @@ impl Analyzer {
                 }
             }
             rt := a.analyzeExpr(pe.right, false)
-            rid := rootIdent(pe.right)
-            if rid != null {
-                let id: *ast.ExprNode = rid
+            rid := rootIdent(a.astArenas, pe.right)
+            if !ast.isNoExpr(rid) {
+                let id: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, rid)
                 symOpt := a.scope.resolve(id.text)
                 if symOpt != null {
                     let sym: *null_own.Symbol = symOpt
@@ -1749,8 +1751,8 @@ impl Analyzer {
         }
         if pe.op == "*" {
             rt := a.analyzeExpr(pe.right, true)
-            if pe.right != null {
-                let r: *ast.ExprNode = pe.right
+            if !ast.isNoExpr(pe.right) {
+                let r: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, pe.right)
                 if r.kind == ast.EXPR_NULL {
                     a.addDiag(pe.line, pe.col, "E0301", "null-safety", "cannot dereference null", "null deref", "")
                     return a.unknownType()
@@ -1774,11 +1776,12 @@ impl Analyzer {
         a.analyzeExpr(pe.right, true)
     }
 
-    func analyzeInfixExpr(a: *Analyzer, ie: *ast.ExprNode) *types.Type {
+    func analyzeInfixExpr(a: *Analyzer, ieId: ast.ExprId) *types.Type {
+        let ie: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, ieId)
         if ie.op == "&&" || ie.op == "||" {
             let tE: ?*null_own.NullEnv = null
             let fE: ?*null_own.NullEnv = null
-            a.analyzeCondition(ie, a.nullEnv, &tE, &fE)
+            a.analyzeCondition(ieId, a.nullEnv, &tE, &fE)
             return a.boolType()
         }
         moveOps := ie.op != "==" && ie.op != "!="
@@ -1835,23 +1838,24 @@ impl Analyzer {
         lt
     }
 
-    func analyzeFormatBuiltin(a: *Analyzer, fnName: string, line: usize, col: usize, args: *arena_list.ArenaList) *null_own.FormatPlan {
+    func analyzeFormatBuiltin(a: *Analyzer, fnName: string, line: usize, col: usize, args: *ast.ExprIdList) *null_own.FormatPlan {
         plan := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.FormatPlan)) as *null_own.FormatPlan
         plan.parts = arena_list.newArenaList(a.arena, 8)
-        arg0 := args.get(0) as *ast.ExprNode
-        _ := a.analyzeExpr(arg0, true)
+        arg0Id := ast.getExprId(args, 0)
+        _ := a.analyzeExpr(arg0Id, true)
+        arg0 := ast.getExprFromArenas(a.astArenas, arg0Id)
         if arg0.kind != ast.EXPR_STRING {
             let ai: usize = 1
-            while ai < args.len() {
-                _ := a.analyzeExpr(args.get(ai) as *ast.ExprNode, true)
+            while ai < ast.exprIdListLen(args) {
+                _ := a.analyzeExpr(ast.getExprId(args, ai), true)
                 ai = ai + 1
             }
             return plan
         }
-        argTypes := arena_list.newArenaList(a.arena, args.len())
+        argTypes := arena_list.newArenaList(a.arena, ast.exprIdListLen(args))
         let ai: usize = 1
-        while ai < args.len() {
-            at := a.analyzeExpr(args.get(ai) as *ast.ExprNode, true)
+        while ai < ast.exprIdListLen(args) {
+            at := a.analyzeExpr(ast.getExprId(args, ai), true)
             if !isPrintableType(at) {
                 a.addDiag(line, col, "E0502", "format", arena_list.arenaConcat(a.arena, "unsupported format type in ", fnName), "not printable", "")
             }
@@ -1939,7 +1943,7 @@ impl Analyzer {
         plan
     }
 
-    func checkIntrinsic(a: *Analyzer, name: string, call: *ast.ExprNode, args: *arena_list.ArenaList, matchedOut: *bool) *types.Type {
+    func checkIntrinsic(a: *Analyzer, name: string, call: *ast.ExprNode, args: *ast.ExprIdList, matchedOut: *bool) *types.Type {
         let ret: ?*types.Type = null
         if name == "__alloc" || name == "__usize_to_ptr" || name == "__cast_i64_ptr" { ret = a.ptrU8Type() }
         else if name == "__ptr_to_usize" { ret = a.usizeType() }
@@ -2008,22 +2012,23 @@ impl Analyzer {
         }
         *matchedOut = true
         let i: usize = 0
-        while i < args.len() {
-            _ := a.analyzeExpr(args.get(i) as *ast.ExprNode, true)
+        while i < ast.exprIdListLen(args) {
+            _ := a.analyzeExpr(ast.getExprId(args, i), true)
             i = i + 1
         }
         let rt: *types.Type = ret
         rt
     }
 
-    func validateFuncValCall(a: *Analyzer, fnT: *types.Type, call: *ast.ExprNode, args: *arena_list.ArenaList) *types.Type {
+    func validateFuncValCall(a: *Analyzer, fnT: *types.Type, call: *ast.ExprNode, args: *ast.ExprIdList) *types.Type {
         ptList := if fnT.params != null : fnT.params as *arena_list.ArenaList ? arena_list.newArenaList(a.arena, 0)
-        if args.len() != ptList.len() {
+        if ast.exprIdListLen(args) != ptList.len() {
             a.addDiag(call.line, call.col, "E0501", "call", "wrong argument count for function value", "argument mismatch", "")
         }
         let i: usize = 0
-        while i < args.len() {
-            arg := args.get(i) as *ast.ExprNode
+        while i < ast.exprIdListLen(args) {
+            argId := ast.getExprId(args, i)
+            arg := ast.getExprFromArenas(a.astArenas, argId)
             if bytes.strLen(arg.argName) > 0 {
                 a.addDiag(arg.line, arg.col, "E0501", "call", "named arguments are not supported on function values", "named arg on fn value", "")
             }
@@ -2034,7 +2039,7 @@ impl Analyzer {
                 ptOpt = pt
                 if pt.kind == types.KIND_POINTER { moveArg = false }
             }
-            argType := a.analyzeExpr(arg, moveArg)
+            argType := a.analyzeExpr(argId, moveArg)
             if ptOpt != null {
                 let pt: *types.Type = ptOpt
                 if !types.areTypesCompatible(pt, argType) {
@@ -2052,7 +2057,7 @@ impl Analyzer {
         rt
     }
 
-    func validateCallArgs(a: *Analyzer, fn: *ast.FuncDecl, defPkg: string, recvStruct: ?*types.Type, call: *ast.ExprNode, args: *arena_list.ArenaList) *types.Type {
+    func validateCallArgs(a: *Analyzer, fn: *ast.FuncDecl, defPkg: string, recvStruct: ?*types.Type, call: *ast.ExprNode, args: *ast.ExprIdList) *types.Type {
         pkg := if bytes.strLen(defPkg) == 0 : a.pkgName ? defPkg
         let startParam: usize = 0
         if recvStruct != null && fn.params.len() > 0 {
@@ -2065,7 +2070,7 @@ impl Analyzer {
             }
             let rBase: *types.Type = recvStruct as *types.Type
             if (p0Base.kind == types.KIND_STRUCT || p0Base.kind == types.KIND_ENUM) && p0Base.name == rBase.name {
-                if args.len() != fn.params.len() {
+                if ast.exprIdListLen(args) != fn.params.len() {
                     startParam = 1
                 } else {
                     startParam = 0
@@ -2073,11 +2078,10 @@ impl Analyzer {
             }
         }
         expectedCount := fn.params.len() - startParam
-        sentinel := call as *u8
-        slotExprs := arena_list.newArenaList(a.arena, expectedCount + 1)
+        slotExprs := ast.newExprIdList(a.arena, expectedCount + 1)
         let si0: usize = 0
         while si0 < expectedCount {
-            slotExprs.push(sentinel)
+            ast.pushExprId(slotExprs, ast.noExpr(0))
             si0 = si0 + 1
         }
 
@@ -2085,8 +2089,9 @@ impl Analyzer {
         let posIdx: usize = 0
         let hasReorderErr: bool = false
         let ai: usize = 0
-        while ai < args.len() {
-            arg := args.get(ai) as *ast.ExprNode
+        while ai < ast.exprIdListLen(args) {
+            argId := ast.getExprId(args, ai)
+            arg := ast.getExprFromArenas(a.astArenas, argId)
             if bytes.strLen(arg.argName) == 0 {
                 if sawNamed {
                     a.addDiag(arg.line, arg.col, "E0501", "call", "positional argument cannot follow named argument", "positional after named", "")
@@ -2094,7 +2099,7 @@ impl Analyzer {
                 } else if posIdx >= expectedCount {
                     hasReorderErr = true
                 } else {
-                    slotExprs.set(posIdx, arg as *u8)
+                    ast.setExprId(slotExprs, posIdx, argId)
                     posIdx = posIdx + 1
                 }
             } else {
@@ -2114,18 +2119,18 @@ impl Analyzer {
                 if !found {
                     a.addDiag(arg.line, arg.col, "E0501", "call", arena_list.arenaConcat(a.arena, "unknown named argument: ", arg.argName), "unknown parameter", "")
                     hasReorderErr = true
-                } else if slotExprs.get(foundIdx) != sentinel {
+                } else if !ast.isNoExpr(ast.getExprId(slotExprs, foundIdx)) {
                     a.addDiag(arg.line, arg.col, "E0501", "call", arena_list.arenaConcat(a.arena, "duplicate argument for parameter: ", arg.argName), "duplicate argument", "")
                     hasReorderErr = true
                 } else {
-                    slotExprs.set(foundIdx, arg as *u8)
+                    ast.setExprId(slotExprs, foundIdx, argId)
                 }
             }
             ai = ai + 1
         }
 
         let extraCheck: usize = posIdx
-        if extraCheck > expectedCount || args.len() > expectedCount {
+        if extraCheck > expectedCount || ast.exprIdListLen(args) > expectedCount {
             a.addDiag(call.line, call.col, "E0501", "call", arena_list.arenaConcat(a.arena, "wrong argument count for ", fn.name), "argument mismatch", "")
             hasReorderErr = true
         }
@@ -2133,10 +2138,10 @@ impl Analyzer {
         if fn.isUnsafe && a.unsafeDepth == 0 {
             a.addDiag(call.line, call.col, "E0625", "unsafe", arena_list.arenaConcat(a.arena, "cannot call unsafe function '", arena_list.arenaConcat(a.arena, fn.name, "' outside an 'unsafe' block")), "unsafe calls require explicit opt-in", arena_list.arenaConcat(a.arena, "unsafe _ := ", arena_list.arenaConcat(a.arena, fn.name, "()")))
         }
-        if hasReorderErr && !sawNamed && args.len() > expectedCount {
+        if hasReorderErr && !sawNamed && ast.exprIdListLen(args) > expectedCount {
             let ri: usize = 0
-            while ri < args.len() {
-                arg := args.get(ri) as *ast.ExprNode
+            while ri < ast.exprIdListLen(args) {
+                argId := ast.getExprId(args, ri)
                 let moveArg: bool = false
                 let pTypeOpt: ?*types.Type = null
                 if ri + startParam < fn.params.len() {
@@ -2145,7 +2150,7 @@ impl Analyzer {
                     pTypeOpt = pt
                     moveArg = pd.isOwned
                 }
-                argType := a.analyzeExpr(arg, moveArg)
+                argType := a.analyzeExpr(argId, moveArg)
                 if pTypeOpt != null {
                     let pt: *types.Type = pTypeOpt
                     if !types.areTypesCompatible(pt, argType) {
@@ -2164,12 +2169,11 @@ impl Analyzer {
                 pd := fn.params.get(si + startParam) as *ast.ParamDecl
                 pt := a.resolveAstTypeInPkg(pd.ty, pkg)
                 let moveArg: bool = pd.isOwned
-                slotPtr := slotExprs.get(si)
-                if slotPtr == sentinel {
-                    if pd.defaultVal != null {
-                        let defEx: *ast.ExprNode = pd.defaultVal
-                        _ := a.analyzeExpr(defEx, moveArg)
-                        slotExprs.set(si, defEx as *u8)
+                slotId := ast.getExprId(slotExprs, si)
+                if ast.isNoExpr(slotId) {
+                    if !ast.isNoExpr(pd.defaultVal) {
+                        _ := a.analyzeExpr(pd.defaultVal, moveArg)
+                        ast.setExprId(slotExprs, si, pd.defaultVal)
                     } else {
                         spans := arena_list.newArenaList(a.arena, 2)
                         let paramLen: usize = bytes.strLen(pd.name) + 2 + bytes.strLen(types.typeString(a.arena, pt))
@@ -2182,12 +2186,12 @@ impl Analyzer {
                         hasReorderErr = true
                     }
                 } else {
-                    arg := slotPtr as *ast.ExprNode
-                    argType := a.analyzeExpr(arg, moveArg)
+                    arg := ast.getExprFromArenas(a.astArenas, slotId)
+                    argType := a.analyzeExpr(slotId, moveArg)
                     if pt.kind == types.KIND_POINTER && arg.kind == ast.EXPR_PREFIX && arg.op == "&" {
-                        rid := rootIdent(arg.right)
-                        if rid != null {
-                            let id: *ast.ExprNode = rid
+                        rid := rootIdent(a.astArenas, arg.right)
+                        if !ast.isNoExpr(rid) {
+                            let id: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, rid)
                             sOpt := a.scope.resolve(id.text)
                             if sOpt != null {
                                 let s: *null_own.Symbol = sOpt
@@ -2215,8 +2219,8 @@ impl Analyzer {
                 }
                 si = si + 1
             }
-            if !hasReorderErr && (sawNamed || args.len() < expectedCount) {
-                call.items = slotExprs
+            if !hasReorderErr && (sawNamed || ast.exprIdListLen(args) < expectedCount) {
+                call.exprItems = slotExprs
             }
         }
         if ast.isNoType(fn.retTy) { return a.voidType() }
@@ -2224,14 +2228,14 @@ impl Analyzer {
     }
 
     func analyzeCallExpr(a: *Analyzer, call: *ast.ExprNode) *types.Type {
-        args := if call.items != null : call.items as *arena_list.ArenaList ? arena_list.newArenaList(a.arena, 1)
-        if call.left == null { return a.unknownType() }
-        let fnE: *ast.ExprNode = call.left
+        args := if call.exprItems != null : call.exprItems as *ast.ExprIdList ? ast.newExprIdList(a.arena, 1)
+        if ast.isNoExpr(call.left) { return a.unknownType() }
+        let fnE: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, call.left)
 
         if fnE.kind == ast.EXPR_IDENT {
             nm := fnE.text
             if nm == "print" || nm == "println" || nm == "eprint" || nm == "eprintln" {
-                if args.len() > 0 {
+                if ast.exprIdListLen(args) > 0 {
                     plan := a.analyzeFormatBuiltin(nm, call.line, call.col, args)
                     a.formatPlans.set(call as *u8, plan as *u8)
                 } else {
@@ -2240,7 +2244,7 @@ impl Analyzer {
                 return a.voidType()
             }
             if nm == "format" {
-                if args.len() > 0 {
+                if ast.exprIdListLen(args) > 0 {
                     plan := a.analyzeFormatBuiltin(nm, call.line, call.col, args)
                     a.formatPlans.set(call as *u8, plan as *u8)
                 } else {
@@ -2249,14 +2253,14 @@ impl Analyzer {
                 return a.strType()
             }
             if nm == "error" {
-                if args.len() == 1 {
-                    mTy := a.analyzeExpr(args.get(0) as *ast.ExprNode, true)
+                if ast.exprIdListLen(args) == 1 {
+                    mTy := a.analyzeExpr(ast.getExprId(args, 0), true)
                     if mTy.kind != types.KIND_UNKNOWN && mTy.kind != types.KIND_STRING {
                         a.addDiag(call.line, call.col, "E0202", "type", "error message must be 'string'", "expected 'string'", "")
                     }
-                } else if args.len() == 2 {
-                    cTy := a.analyzeExpr(args.get(0) as *ast.ExprNode, true)
-                    mTy := a.analyzeExpr(args.get(1) as *ast.ExprNode, true)
+                } else if ast.exprIdListLen(args) == 2 {
+                    cTy := a.analyzeExpr(ast.getExprId(args, 0), true)
+                    mTy := a.analyzeExpr(ast.getExprId(args, 1), true)
                     if cTy.kind != types.KIND_UNKNOWN && cTy.kind != types.KIND_INT {
                         a.addDiag(call.line, call.col, "E0202", "type", "error code must be integer", "expected 'i32'", "")
                     }
@@ -2266,8 +2270,8 @@ impl Analyzer {
                 } else {
                     a.addDiag(call.line, call.col, "E0501", "call", "error expects 1 or 2 arguments", "wrong argument count", "use error(\"msg\") or error(code, \"msg\")")
                     let ai: usize = 0
-                    while ai < args.len() {
-                        _ := a.analyzeExpr(args.get(ai) as *ast.ExprNode, true)
+                    while ai < ast.exprIdListLen(args) {
+                        _ := a.analyzeExpr(ast.getExprId(args, ai), true)
                         ai = ai + 1
                     }
                 }
@@ -2282,16 +2286,16 @@ impl Analyzer {
                 return types.makeErrorType(a.arena)
             }
             if nm == "box" {
-                if args.len() != 1 {
+                if ast.exprIdListLen(args) != 1 {
                     a.addDiag(call.line, call.col, "E0501", "call", "box expects 1 argument", "argument count mismatch", "use box(value)")
                     let i: usize = 0
-                    while i < args.len() {
-                        _ := a.analyzeExpr(args.get(i) as *ast.ExprNode, true)
+                    while i < ast.exprIdListLen(args) {
+                        _ := a.analyzeExpr(ast.getExprId(args, i), true)
                         i = i + 1
                     }
                     return a.unknownType()
                 }
-                vt := a.analyzeExpr(args.get(0) as *ast.ExprNode, true)
+                vt := a.analyzeExpr(ast.getExprId(args, 0), true)
                 if vt.kind == types.KIND_NULL {
                     a.addDiag(call.line, call.col, "E0304", "null-safety", "cannot infer concrete type for box(null)", "ambiguous null", "box a typed value or optional variable")
                     return a.unknownType()
@@ -2299,21 +2303,21 @@ impl Analyzer {
                 return types.makePtrType(a.arena, vt)
             }
             if nm == "assert" {
-                if args.len() < 1 || args.len() > 2 {
+                if ast.exprIdListLen(args) < 1 || ast.exprIdListLen(args) > 2 {
                     a.addDiag(call.line, call.col, "E0501", "call", "assert expects 1 or 2 arguments", "wrong argument count", "use assert(cond) or assert(cond, \"message\")")
                     let ai: usize = 0
-                    while ai < args.len() {
-                        _ := a.analyzeExpr(args.get(ai) as *ast.ExprNode, true)
+                    while ai < ast.exprIdListLen(args) {
+                        _ := a.analyzeExpr(ast.getExprId(args, ai), true)
                         ai = ai + 1
                     }
                     return a.voidType()
                 }
-                cTy := a.analyzeExpr(args.get(0) as *ast.ExprNode, true)
+                cTy := a.analyzeExpr(ast.getExprId(args, 0), true)
                 if cTy.kind != types.KIND_UNKNOWN && cTy.kind != types.KIND_BOOL {
                     a.addDiag(call.line, call.col, "E0202", "type", arena_list.arenaConcat(a.arena, "assert condition must be 'bool', got ", types.typeString(a.arena, cTy)), "expected 'bool'", "")
                 }
-                if args.len() >= 2 {
-                    mTy := a.analyzeExpr(args.get(1) as *ast.ExprNode, true)
+                if ast.exprIdListLen(args) >= 2 {
+                    mTy := a.analyzeExpr(ast.getExprId(args, 1), true)
                     if mTy.kind == types.KIND_VOID || mTy.kind == types.KIND_STRUCT || mTy.kind == types.KIND_ARRAY || mTy.kind == types.KIND_NEVER {
                         a.addDiag(call.line, call.col, "E0502", "call", "unsupported message type in assert", "not printable", "")
                     }
@@ -2321,22 +2325,22 @@ impl Analyzer {
                 return a.voidType()
             }
             if nm == "assertEq" {
-                if args.len() < 2 || args.len() > 3 {
+                if ast.exprIdListLen(args) < 2 || ast.exprIdListLen(args) > 3 {
                     a.addDiag(call.line, call.col, "E0501", "call", "assertEq expects 2 or 3 arguments", "wrong argument count", "use assertEq(actual, expected)")
                     let ai: usize = 0
-                    while ai < args.len() {
-                        _ := a.analyzeExpr(args.get(ai) as *ast.ExprNode, true)
+                    while ai < ast.exprIdListLen(args) {
+                        _ := a.analyzeExpr(ast.getExprId(args, ai), true)
                         ai = ai + 1
                     }
                     return a.voidType()
                 }
-                aTy := a.analyzeExpr(args.get(0) as *ast.ExprNode, true)
-                eTy := a.analyzeExpr(args.get(1) as *ast.ExprNode, true)
+                aTy := a.analyzeExpr(ast.getExprId(args, 0), true)
+                eTy := a.analyzeExpr(ast.getExprId(args, 1), true)
                 if !types.areTypesCompatible(aTy, eTy) && !types.areTypesCompatible(eTy, aTy) {
                     a.addDiag(call.line, call.col, "E0202", "type", "assertEq operands have incompatible types", "type mismatch", "")
                 }
-                if args.len() >= 3 {
-                    mTy := a.analyzeExpr(args.get(2) as *ast.ExprNode, true)
+                if ast.exprIdListLen(args) >= 3 {
+                    mTy := a.analyzeExpr(ast.getExprId(args, 2), true)
                     if mTy.kind == types.KIND_VOID || mTy.kind == types.KIND_STRUCT || mTy.kind == types.KIND_ARRAY || mTy.kind == types.KIND_NEVER {
                         a.addDiag(call.line, call.col, "E0502", "call", "unsupported message type in assertEq", "not printable", "")
                     }
@@ -2351,14 +2355,14 @@ impl Analyzer {
                     if !es.isBuiltin { useBuiltinExit = false }
                 }
                 if useBuiltinExit {
-                    if args.len() > 0 { _ := a.analyzeExpr(args.get(0) as *ast.ExprNode, true) }
+                    if ast.exprIdListLen(args) > 0 { _ := a.analyzeExpr(ast.getExprId(args, 0), true) }
                     return a.neverType()
                 }
             }
             if nm == "i8" || nm == "i16" || nm == "i32" || nm == "i64" || nm == "i128" || nm == "isize" ||
                nm == "u8" || nm == "u16" || nm == "u32" || nm == "u64" || nm == "u128" || nm == "usize" ||
                nm == "f32" || nm == "f64" || nm == "bool" {
-                if args.len() > 0 { _ := a.analyzeExpr(args.get(0) as *ast.ExprNode, true) }
+                if ast.exprIdListLen(args) > 0 { _ := a.analyzeExpr(ast.getExprId(args, 0), true) }
                 prim := types.primitiveByName(a.arena, nm)
                 if prim != null {
                     let pt: *types.Type = prim
@@ -2373,8 +2377,8 @@ impl Analyzer {
             if symOpt == null {
                 a.addDiag(fnE.line, fnE.col, "E0109", "resolution", arena_list.arenaConcat(a.arena, "undefined function ", nm), "function not found", "")
                 let i: usize = 0
-                while i < args.len() {
-                    _ := a.analyzeExpr(args.get(i) as *ast.ExprNode, true)
+                while i < ast.exprIdListLen(args) {
+                    _ := a.analyzeExpr(ast.getExprId(args, i), true)
                     i = i + 1
                 }
                 return a.unknownType()
@@ -2387,8 +2391,8 @@ impl Analyzer {
                 return a.validateFuncValCall(sym.resolvedType as *types.Type, call, args)
             }
             let i: usize = 0
-            while i < args.len() {
-                _ := a.analyzeExpr(args.get(i) as *ast.ExprNode, true)
+            while i < ast.exprIdListLen(args) {
+                _ := a.analyzeExpr(ast.getExprId(args, i), true)
                 i = i + 1
             }
             if sym.resolvedType != null {
@@ -2399,14 +2403,14 @@ impl Analyzer {
         }
 
         // Field / method / package / enum tuple constructor call
-        if fnE.kind == ast.EXPR_FIELD && fnE.left != null {
-            let obj: *ast.ExprNode = fnE.left
+        if fnE.kind == ast.EXPR_FIELD && !ast.isNoExpr(fnE.left) {
+            let obj: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, fnE.left)
             if obj.kind == ast.EXPR_IDENT {
                 pOpt := a.importedPkgs.get(obj.text)
                 if pOpt != null && a.scope.resolve(obj.text) == null {
                     pi := pOpt as *null_own.PackageInfo
                     if pi.name == "logs" && (fnE.text == "debug" || fnE.text == "info" || fnE.text == "warn" || fnE.text == "error") {
-                        if args.len() > 0 {
+                        if ast.exprIdListLen(args) > 0 {
                             plan := a.analyzeFormatBuiltin(fnE.text, call.line, call.col, args)
                             a.formatPlans.set(call as *u8, plan as *u8)
                         } else {
@@ -2416,8 +2420,8 @@ impl Analyzer {
                     }
                     if !pi.hasDefinitions() {
                         let i: usize = 0
-                        while i < args.len() {
-                            _ := a.analyzeExpr(args.get(i) as *ast.ExprNode, true)
+                        while i < ast.exprIdListLen(args) {
+                            _ := a.analyzeExpr(ast.getExprId(args, i), true)
                             i = i + 1
                         }
                         return a.unknownType()
@@ -2426,8 +2430,8 @@ impl Analyzer {
                     if fnOpt == null {
                         a.addDiag(fnE.line, fnE.col, "E0109", "resolution", arena_list.arenaConcat(a.arena, "undefined package function ", fnE.text), "not found in package", "")
                         let i: usize = 0
-                        while i < args.len() {
-                            _ := a.analyzeExpr(args.get(i) as *ast.ExprNode, true)
+                        while i < ast.exprIdListLen(args) {
+                            _ := a.analyzeExpr(ast.getExprId(args, i), true)
                             i = i + 1
                         }
                         return a.unknownType()
@@ -2444,8 +2448,8 @@ impl Analyzer {
                 if edOpt != null {
                     ed := edOpt as *ast.EnumDecl
                     let i: usize = 0
-                    while i < args.len() {
-                        _ := a.analyzeExpr(args.get(i) as *ast.ExprNode, true)
+                    while i < ast.exprIdListLen(args) {
+                        _ := a.analyzeExpr(ast.getExprId(args, i), true)
                         i = i + 1
                     }
                     return types.makeCompositeType(a.arena, types.KIND_ENUM, ed.name, a.pkgName, null, 0)
@@ -2465,9 +2469,10 @@ impl Analyzer {
                     }
                     if mName == "push" || mName == "set" || mName == "append" {
                         let mi: usize = 0
-                        while mi < args.len() {
-                            ma := args.get(mi) as *ast.ExprNode
-                            if a.isVerifiedRefExpr(ma) {
+                        while mi < ast.exprIdListLen(args) {
+                            maId := ast.getExprId(args, mi)
+                            ma := ast.getExprFromArenas(a.astArenas, maId)
+                            if a.isVerifiedRefExpr(maId) {
                                 a.addDiag(ma.line, ma.col, "E0624", "ownership", "cannot store a borrowed reference in a collection", "borrowed references cannot be stored in lists or maps", "copy the value or take ownership with '::' before storing it")
                             }
                             mi = mi + 1
@@ -2475,11 +2480,11 @@ impl Analyzer {
                     }
                 }
             }
-            objType := a.analyzeExpr(obj, false)
+            objType := a.analyzeExpr(fnE.left, false)
             if objType.kind == types.KIND_UNKNOWN {
                 let i: usize = 0
-                while i < args.len() {
-                    _ := a.analyzeExpr(args.get(i) as *ast.ExprNode, true)
+                while i < ast.exprIdListLen(args) {
+                    _ := a.analyzeExpr(ast.getExprId(args, i), true)
                     i = i + 1
                 }
                 return a.unknownType()
@@ -2487,8 +2492,8 @@ impl Analyzer {
             if objType.kind == types.KIND_OPTIONAL || objType.kind == types.KIND_NULL {
                 a.addDiag(fnE.line, fnE.col, "E0301", "null-safety", arena_list.arenaConcat(a.arena, "cannot use nullable value '", arena_list.arenaConcat(a.arena, fnE.text, "' without checking for null")), "value may be null", "handle null first with 'if value == null { ... }'")
                 let i: usize = 0
-                while i < args.len() {
-                    _ := a.analyzeExpr(args.get(i) as *ast.ExprNode, true)
+                while i < ast.exprIdListLen(args) {
+                    _ := a.analyzeExpr(ast.getExprId(args, i), true)
                     i = i + 1
                 }
                 return a.unknownType()
@@ -2503,10 +2508,11 @@ impl Analyzer {
                 let isList: bool = bytes.strStartsWith(recvT.name, "List<")
                 let mNm: string = fnE.text
                 let ai: usize = 0
-                while ai < args.len() {
-                    let argExpr: *ast.ExprNode = args.get(ai) as *ast.ExprNode
+                while ai < ast.exprIdListLen(args) {
+                    let argExprId: ast.ExprId = ast.getExprId(args, ai)
+                    let argExpr: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, argExprId)
                     let shouldMove: bool = (isList && mNm == "push" && ai == 0) || (!isList && mNm == "set" && ai == 1)
-                    _ := a.analyzeExpr(argExpr, shouldMove)
+                    _ := a.analyzeExpr(argExprId, shouldMove)
                     if shouldMove && argExpr.kind == ast.EXPR_IDENT {
                         msOpt := a.scope.resolve(argExpr.text)
                         if msOpt != null {
@@ -2560,8 +2566,8 @@ impl Analyzer {
                 }
                 a.addDiag(fnE.line, fnE.col, "E0504", "method", arena_list.arenaConcat(a.arena, "undefined method ", fnE.text), "method not found", "")
                 let i: usize = 0
-                while i < args.len() {
-                    _ := a.analyzeExpr(args.get(i) as *ast.ExprNode, true)
+                while i < ast.exprIdListLen(args) {
+                    _ := a.analyzeExpr(ast.getExprId(args, i), true)
                     i = i + 1
                 }
                 return a.unknownType()
@@ -2574,21 +2580,22 @@ impl Analyzer {
             return a.validateCallArgs(method, defPkg, recvT, call, args)
         }
 
-        fnValT := a.analyzeExpr(fnE, true)
+        fnValT := a.analyzeExpr(call.left, true)
         if fnValT.kind == types.KIND_FUNC {
             return a.validateFuncValCall(fnValT, call, args)
         }
         let i: usize = 0
-        while i < args.len() {
-            _ := a.analyzeExpr(args.get(i) as *ast.ExprNode, true)
+        while i < ast.exprIdListLen(args) {
+            _ := a.analyzeExpr(ast.getExprId(args, i), true)
             i = i + 1
         }
         a.unknownType()
     }
 
-    func analyzeFieldExpr(a: *Analyzer, fa: *ast.ExprNode) *types.Type {
-        if fa.left == null { return a.unknownType() }
-        let obj: *ast.ExprNode = fa.left
+    func analyzeFieldExpr(a: *Analyzer, faId: ast.ExprId) *types.Type {
+        let fa: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, faId)
+        if ast.isNoExpr(fa.left) { return a.unknownType() }
+        let obj: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, fa.left)
         if obj.kind == ast.EXPR_IDENT {
             rSymOpt := a.scope.resolve(obj.text)
             if rSymOpt == null {
@@ -2635,7 +2642,7 @@ impl Analyzer {
             }
         }
 
-        objType := a.analyzeExpr(obj, false)
+        objType := a.analyzeExpr(fa.left, false)
         if objType.kind == types.KIND_UNKNOWN { return a.unknownType() }
         if objType.kind == types.KIND_OPTIONAL || objType.kind == types.KIND_NULL {
             a.addDiag(fa.line, fa.col, "E0301", "null-safety", arena_list.arenaConcat(a.arena, "cannot access field '", arena_list.arenaConcat(a.arena, fa.text, "' on a nullable value")), "this value may be null", "note: check whether the value is null before accessing the field (for example: 'if value != null { ... }')")
@@ -2677,7 +2684,7 @@ impl Analyzer {
                     a.addDiag(fa.line, fa.col, "E0702", "visibility", arena_list.arenaConcat(a.arena, "private field ", fd.name), "private field", "")
                 }
                 ft := a.resolveAstTypeInPkg(fd.ty, stPkg)
-                return a.applyNullRefinement(fa, ft)
+                return a.applyNullRefinement(faId, ft)
             }
             i = i + 1
         }
@@ -2706,20 +2713,20 @@ impl Analyzer {
     }
 
     func analyzeArrayLitExpr(a: *Analyzer, al: *ast.ExprNode) *types.Type {
-        items := if al.items != null : al.items as *arena_list.ArenaList ? arena_list.newArenaList(a.arena, 1)
-        if items.len() == 0 {
+        items := if al.exprItems != null : al.exprItems as *ast.ExprIdList ? ast.newExprIdList(a.arena, 1)
+        if ast.exprIdListLen(items) == 0 {
             return types.makeArrayType(a.arena, a.unknownType(), 0)
         }
-        first := a.analyzeExpr(items.get(0) as *ast.ExprNode, true)
+        first := a.analyzeExpr(ast.getExprId(items, 0), true)
         let i: usize = 1
-        while i < items.len() {
-            et := a.analyzeExpr(items.get(i) as *ast.ExprNode, true)
+        while i < ast.exprIdListLen(items) {
+            et := a.analyzeExpr(ast.getExprId(items, i), true)
             if !types.areTypesCompatible(first, et) {
                 a.addDiag(al.line, al.col, "E0202", "type", "incompatible array literal element type", "element mismatch", "")
             }
             i = i + 1
         }
-        types.makeArrayType(a.arena, first, i64(items.len()))
+        types.makeArrayType(a.arena, first, i64(ast.exprIdListLen(items)))
     }
 
     func analyzeStructLitExpr(a: *Analyzer, sl: *ast.ExprNode) *types.Type {
@@ -2729,8 +2736,8 @@ impl Analyzer {
         let enumName: string = ""
         let varName: string = ""
 
-        if sl.left != null {
-            let leftE: *ast.ExprNode = sl.left
+        if !ast.isNoExpr(sl.left) {
+            let leftE: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, sl.left)
             if leftE.kind == ast.EXPR_IDENT {
                 if a.importedPkgs.has(leftE.text) {
                     pkg = leftE.text
@@ -2819,7 +2826,7 @@ impl Analyzer {
         thenEndEnv := a.nullEnv
         thenOwn := a.own.snapshot()
 
-        if ie.right != null {
+        if !ast.isNoExpr(ie.right) {
             a.own.restore(savedOwn)
             if falseEnv != null {
                 let fe: *null_own.NullEnv = falseEnv
@@ -2879,7 +2886,7 @@ impl Analyzer {
 
             if arm.isWildcard {
                 hasWild = true
-            } else if arm.patLit != null {
+            } else if !ast.isNoExpr(arm.patLit) {
                 _ := a.analyzeExpr(arm.patLit, true)
             } else if matchT.kind == types.KIND_ENUM && edOpt != null {
                 let ed: *ast.EnumDecl = edOpt
@@ -2937,13 +2944,13 @@ impl Analyzer {
             if !ast.isNoStmt(arm.body) {
                 let b: *ast.StmtNode = ast.getStmtFromArenas(a.astArenas, arm.body)
                 let armT: *types.Type = a.voidType()
-                if b.kind == ast.STMT_EXPR && b.expr != null {
+                if b.kind == ast.STMT_EXPR && !ast.isNoExpr(b.expr) {
                     armT = a.analyzeExpr(b.expr, true)
                 } else {
                     _ := a.analyzeTailBlock(arm.body, false, expected, &armT)
                 }
                 if armT.kind != types.KIND_NEVER && armT.kind != types.KIND_VOID {
-                    let armExpr: ?*ast.ExprNode = null
+                    let armExpr: ast.ExprId = ast.noExpr(0)
                     if b.kind == ast.STMT_EXPR {
                         armExpr = b.expr
                     } else if b.kind == ast.STMT_BLOCK && b.stmts != null {
@@ -2953,7 +2960,7 @@ impl Analyzer {
                             if ls.kind == ast.STMT_EXPR { armExpr = ls.expr }
                         }
                     }
-                    if armExpr != null {
+                    if !ast.isNoExpr(armExpr) {
                         a.checkReturnEscapeAt(armExpr, a.own.scopeDepth, arm.line, arm.col)
                     }
                 }
@@ -3027,11 +3034,11 @@ impl Analyzer {
         let valTypeOpt: ?*types.Type = null
         let isNullLit: bool = false
         let aliases: *arena_list.ArenaList = arena_list.newArenaList(a.arena, 2)
-        if st.expr != null {
-            let ex: *ast.ExprNode = st.expr
-            valTypeOpt = a.analyzeExpr(ex, true)
+        if !ast.isNoExpr(st.expr) {
+            let ex: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, st.expr)
+            valTypeOpt = a.analyzeExpr(st.expr, true)
             if ex.kind == ast.EXPR_NULL { isNullLit = true }
-            aliases = a.exprAliases(ex)
+            aliases = a.exprAliases(st.expr)
         }
 
         if declTypeOpt != null && valTypeOpt != null {
@@ -3051,9 +3058,9 @@ impl Analyzer {
                     vtStr := types.typeString(a.arena, vt)
                     msg := arena_list.arenaConcat(a.arena, "cannot assign a '", arena_list.arenaConcat(a.arena, vtStr, arena_list.arenaConcat(a.arena, "' value to '", arena_list.arenaConcat(a.arena, st.name, arena_list.arenaConcat(a.arena, "' of type '", arena_list.arenaConcat(a.arena, dtStr, "'"))))))
                     note := arena_list.arenaConcat(a.arena, "note: use a value of type '", arena_list.arenaConcat(a.arena, dtStr, arena_list.arenaConcat(a.arena, "' or change the type of '", arena_list.arenaConcat(a.arena, st.name, "'"))))
-                    if !ast.isNoType(st.ty) && st.expr != null {
+                    if !ast.isNoType(st.ty) && !ast.isNoExpr(st.expr) {
                         tyNode := ast.getTypeFromArenas(a.astArenas, st.ty)
-                        exNode := st.expr as *ast.ExprNode
+                        exNode := ast.getExprFromArenas(a.astArenas, st.expr)
                         spans := arena_list.newArenaList(a.arena, 2)
                         spans.push(diag.newDiagSpan(a.arena, tyNode.line, tyNode.col, a.spanLenOfTokenAt(tyNode.line, tyNode.col), false, "") as *u8)
                         spans.push(diag.newDiagSpan(a.arena, exNode.line, exNode.col, a.spanLenOfTokenAt(exNode.line, exNode.col), true, arena_list.arenaConcat(a.arena, "this value is a '", arena_list.arenaConcat(a.arena, vtStr, "'"))) as *u8)
@@ -3062,10 +3069,9 @@ impl Analyzer {
                         a.addDiag(st.line, st.col, "E0202", "type", msg, "incompatible value type", note)
                     }
                 }
-            } else if st.expr != null && (vt.untyped || vt.kind == types.KIND_ARRAY) {
+            } else if !ast.isNoExpr(st.expr) && (vt.untyped || vt.kind == types.KIND_ARRAY) {
                 if dt.kind == types.KIND_ARRAY || dt.kind == types.KIND_INT || dt.kind == types.KIND_FLOAT {
-                    let ex: *ast.ExprNode = st.expr
-                    a.nodeTypes.set(ex as *u8, dt as *u8)
+                    ast.setExprType(a.astArenas, st.expr, dt as *u8)
                 }
             }
         } else if declTypeOpt == null && valTypeOpt != null {
@@ -3088,8 +3094,8 @@ impl Analyzer {
                     a.pendingErrSym = null
                     a.pendingErrType = vt.elem
                     a.pendingErrRawType = vt
-                    if st.expr != null {
-                        let ex: *ast.ExprNode = st.expr
+                    if !ast.isNoExpr(st.expr) {
+                        let ex: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, st.expr)
                         a.pendingErrLine = ex.line
                         a.pendingErrCol = ex.col
                     } else {
@@ -3119,23 +3125,23 @@ impl Analyzer {
         a.nodeTypes.set(st as *u8, finalT as *u8)
 
         let firstAlias: ?*null_own.Symbol = if aliases.len() > 0 : aliases.get(0) as *null_own.Symbol ? null
-        a.own.declare(sym, finalT, st.expr != null, isNullLit, firstAlias)
-        if st.expr != null && finalT.kind == types.KIND_POINTER {
+        a.own.declare(sym, finalT, !ast.isNoExpr(st.expr), isNullLit, firstAlias)
+        if !ast.isNoExpr(st.expr) && finalT.kind == types.KIND_POINTER {
             a.own.setRawPtr(sym, a.isRawPtrExpr(st.expr))
             a.own.setVerifiedRef(sym, a.isVerifiedRefExpr(st.expr))
         }
-        if st.expr != null && a.scope.depth == 0 && a.isVerifiedRefExpr(st.expr) {
+        if !ast.isNoExpr(st.expr) && a.scope.depth == 0 && a.isVerifiedRefExpr(st.expr) {
             a.addDiag(st.line, st.col, "E0624", "ownership", arena_list.arenaConcat(a.arena, "cannot store a borrowed reference in global variable '", arena_list.arenaConcat(a.arena, sym.name, "'")), "borrowed references cannot be stored in globals", "copy the value or store an owned value instead")
         }
-        if st.expr != null {
-            let exB: *ast.ExprNode = st.expr
-            if exB.kind == ast.EXPR_CALL && exB.left != null {
-                let cal: *ast.ExprNode = exB.left
-                if cal.kind == ast.EXPR_FIELD && cal.left != null {
+        if !ast.isNoExpr(st.expr) {
+            let exB: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, st.expr)
+            if exB.kind == ast.EXPR_CALL && !ast.isNoExpr(exB.left) {
+                let cal: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, exB.left)
+                if cal.kind == ast.EXPR_FIELD && !ast.isNoExpr(cal.left) {
                     // Signature-based borrow tracking: any method returning a non-Copy value
                     // borrows from its receiver regardless of method name (first(), get(), slice(), etc.).
                     if !types.isCopyType(finalT) {
-                        let recv: *ast.ExprNode = cal.left
+                        let recv: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, cal.left)
                         if recv.kind == ast.EXPR_IDENT {
                             srcOpt := a.scope.resolve(recv.text)
                             if srcOpt != null {
@@ -3171,8 +3177,8 @@ impl Analyzer {
                 a.pendingErrSym = sym
                 a.pendingErrType = vt.elem
                 a.pendingErrRawType = vt
-                if st.expr != null {
-                    let ex: *ast.ExprNode = st.expr
+                if !ast.isNoExpr(st.expr) {
+                    let ex: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, st.expr)
                     a.pendingErrLine = ex.line
                     a.pendingErrCol = ex.col
                 } else {
@@ -3188,8 +3194,8 @@ impl Analyzer {
     func analyzeAssignStmt(a: *Analyzer, stId: ast.StmtId) {
         st := ast.getStmtFromArenas(a.astArenas, stId)
         a.warnSemi(st.hasSemi, st.semiLine, st.semiCol)
-        if st.target == null { return }
-        let tgt: *ast.ExprNode = st.target
+        if ast.isNoExpr(st.target) { return }
+        let tgt: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, st.target)
 
         if tgt.kind == ast.EXPR_IDENT {
             sOpt := a.scope.resolve(tgt.text)
@@ -3242,8 +3248,8 @@ impl Analyzer {
                 }
             }
             let isNullLit: bool = false
-            if st.expr != null {
-                let rhs: *ast.ExprNode = st.expr
+            if !ast.isNoExpr(st.expr) {
+                let rhs: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, st.expr)
                 if rhs.kind == ast.EXPR_NULL { isNullLit = true }
             }
             a.own.setVerifiedRef(sym, dt.kind == types.KIND_POINTER && a.isVerifiedRefExpr(st.expr))
@@ -3281,8 +3287,8 @@ impl Analyzer {
                 targetType = el
             }
         } else {
-            targetType = a.analyzeExpr(tgt, false)
-            declLhs := a.declaredTypeOfExpr(tgt)
+            targetType = a.analyzeExpr(st.target, false)
+            declLhs := a.declaredTypeOfExpr(st.target)
             if declLhs != null {
                 let dl: *types.Type = declLhs
                 targetType = dl
@@ -3303,13 +3309,13 @@ impl Analyzer {
             }
         }
         let tgtRoot: ?*null_own.Symbol = null
-        tgtKey := a.nullPathKey(tgt, &tgtRoot)
+        tgtKey := a.nullPathKey(st.target, &tgtRoot)
         if bytes.strLen(tgtKey) > 0 {
             a.nullEnv.invalidatePathPrefix(tgtKey)
             if targetType.kind == types.KIND_OPTIONAL {
                 let nst: i32 = null_own.NULL_MAYBE
-                if st.expr != null {
-                    let rhs: *ast.ExprNode = st.expr
+                if !ast.isNoExpr(st.expr) {
+                    let rhs: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, st.expr)
                     if rhs.kind == ast.EXPR_NULL {
                         nst = null_own.NULL_DEF_NULL
                     } else if vt.kind != types.KIND_OPTIONAL && vt.kind != types.KIND_UNKNOWN && vt.kind != types.KIND_NULL {
@@ -3343,7 +3349,7 @@ impl Analyzer {
         }
         if st.kind == ast.STMT_RETURN {
             a.warnSemi(st.hasSemi, st.semiLine, st.semiCol)
-            if st.expr != null {
+            if !ast.isNoExpr(st.expr) {
                 rt := a.analyzeExpr(st.expr, true)
                 a.checkReturnEscape(st.expr, st.line, st.col)
                 if a.curRetType != null {
@@ -3397,13 +3403,13 @@ impl Analyzer {
         false
     }
 
-    func errorCheckIdent(a: *Analyzer, condOpt: ?*ast.ExprNode) ?string {
-        if condOpt == null { return null }
-        let c: *ast.ExprNode = condOpt
+    func errorCheckIdent(a: *Analyzer, condId: ast.ExprId) ?string {
+        if ast.isNoExpr(condId) { return null }
+        let c: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, condId)
         if c.kind != ast.EXPR_INFIX || c.op != "==" { return null }
-        if c.left == null || c.right == null { return null }
-        let l: *ast.ExprNode = c.left
-        let r: *ast.ExprNode = c.right
+        if ast.isNoExpr(c.left) || ast.isNoExpr(c.right) { return null }
+        let l: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, c.left)
+        let r: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, c.right)
         if l.kind == ast.EXPR_IDENT && r.kind == ast.EXPR_IDENT && r.text == "error" {
             return l.text
         }
@@ -3413,8 +3419,8 @@ impl Analyzer {
     func stmtAssignsIdent(a: *Analyzer, stId: ast.StmtId, name: string) bool {
         if ast.isNoStmt(stId) { return false }
         let st: *ast.StmtNode = ast.getStmtFromArenas(a.astArenas, stId)
-        if st.kind == ast.STMT_ASSIGN && st.target != null {
-            let t: *ast.ExprNode = st.target
+        if st.kind == ast.STMT_ASSIGN && !ast.isNoExpr(st.target) {
+            let t: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, st.target)
             if t.kind == ast.EXPR_IDENT && t.text == name { return true }
         }
         if st.kind == ast.STMT_BLOCK && st.stmts != null {
@@ -3546,8 +3552,8 @@ impl Analyzer {
             }
             return false
         }
-        if st.cond != null {
-            let c: *ast.ExprNode = st.cond
+        if !ast.isNoExpr(st.cond) {
+            let c: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, st.cond)
             if c.condOuterParen {
                 a.addWarn(c.condParenLine, c.condParenCol, "W0003", "style", "unnecessary parentheses around condition; remove the outer parentheses", "redundant parentheses", "remove '(' and ')'")
             }
@@ -3597,8 +3603,8 @@ impl Analyzer {
     }
 
     func analyzeWhileStmt(a: *Analyzer, st: *ast.StmtNode) {
-        if st.cond != null {
-            let c: *ast.ExprNode = st.cond
+        if !ast.isNoExpr(st.cond) {
+            let c: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, st.cond)
             if c.condOuterParen {
                 a.addWarn(c.condParenLine, c.condParenCol, "W0003", "style", "unnecessary parentheses around condition; remove the outer parentheses", "redundant parentheses", "remove '(' and ')'")
             }
@@ -3748,7 +3754,7 @@ impl Analyzer {
                 lastT = a.neverType()
                 if isLast && sub.kind == ast.STMT_RETURN && expected != null {
                     let expT: *types.Type = expected
-                    if expT.kind != types.KIND_VOID && sub.expr != null {
+                    if expT.kind != types.KIND_VOID && !ast.isNoExpr(sub.expr) {
                         a.addWarn(sub.line, sub.col, "W0001", "style", "unnecessary trailing 'return' at end of function", "trailing return", "omit 'return' for idiomatic Sibe expression return")
                     }
                 }
@@ -3909,7 +3915,7 @@ impl Analyzer {
             sym.pkg = a.pkgName
             a.scope.define(pd.name, sym)
             a.own.declare(sym, pType, true, false, null)
-            if pd.defaultVal != null {
+            if !ast.isNoExpr(pd.defaultVal) {
                 dt := a.analyzeExpr(pd.defaultVal, true)
                 if !types.areTypesCompatible(pType, dt) {
                     a.addDiag(pd.line, pd.col, "E0202", "type", arena_list.arenaConcat(a.arena, "default value type mismatch for ", pd.name), "type mismatch", "")
