@@ -5709,6 +5709,9 @@ lv.sibeType = elemSibe
             bb := fc.blocks.get(i) as *codegen_types.BasicBlock
             if bytes.strLen(bb.terminator) == 0 {
                 if retType == "void" { cg.emitRetVoid(bb) }
+                else if fc.retSibeType != null && fc.retSibeType.kind == types.KIND_FALLIBLE && (fc.retSibeType.elem == null || fc.retSibeType.elem.kind == types.KIND_VOID) {
+                    cg.emitRet(bb, "{ i1 true, i32 0, ptr null }", retType)
+                }
                 else { cg.emitRet(bb, cg.zeroValue(retType), retType) }
             }
             i = i + 1
