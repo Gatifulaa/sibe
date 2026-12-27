@@ -1850,18 +1850,19 @@ impl Analyzer {
         e := ast.getExprFromArenas(a.astArenas, id)
         if e.kind == ast.EXPR_INT {
             s := e.text
-            n := s.len()
+            n := __str_len(s)
             if n == 0 { return false }
+            p := __str_to_ptr(s)
             let i: usize = 0
-            if n >= 2 && s.byteAt(0) == u8('0') {
-                c1 := s.byteAt(1)
+            if n >= 2 && p[0] == u8('0') {
+                c1 := p[1]
                 if c1 == u8('x') || c1 == u8('X') || c1 == u8('b') || c1 == u8('B') || c1 == u8('o') || c1 == u8('O') {
                     i = 2
                 }
             }
             if i >= n { return false }
             while i < n {
-                ch := s.byteAt(i)
+                ch := p[i]
                 if ch != u8('0') && ch != u8('_') { return false }
                 i = i + 1
             }
