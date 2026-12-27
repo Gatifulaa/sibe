@@ -229,6 +229,24 @@ pub {
                 cg.emitAllocaInEntry(arrPtr, arrVal.llvmType)
                 cg.emitStore(cg.curBB(), arrVal.reg, arrPtr, arrVal.llvmType)
             }
+            if leftSibe.size > 0 {
+                if cg.currentFunc == null {
+                    panic("codegen: array index outside function context")
+                }
+                let fc: *codegen_types.FunctionContext = cg.currentFunc
+                lenBuf := arena_list.newArenaBuf(cg.arena, 24)
+                lenBuf.appendU64(u64(leftSibe.size))
+                isOob := cg.newTemp()
+                cg.emitTypedICmp(cg.curBB(), isOob, "uge", "i64", idxVal.reg, lenBuf.toString())
+                oobBB := cg.newBasicBlock("arroob")
+                okBB := cg.newBasicBlock("arrok")
+                cg.emitCondBr(cg.curBB(), isOob, oobBB.name, okBB.name)
+                fc.blocks.push(oobBB as *u8)
+                cg.pushInstr(oobBB, "call void @__sibe_array_oob_panic()")
+                oobBB.terminator = "unreachable"
+                fc.blocks.push(okBB as *u8)
+                fc.currentBB = okBB
+            }
             arrLLVM := cg.llvmTypeFromSibe(leftSibe)
             elPtr := cg.newTemp()
             cg.emitArrayGEP(cg.curBB(), elPtr, arrLLVM, arrPtr, idxVal.reg)
