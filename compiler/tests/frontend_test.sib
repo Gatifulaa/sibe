@@ -1,6 +1,8 @@
 import {
     std/bytes
     std/mem
+    std/time
+    support/arena_list
     frontend/ast
     frontend/diag
     frontend/lexer
@@ -46,5 +48,48 @@ func test_inline_if_elseif_else_and_nested() {
 
     badNoElse := parser.parseProgram(a, "func bad2(a: bool) i32 { x := if a : 10\n x }\n", "no_else.sib")
     assert(badNoElse.errors.len() > usize(0), "expected missing ? else branch to be rejected")
+    a.destroy()
+}
+
+@test
+func test_diag_1_50_1000_errors_no_quadratic_hang() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // Build a ~40 KB source file with 1000 lines to expose O(N^2) strByteAt scanning
+    sb := arena_list.newArenaBuf(a, 45000)
+    let li: usize = 0
+    while li < 1000 {
+        sb.appendStr("func helper_line_placeholder() i32 { 0 }\n")
+        li = li + 1
+    }
+    src := sb.toString()
+
+    // 1 error at line 1000
+    t1 := time.nowMs()
+    e1 := diag.formatStyledError(a, "big.sib", "E0202", "type", 1000, 38, src, "type mismatch", "bad", "fix it")
+    assert(bytes.strContains(e1, "type mismatch"), "1 err msg")
+    assert(time.nowMs() - t1 < 500, "1 err must finish in < 500ms")
+
+    // 50 errors at line 1000
+    t50 := time.nowMs()
+    let i: usize = 0
+    while i < 50 {
+        e := diag.formatStyledError(a, "big.sib", "E0202", "type", 1000, 38, src, "type mismatch", "bad", "fix it")
+        assert(bytes.strLen(e) > usize(0), "50 err non-empty")
+        i = i + 1
+    }
+    assert(time.nowMs() - t50 < 1000, "50 errs must finish in < 1000ms")
+
+    // 1000 errors across the file
+    t1000 := time.nowMs()
+    i = 0
+    while i < 1000 {
+        e := diag.formatStyledError(a, "big.sib", "E0202", "type", i + 1, 10, src, "type mismatch", "bad", "fix it")
+        assert(bytes.strLen(e) > usize(0), "1000 err non-empty")
+        i = i + 1
+    }
+    assert(time.nowMs() - t1000 < 2000, "1000 errs must finish in < 2000ms")
+
     a.destroy()
 }
