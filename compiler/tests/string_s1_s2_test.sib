@@ -1,35 +1,9 @@
 import {
     std/bytes
-    std/io
-    std/list
     std/mem
-    std/os
-    driver/driver
 }
 
-func runOobCase(a: *mem.Arena, tag: string, optLevel: i32) {
-    src := "func main() {\n    s := \"hi\"\n    _ := s.byteAt(2)\n}\n"
-    srcPath := os.joinPath(os.tempDir(), bytes.strConcat("sibe_s1_oob_", bytes.strConcat(tag, ".sib")))
-    exePath := os.joinPath(os.tempDir(), bytes.strConcat("sibe_s1_oob_", bytes.strConcat(tag, os.exeExt())))
-    assert(io.writeFile(srcPath, src), "failed to write OOB test source")
-
-    cfg := driver.newBuildConfig(a)
-    cfg.inputFile = srcPath
-    cfg.outputFile = exePath
-    cfg.optLevel = optLevel
-    cfg.forceRebuild = true
-    cfg.quiet = true
-    buildErr := driver.runBuild(a, cfg)
-    assertEq(buildErr, "")
-
-    emptyArgs := list.newStrList()
-    res := os.exec(exePath, emptyArgs)
-    _ := os.removeFile(exePath)
-    _ := os.removeFile(srcPath)
-
-    assertEq(res.exitCode, i32(1))
-    assert(bytes.strContains(res.stderr, "index out of bounds"), bytes.strConcat("expected OOB panic message for ", tag))
-}
+// Runtime -O0/-O3 string.byteAt OOB panic tests are consolidated in safety_runtime_test.sib.
 
 @test
 func test_string_s1_len_byte_at_and_oob_panics() {
@@ -43,12 +17,6 @@ func test_string_s1_len_byte_at_and_oob_panics() {
     assertEq(s.byteAt(1), u8('l'))
     assertEq(s.byteAt(2), u8(0xC3))
     assertEq(s.byteAt(3), u8(0xA1))
-
-    let raw: mem.Arena = mem.createScratchArena()
-    let a: *mem.Arena = &raw
-    runOobCase(a, "O0", 0)
-    runOobCase(a, "O3", 3)
-    a.destroy()
 }
 
 @test

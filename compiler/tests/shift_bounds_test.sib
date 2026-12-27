@@ -1,86 +1,11 @@
 import {
     std/bytes
-    std/io
-    std/list
     std/mem
-    std/os
-    driver/driver
     frontend/parser
     sema/sema
 }
 
-func runShiftProbe(a: *mem.Arena, tag: string, optLevel: i32) {
-    src := "import { std/os }\n"
-    src = bytes.strConcat(src, "func parseI64(s: string) i64 {\n")
-    src = bytes.strConcat(src, "    let i: usize = 0\n")
-    src = bytes.strConcat(src, "    let neg: bool = false\n")
-    src = bytes.strConcat(src, "    if s.len() > 0 && s.byteAt(0) == u8('-') {\n")
-    src = bytes.strConcat(src, "        neg = true\n")
-    src = bytes.strConcat(src, "        i = 1\n")
-    src = bytes.strConcat(src, "    }\n")
-    src = bytes.strConcat(src, "    let acc: i64 = 0\n")
-    src = bytes.strConcat(src, "    while i < s.len() {\n")
-    src = bytes.strConcat(src, "        acc = acc * 10 + i64(s.byteAt(i) - u8('0'))\n")
-    src = bytes.strConcat(src, "        i = i + 1\n")
-    src = bytes.strConcat(src, "    }\n")
-    src = bytes.strConcat(src, "    if neg { return 0 - acc }\n")
-    src = bytes.strConcat(src, "    acc\n")
-    src = bytes.strConcat(src, "}\n")
-    src = bytes.strConcat(src, "func main() {\n")
-    src = bytes.strConcat(src, "    args := os.args()\n")
-    src = bytes.strConcat(src, "    mode := args.get(1)\n")
-    src = bytes.strConcat(src, "    sh := parseI64(args.get(2))\n")
-    src = bytes.strConcat(src, "    if mode == \"shl32\" { v := u32(1) << u32(sh); println(\"{v}\"); return }\n")
-    src = bytes.strConcat(src, "    if mode == \"shr32\" { v := i32(-16) >> i32(sh); println(\"{v}\"); return }\n")
-    src = bytes.strConcat(src, "    if mode == \"shl64\" { v := u64(1) << u64(sh); println(\"{v}\"); return }\n")
-    src = bytes.strConcat(src, "    println(\"ok\")\n")
-    src = bytes.strConcat(src, "}\n")
-
-    srcPath := os.joinPath(os.tempDir(), bytes.strConcat("sibe_shb_", bytes.strConcat(tag, ".sib")))
-    exePath := os.joinPath(os.tempDir(), bytes.strConcat("sibe_shb_", bytes.strConcat(tag, os.exeExt())))
-    assert(io.writeFile(srcPath, src), "failed to write shift probe")
-
-    cfg := driver.newBuildConfig(a)
-    cfg.inputFile = srcPath
-    cfg.outputFile = exePath
-    cfg.optLevel = optLevel
-    cfg.forceRebuild = true
-    cfg.quiet = true
-    buildErr := driver.runBuild(a, cfg)
-    assertEq(buildErr, "")
-
-    okArgs := list.newStrList()
-    okArgs.push("shl32")
-    okArgs.push("31")
-    okRes := os.exec(exePath, okArgs)
-    assertEq(okRes.exitCode, i32(0))
-    assert(bytes.strContains(okRes.stdout, "2147483648"), "expected 1 << 31")
-
-    modes := ["shl32", "shr32", "shr32", "shl64"]
-    vals := ["32", "32", "-1", "64"]
-    let i: usize = 0
-    while i < 4 {
-        badArgs := list.newStrList()
-        badArgs.push(modes[i])
-        badArgs.push(vals[i])
-        badRes := os.exec(exePath, badArgs)
-        assertEq(badRes.exitCode, i32(1))
-        assert(bytes.strContains(badRes.stderr, "panic: shift count out of range"), "expected shift panic")
-        i = i + 1
-    }
-
-    _ := os.removeFile(exePath)
-    _ := os.removeFile(srcPath)
-}
-
-@test
-func test_shift_bounds_runtime_o0_and_o3() {
-    let raw: mem.Arena = mem.createScratchArena()
-    let a: *mem.Arena = &raw
-    runShiftProbe(a, "O0", 0)
-    runShiftProbe(a, "O3", 3)
-    a.destroy()
-}
+// Runtime -O0/-O3 shift bounds tests are consolidated in safety_runtime_test.sib.
 
 @test
 func test_const_shift_oob_compile_error() {
