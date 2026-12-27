@@ -1834,8 +1834,55 @@ impl Analyzer {
             return a.unknownType()
         }
 
+        if (ie.op == "/" || ie.op == "%") && (lt.kind == types.KIND_INT || rt.kind == types.KIND_INT) {
+            if a.isConstIntZero(ie.right) {
+                a.addDiag(ie.line, ie.col, "E0208", "type", "cannot divide by zero", "divisor is constant zero", "")
+                return a.unknownType()
+            }
+        }
+
         if lt.untyped && !rt.untyped { return rt }
         lt
+    }
+
+    func isConstIntZero(a: *Analyzer, id: ast.ExprId) bool {
+        if ast.isNoExpr(id) { return false }
+        e := ast.getExprFromArenas(a.astArenas, id)
+        if e.kind == ast.EXPR_INT {
+            s := e.text
+            n := s.len()
+            if n == 0 { return false }
+            let i: usize = 0
+            if n >= 2 && s.byteAt(0) == u8('0') {
+                c1 := s.byteAt(1)
+                if c1 == u8('x') || c1 == u8('X') || c1 == u8('b') || c1 == u8('B') || c1 == u8('o') || c1 == u8('O') {
+                    i = 2
+                }
+            }
+            if i >= n { return false }
+            while i < n {
+                ch := s.byteAt(i)
+                if ch != u8('0') && ch != u8('_') { return false }
+                i = i + 1
+            }
+            return true
+        }
+        if e.kind == ast.EXPR_PREFIX && (e.op == "-" || e.op == "+") {
+            return a.isConstIntZero(e.right)
+        }
+        if e.kind == ast.EXPR_CAST {
+            return a.isConstIntZero(e.left)
+        }
+        if e.kind == ast.EXPR_CALL && e.exprItems != null && ast.exprIdListLen(e.exprItems) == 1 && !ast.isNoExpr(e.left) {
+            callee := ast.getExprFromArenas(a.astArenas, e.left)
+            if callee.kind == ast.EXPR_IDENT {
+                tn := callee.text
+                if tn == "i8" || tn == "i16" || tn == "i32" || tn == "i64" || tn == "i128" || tn == "isize" || tn == "u8" || tn == "u16" || tn == "u32" || tn == "u64" || tn == "u128" || tn == "usize" {
+                    return a.isConstIntZero(ast.getExprId(e.exprItems, 0))
+                }
+            }
+        }
+        false
     }
 
     func analyzeFormatBuiltin(a: *Analyzer, fnName: string, line: usize, col: usize, args: *ast.ExprIdList) *null_own.FormatPlan {

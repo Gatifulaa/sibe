@@ -1206,28 +1206,14 @@ pub {
             cg.emitTypedOp(cg.curBB(), res, op, opType, left.reg, right.reg)
             return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
         }
-        if ie.op == "/" {
-            if !isFloat && opType == "i128" {
-                fnName := if isSigned : "@__sibe_sdiv128" ? "@__sibe_udiv128"
-                cb := arena_list.newArenaBuf(cg.arena, 96)
-                cb.appendStr(res)
-                cb.appendStr(" = call i128 ")
-                cb.appendStr(fnName)
-                cb.appendStr("(i128 ")
-                cb.appendStr(left.reg)
-                cb.appendStr(", i128 ")
-                cb.appendStr(right.reg)
-                cb.push(')')
-                cg.pushInstr(cg.curBB(), cb.toString())
+        if ie.op == "/" || ie.op == "%" {
+            isDiv := ie.op == "/"
+            if isFloat && isDiv {
+                cg.emitTypedOp(cg.curBB(), res, "fdiv", opType, left.reg, right.reg)
                 return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
             }
-            op := if isFloat : "fdiv" ? if isSigned : "sdiv" ? "udiv"
-            cg.emitTypedOp(cg.curBB(), res, op, opType, left.reg, right.reg)
-            return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
-        }
-        if ie.op == "%" {
             if opType == "i128" {
-                fnName := if isSigned : "@__sibe_srem128" ? "@__sibe_urem128"
+                fnName := if isDiv : if isSigned : "@__sibe_sdiv128" ? "@__sibe_udiv128" ? if isSigned : "@__sibe_srem128" ? "@__sibe_urem128"
                 cb := arena_list.newArenaBuf(cg.arena, 96)
                 cb.appendStr(res)
                 cb.appendStr(" = call i128 ")
@@ -1240,9 +1226,54 @@ pub {
                 cg.pushInstr(cg.curBB(), cb.toString())
                 return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
             }
-            op := if isSigned : "srem" ? "urem"
-            cg.emitTypedOp(cg.curBB(), res, op, opType, left.reg, right.reg)
-            return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
+            // Defined behavior for all integers: div/rem by zero panics; signed MIN / -1 -> MIN (rem -> 0).
+            if cg.currentFunc == null {
+                panic("codegen: division outside function context")
+            }
+            let fc: *codegen_types.FunctionContext = cg.currentFunc
+            isZero := cg.newTemp()
+            cg.emitTypedICmp(cg.curBB(), isZero, "eq", opType, right.reg, "0")
+            dzBB := cg.newBasicBlock("divz")
+            chkBB := cg.newBasicBlock("divchk")
+            cg.emitCondBr(cg.curBB(), isZero, dzBB.name, chkBB.name)
+            fc.blocks.push(dzBB as *u8)
+            cg.pushInstr(dzBB, "call void @__sibe_div_zero_panic()")
+            dzBB.terminator = "unreachable"
+
+            doneBB := cg.newBasicBlock("divdone")
+            let okBB: *codegen_types.BasicBlock = chkBB
+            let ovfBB: *codegen_types.BasicBlock = chkBB
+            let ovfVal: string = ""
+            if isSigned {
+                minStr := if opType == "i8" : "-128" ? if opType == "i16" : "-32768" ? if opType == "i32" : "-2147483648" ? "-9223372036854775808"
+                ovfVal = if isDiv : minStr ? "0"
+                fc.blocks.push(chkBB as *u8)
+                fc.currentBB = chkBB
+                isMin := cg.newTemp()
+                cg.emitTypedICmp(chkBB, isMin, "eq", opType, left.reg, minStr)
+                isNeg1 := cg.newTemp()
+                cg.emitTypedICmp(chkBB, isNeg1, "eq", opType, right.reg, "-1")
+                isOvf := cg.newTemp()
+                cg.emitTypedOp(chkBB, isOvf, "and", "i1", isMin, isNeg1)
+                ovfBB = cg.newBasicBlock("divovf")
+                okBB = cg.newBasicBlock("divok")
+                cg.emitCondBr(chkBB, isOvf, ovfBB.name, okBB.name)
+                fc.blocks.push(ovfBB as *u8)
+                cg.emitBr(ovfBB, doneBB.name)
+            }
+            fc.blocks.push(okBB as *u8)
+            fc.currentBB = okBB
+            okRes := cg.newTemp()
+            op := if isDiv : if isSigned : "sdiv" ? "udiv" ? if isSigned : "srem" ? "urem"
+            cg.emitTypedOp(okBB, okRes, op, opType, left.reg, right.reg)
+            cg.emitBr(okBB, doneBB.name)
+            fc.blocks.push(doneBB as *u8)
+            fc.currentBB = doneBB
+            if isSigned {
+                cg.emitPhi2(doneBB, res, opType, ovfVal, ovfBB.name, okRes, okBB.name)
+                return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
+            }
+            return codegen_types.newIRVal(cg.arena, okRes, opType, left.sibeType)
         }
         if ie.op == "==" || ie.op == "!=" || ie.op == "<" || ie.op == ">" || ie.op == "<=" || ie.op == ">=" {
             if isFloat {

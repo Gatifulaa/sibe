@@ -1,0 +1,121 @@
+import {
+    std/bytes
+    std/io
+    std/list
+    std/mem
+    std/os
+    driver/driver
+    sema/sema
+    frontend/parser
+}
+
+func runDivSafeProbe(a: *mem.Arena, tag: string, optLevel: i32) {
+    src := "import { std/os }\n"
+    src = bytes.strConcat(src, "func parseI64(s: string) i64 {\n")
+    src = bytes.strConcat(src, "    let i: usize = 0\n")
+    src = bytes.strConcat(src, "    let neg: bool = false\n")
+    src = bytes.strConcat(src, "    if s.len() > 0 && s.byteAt(0) == u8('-') { neg = true; i = 1 }\n")
+    src = bytes.strConcat(src, "    let acc: i64 = 0\n")
+    src = bytes.strConcat(src, "    while i < s.len() { acc = acc * 10 + i64(s.byteAt(i) - u8('0')); i = i + 1 }\n")
+    src = bytes.strConcat(src, "    if neg { return 0 - acc }\n")
+    src = bytes.strConcat(src, "    acc\n")
+    src = bytes.strConcat(src, "}\n")
+    src = bytes.strConcat(src, "func main() {\n")
+    src = bytes.strConcat(src, "    args := os.args()\n")
+    src = bytes.strConcat(src, "    mode := args.get(1)\n")
+    src = bytes.strConcat(src, "    d := parseI64(args.get(2))\n")
+    src = bytes.strConcat(src, "    if mode == \"sdiv0\" { let v: i64 = 10 / d; println(\"{v}\"); return }\n")
+    src = bytes.strConcat(src, "    if mode == \"srem0\" { let v: i32 = i32(10) % i32(d); println(\"{v}\"); return }\n")
+    src = bytes.strConcat(src, "    if mode == \"udiv0\" { let v: u64 = u64(10) / u64(d); println(\"{v}\"); return }\n")
+    src = bytes.strConcat(src, "    if mode == \"urem0\" { let v: u8 = u8(10) % u8(d); println(\"{v}\"); return }\n")
+    src = bytes.strConcat(src, "    let d8: i8 = i8(d)\n")
+    src = bytes.strConcat(src, "    let d16: i16 = i16(d)\n")
+    src = bytes.strConcat(src, "    let d32: i32 = i32(d)\n")
+    src = bytes.strConcat(src, "    let m8: i8 = i8(-128)\n")
+    src = bytes.strConcat(src, "    let m16: i16 = i16(-32768)\n")
+    src = bytes.strConcat(src, "    let m32: i32 = i32(-2147483648)\n")
+    src = bytes.strConcat(src, "    let m64: i64 = i64(-9223372036854775807) - i64(1)\n")
+    src = bytes.strConcat(src, "    let q8: i8 = m8 / d8\n")
+    src = bytes.strConcat(src, "    let r8: i8 = m8 % d8\n")
+    src = bytes.strConcat(src, "    let q16: i16 = m16 / d16\n")
+    src = bytes.strConcat(src, "    let r16: i16 = m16 % d16\n")
+    src = bytes.strConcat(src, "    let q32: i32 = m32 / d32\n")
+    src = bytes.strConcat(src, "    let r32: i32 = m32 % d32\n")
+    src = bytes.strConcat(src, "    let q64: i64 = m64 / d\n")
+    src = bytes.strConcat(src, "    let r64: i64 = m64 % d\n")
+    src = bytes.strConcat(src, "    println(\"i8={q8},{r8}\")\n")
+    src = bytes.strConcat(src, "    println(\"i16={q16},{r16}\")\n")
+    src = bytes.strConcat(src, "    println(\"i32={q32},{r32}\")\n")
+    src = bytes.strConcat(src, "    println(\"i64={q64},{r64}\")\n")
+    src = bytes.strConcat(src, "}\n")
+
+    srcPath := os.joinPath(os.tempDir(), bytes.strConcat("sibe_divsafe_", bytes.strConcat(tag, ".sib")))
+    exePath := os.joinPath(os.tempDir(), bytes.strConcat("sibe_divsafe_", bytes.strConcat(tag, os.exeExt())))
+    assert(io.writeFile(srcPath, src), "failed to write divsafe probe")
+
+    cfg := driver.newBuildConfig(a)
+    cfg.inputFile = srcPath
+    cfg.outputFile = exePath
+    cfg.optLevel = optLevel
+    cfg.forceRebuild = true
+    cfg.quiet = true
+    buildErr := driver.runBuild(a, cfg)
+    assertEq(buildErr, "")
+
+    ovfArgs := list.newStrList()
+    ovfArgs.push("ovf")
+    ovfArgs.push("-1")
+    ovfRes := os.exec(exePath, ovfArgs)
+    assertEq(ovfRes.exitCode, i32(0))
+    assert(bytes.strContains(ovfRes.stdout, "i8=-128,0"), "i8 MIN / -1 mismatch")
+    assert(bytes.strContains(ovfRes.stdout, "i16=-32768,0"), "i16 MIN / -1 mismatch")
+    assert(bytes.strContains(ovfRes.stdout, "i32=-2147483648,0"), "i32 MIN / -1 mismatch")
+    assert(bytes.strContains(ovfRes.stdout, "i64=-9223372036854775808,0"), "i64 MIN / -1 mismatch")
+
+    modes := ["sdiv0", "srem0", "udiv0", "urem0"]
+    let mi: usize = 0
+    while mi < 4 {
+        zArgs := list.newStrList()
+        zArgs.push(modes[mi])
+        zArgs.push("0")
+        zRes := os.exec(exePath, zArgs)
+        assertEq(zRes.exitCode, i32(1))
+        assert(bytes.strContains(zRes.stderr, "panic: division by zero"), bytes.strConcat("missing divzero panic for ", modes[mi]))
+        mi = mi + 1
+    }
+
+    _ := os.removeFile(exePath)
+    _ := os.removeFile(srcPath)
+}
+
+@test
+func test_all_int_div_rem_safe_o0_and_o3() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    runDivSafeProbe(a, "O0", 0)
+    runDivSafeProbe(a, "O3", 3)
+    a.destroy()
+}
+
+@test
+func test_const_div_by_zero_compile_error() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    cases := [
+        "func main() { x := 10; _ := x / 0 }",
+        "func main() { x := 10; _ := x % 0 }",
+        "func main() { x := 10; _ := x / i64(0) }",
+        "func main() { x := 10; _ := x / -0 }"
+    ]
+    let i: usize = 0
+    while i < 4 {
+        prog := parser.parseProgram(a, cases[i], "div0.sib")
+        assertEq(prog.errors.len(), usize(0))
+        an := sema.newAnalyzer(a, "Main")
+        sema.analyzeProgram(an, prog)
+        assert(an.errors.len() >= 1, "expected E0208 for const div by zero")
+        assert(bytes.strContains(__ptr_to_str(an.errors.get(0)), "E0208"), "expected E0208 code")
+        i = i + 1
+    }
+    a.destroy()
+}
