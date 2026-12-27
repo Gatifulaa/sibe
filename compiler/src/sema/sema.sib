@@ -1949,6 +1949,7 @@ impl Analyzer {
         else if name == "__ptr_to_usize" { ret = a.usizeType() }
         else if name == "__next_arena_id" { ret = types.makePrimType(a.arena, types.KIND_INT, "u32", 32, false, false, false) }
         else if name == "__sys_entropy" { ret = a.i32Type() }
+        else if name == "__rng_tls_state" { ret = types.makePtrType(a.arena, types.makePrimType(a.arena, types.KIND_INT, "u64", 64, false, false, false)) }
         else if name == "__cast_ptr_usize" { ret = a.ptrUsizeType() }
         else if name == "__cast_ptr_i64" { ret = a.ptrI64Type() }
         else if name == "__cast_ptr_u64" {

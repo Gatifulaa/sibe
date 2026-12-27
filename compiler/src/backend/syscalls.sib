@@ -499,6 +499,7 @@ pub impl SyscallGen {
         t.appendLine(")")
         t.appendLine("declare i32 @__sibe_next_arena_id()")
         t.appendLine("declare i32 @__sibe_sys_entropy({P}, i64)")
+        t.appendLine("declare {P} @__sibe_rng_tls_state()")
         if g.needThread {
             syscalls_thread.appendThreadProtos(t, p)
         }
@@ -3257,6 +3258,15 @@ pub impl SyscallGen {
         entBuf.appendLine("")
         wccEnt := if g.target.os == "windows" && g.target.arch == "x86" : "x86_stdcallcc " ? ""
         syscalls_exec.appendSubstEx(b, entBuf.toString(), p, p32, p64, pp, "", "", wccEnt)
+        // Per-thread state for std/random direct functions: [s0, s1, s2, s3, initialized].
+        tlsBuf := arena_list.newArenaBuf(g.arena, 256)
+        tlsBuf.appendLine("@__sibe_tls_rng_state = internal thread_local global [5 x i64] zeroinitializer, align 8")
+        tlsBuf.appendLine("define internal {P} @__sibe_rng_tls_state() nounwind {")
+        tlsBuf.appendLine("entry:")
+        tlsBuf.appendLine("  ret {P} @__sibe_tls_rng_state")
+        tlsBuf.appendLine("}")
+        tlsBuf.appendLine("")
+        syscalls_exec.appendSubst(b, tlsBuf.toString(), p, p32, p64, pp, "", "")
         b.toString()
     }
 

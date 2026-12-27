@@ -1313,6 +1313,16 @@ pub {
             al.push(lenVal as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_sys_entropy", al, "i32", tI32)
         }
+        if name == "__rng_tls_state" {
+            stPtr := cg.newTemp()
+            tb := arena_list.newArenaBuf(cg.arena, 64)
+            tb.appendStr(stPtr)
+            tb.appendStr(" = call ")
+            tb.appendStr(i8p)
+            tb.appendStr(" @__sibe_rng_tls_state()")
+            cg.pushInstr(cg.curBB(), tb.toString())
+            return codegen_types.newIRVal(cg.arena, stPtr, i8p, ptrU64)
+        }
         if name == "__ptr_to_usize" {
             p := generateExpression(cg, ast.getExprId(rawArgs, 0))
             res := cg.newTemp()
@@ -5416,6 +5426,17 @@ lv.isMut = false
             }
             val := generateExpressionWithTarget(cg, st.expr, retSibeOpt)
             if bytes.strLen(cg.curBB().terminator) == 0 {
+                if retSibeOpt != null {
+                    let rst: *types.Type = retSibeOpt
+                    if rst.kind == types.KIND_FALLIBLE {
+                        let alreadyFallible: bool = val.sibeType != null && val.sibeType.kind == types.KIND_FALLIBLE
+                        if !alreadyFallible {
+                            wrappedOk := emitWrapFallibleOk(cg, val, rst, retType)
+                            cg.emitRet(cg.curBB(), wrappedOk, retType)
+                            return
+                        }
+                    }
+                }
                 cval := codegen_ops.coerceValue(cg, val, retSibeOpt)
                 cg.emitRet(cg.curBB(), cval.reg, retType)
             }

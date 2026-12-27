@@ -1,0 +1,206 @@
+// std/random: fast non-cryptographic PRNG (xoshiro256**) and OS cryptographic entropy.
+//
+// WARNING: Rng (and the direct range/index/bool/u64 functions) are NOT cryptographically
+// secure and MUST NOT be used for passwords, session tokens, or secret keys.
+// Use random.secureBytes(len) for cryptographic randomness.
+
+import {
+    std/bytes
+    std/mem
+}
+
+const U64_MAX: u64 = 18446744073709551615
+
+func rotl64(x: u64, k: u64) u64 {
+    (x << k) | (x >> (64 - k))
+}
+
+func splitmix64Mix(state: u64) u64 {
+    let z: u64 = state
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+    z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+    z ^ (z >> 31)
+}
+
+func nextFromPtr(st: *u64) u64 {
+    let s0: u64 = st[0]
+    let s1: u64 = st[1]
+    let s2: u64 = st[2]
+    let s3: u64 = st[3]
+    res := rotl64(s1 * 5, 7) * 9
+    t := s1 << 17
+    s2 = s2 ^ s0
+    s3 = s3 ^ s1
+    s1 = s1 ^ s2
+    s0 = s0 ^ s3
+    s2 = s2 ^ t
+    s3 = rotl64(s3, 45)
+    st[0] = s0
+    st[1] = s1
+    st[2] = s2
+    st[3] = s3
+    res
+}
+
+func maskForSpan(span: u64) u64 {
+    let m: u64 = span
+    m = m | (m >> 1)
+    m = m | (m >> 2)
+    m = m | (m >> 4)
+    m = m | (m >> 8)
+    m = m | (m >> 16)
+    m = m | (m >> 32)
+    m
+}
+
+func nextU64BelowInclusivePtr(st: *u64, span: u64) u64 {
+    if span == 0 { return 0 }
+    if span == U64_MAX { return nextFromPtr(st) }
+    mask := maskForSpan(span)
+    while true {
+        v := nextFromPtr(st) & mask
+        if v <= span { return v }
+    }
+    0
+}
+
+func getThreadRng() *u64 {
+    st := __rng_tls_state()
+    if st[4] == 0 {
+        rc := __sys_entropy(st as *u8, 32)
+        if rc != 0 {
+            panic("std/random: OS entropy source failed")
+        }
+        // Avoid the all-zero absorbing state for xoshiro256**.
+        if st[0] == 0 && st[1] == 0 && st[2] == 0 && st[3] == 0 {
+            st[0] = 0x9e3779b97f4a7c15
+        }
+        st[4] = 1
+    }
+    st
+}
+
+pub {
+    // Rng is a fast, non-cryptographic xoshiro256** generator.
+    // Do NOT use Rng for passwords, tokens, or cryptographic keys; use secureBytes().
+    struct Rng {
+        s0: u64,
+        s1: u64,
+        s2: u64,
+        s3: u64
+    }
+
+    // seeded creates a deterministic, reproducible Rng from a 64-bit seed.
+    // Not suitable for passwords, tokens, or cryptographic keys.
+    func seeded(seed: u64) Rng {
+        let sm: u64 = seed + 0x9e3779b97f4a7c15
+        let s0: u64 = splitmix64Mix(sm)
+        sm = sm + 0x9e3779b97f4a7c15
+        let s1: u64 = splitmix64Mix(sm)
+        sm = sm + 0x9e3779b97f4a7c15
+        let s2: u64 = splitmix64Mix(sm)
+        sm = sm + 0x9e3779b97f4a7c15
+        let s3: u64 = splitmix64Mix(sm)
+        if s0 == 0 && s1 == 0 && s2 == 0 && s3 == 0 {
+            s0 = 0x9e3779b97f4a7c15
+        }
+        Rng{s0: s0, s1: s1, s2: s2, s3: s3}
+    }
+
+    // u64 returns a random 64-bit unsigned integer from this thread's OS-seeded Rng.
+    // Panics if OS entropy is unavailable. Not suitable for cryptographic secrets.
+    func u64() u64 {
+        nextFromPtr(getThreadRng())
+    }
+
+    // bool returns a random boolean from this thread's OS-seeded Rng.
+    // Not suitable for cryptographic secrets.
+    func bool() bool {
+        (u64() & 1) == 1
+    }
+
+    // range returns an unbiased random i64 in [min, max] inclusive.
+    // Panics if min > max or if OS entropy is unavailable.
+    // Not suitable for cryptographic secrets.
+    func range(min: i64, max: i64) i64 {
+        if min > max {
+            panic("random.range: min ({}) must not be greater than max ({})", min, max)
+        }
+        if min == max { return min }
+        span := (max as u64) - (min as u64)
+        offset := nextU64BelowInclusivePtr(getThreadRng(), span)
+        ((min as u64) + offset) as i64
+    }
+
+    // index returns an unbiased random usize in [0, len - 1].
+    // Panics if len == 0 or if OS entropy is unavailable.
+    // Not suitable for cryptographic secrets.
+    func index(len: usize) usize {
+        if len == 0 {
+            panic("random.index: len must be greater than 0")
+        }
+        if len == 1 { return 0 }
+        span := (len - 1) as u64
+        usize(nextU64BelowInclusivePtr(getThreadRng(), span))
+    }
+
+    // secureBytes returns len cryptographically secure random bytes directly from the OS.
+    // Fails explicitly if the OS entropy source is unavailable.
+    func secureBytes(len: usize) !bytes.Bytes {
+        if len == 0 {
+            return bytes.withCap(0)
+        }
+        let raw: mem.Arena = mem.createScratchArena()
+        let a: *mem.Arena = &raw
+        bufOpt := a.alloc(len)
+        if bufOpt == null {
+            a.destroy()
+            return error(-2, "random.secureBytes: out of memory")
+        }
+        let buf: *u8 = bufOpt
+        rc := __sys_entropy(buf, len)
+        if rc != i32(0) {
+            a.destroy()
+            return error(-1, "random.secureBytes: OS entropy source failed")
+        }
+        let out: bytes.Bytes = bytes.withCap(len)
+        out.appendRaw(buf, len)
+        a.destroy()
+        out
+    }
+}
+
+pub impl Rng {
+    // u64 returns the next random 64-bit unsigned integer from this Rng.
+    func u64(r: *Rng) u64 {
+        nextFromPtr(r as *u64)
+    }
+
+    // bool returns a random boolean from this Rng.
+    func bool(r: *Rng) bool {
+        (nextFromPtr(r as *u64) & 1) == 1
+    }
+
+    // range returns an unbiased random i64 in [min, max] inclusive.
+    // Panics if min > max.
+    func range(r: *Rng, min: i64, max: i64) i64 {
+        if min > max {
+            panic("Rng.range: min ({}) must not be greater than max ({})", min, max)
+        }
+        if min == max { return min }
+        span := (max as u64) - (min as u64)
+        offset := nextU64BelowInclusivePtr(r as *u64, span)
+        ((min as u64) + offset) as i64
+    }
+
+    // index returns an unbiased random usize in [0, len - 1].
+    // Panics if len == 0.
+    func index(r: *Rng, len: usize) usize {
+        if len == 0 {
+            panic("Rng.index: len must be greater than 0")
+        }
+        if len == 1 { return 0 }
+        span := (len - 1) as u64
+        usize(nextU64BelowInclusivePtr(r as *u64, span))
+    }
+}
