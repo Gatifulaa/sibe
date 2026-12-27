@@ -1,0 +1,151 @@
+import {
+    std/bytes
+    std/io
+    std/list
+    std/mem
+    std/os
+    driver/driver
+}
+
+func runInt128Probe(a: *mem.Arena, tag: string, optLevel: i32) {
+    src := "import { std/os }\n"
+    src = bytes.strConcat(src, "func parseU64(s: string) u64 {\n")
+    src = bytes.strConcat(src, "    let i: usize = 0\n")
+    src = bytes.strConcat(src, "    let acc: u64 = 0\n")
+    src = bytes.strConcat(src, "    while i < s.len() {\n")
+    src = bytes.strConcat(src, "        acc = acc * 10 + u64(s.byteAt(i) - u8('0'))\n")
+    src = bytes.strConcat(src, "        i = i + 1\n")
+    src = bytes.strConcat(src, "    }\n")
+    src = bytes.strConcat(src, "    acc\n")
+    src = bytes.strConcat(src, "}\n")
+    src = bytes.strConcat(src, "func main() {\n")
+    src = bytes.strConcat(src, "    args := os.args()\n")
+    src = bytes.strConcat(src, "    mode := args.get(1)\n")
+    src = bytes.strConcat(src, "    d64 := parseU64(args.get(2))\n")
+    src = bytes.strConcat(src, "    shift := parseU64(args.get(3))\n")
+    src = bytes.strConcat(src, "    let d_u: u128 = (u128(1) << u128(shift)) + u128(d64)\n")
+    src = bytes.strConcat(src, "    if mode == \"divzero\" {\n")
+    src = bytes.strConcat(src, "        let z: u128 = u128(d64)\n")
+    src = bytes.strConcat(src, "        let bad: u128 = u128(42) / z\n")
+    src = bytes.strConcat(src, "        println(\"{bad}\")\n")
+    src = bytes.strConcat(src, "        return\n")
+    src = bytes.strConcat(src, "    }\n")
+    src = bytes.strConcat(src, "    if mode == \"remzero\" {\n")
+    src = bytes.strConcat(src, "        let z: i128 = i128(d64)\n")
+    src = bytes.strConcat(src, "        let bad: i128 = i128(-42) % z\n")
+    src = bytes.strConcat(src, "        println(\"{bad}\")\n")
+    src = bytes.strConcat(src, "        return\n")
+    src = bytes.strConcat(src, "    }\n")
+    src = bytes.strConcat(src, "    let umx: u128 = u128(0) - u128(1)\n")
+    src = bytes.strConcat(src, "    let imx: i128 = i128(umx >> 1)\n")
+    src = bytes.strConcat(src, "    let imn: i128 = i128(0) - imx - i128(1)\n")
+    src = bytes.strConcat(src, "    let qu: u128 = umx / d_u\n")
+    src = bytes.strConcat(src, "    let ru: u128 = umx % d_u\n")
+    src = bytes.strConcat(src, "    let neg1: i128 = i128(0) - i128(d64) - i128(1)\n")
+    src = bytes.strConcat(src, "    let min_div_n1: i128 = imn / neg1\n")
+    src = bytes.strConcat(src, "    let min_rem_n1: i128 = imn % neg1\n")
+    src = bytes.strConcat(src, "    let a_pos: i128 = (i128(1) << 70) + i128(12345)\n")
+    src = bytes.strConcat(src, "    let a_neg: i128 = i128(0) - a_pos\n")
+    src = bytes.strConcat(src, "    let b_pos: i128 = i128(d_u)\n")
+    src = bytes.strConcat(src, "    let b_neg: i128 = i128(0) - b_pos\n")
+    src = bytes.strConcat(src, "    let qpp: i128 = a_pos / b_pos\n")
+    src = bytes.strConcat(src, "    let rpp: i128 = a_pos % b_pos\n")
+    src = bytes.strConcat(src, "    let qpn: i128 = a_pos / b_neg\n")
+    src = bytes.strConcat(src, "    let rpn: i128 = a_pos % b_neg\n")
+    src = bytes.strConcat(src, "    let qnp: i128 = a_neg / b_pos\n")
+    src = bytes.strConcat(src, "    let rnp: i128 = a_neg % b_pos\n")
+    src = bytes.strConcat(src, "    let qnn: i128 = a_neg / b_neg\n")
+    src = bytes.strConcat(src, "    let rnn: i128 = a_neg % b_neg\n")
+    src = bytes.strConcat(src, "    let prod: i128 = (i128(1) << 40) * b_neg\n")
+    src = bytes.strConcat(src, "    let fu: f64 = u128(123456789) as f64\n")
+    src = bytes.strConcat(src, "    let fi: f64 = (i128(0) - i128(987654321)) as f64\n")
+    src = bytes.strConcat(src, "    println(\"umx={umx}\")\n")
+    src = bytes.strConcat(src, "    println(\"imx={imx}\")\n")
+    src = bytes.strConcat(src, "    println(\"imn={imn}\")\n")
+    src = bytes.strConcat(src, "    println(\"qu={qu}\")\n")
+    src = bytes.strConcat(src, "    println(\"ru={ru}\")\n")
+    src = bytes.strConcat(src, "    println(\"mdn={min_div_n1}\")\n")
+    src = bytes.strConcat(src, "    println(\"mrn={min_rem_n1}\")\n")
+    src = bytes.strConcat(src, "    println(\"pp={qpp},{rpp}\")\n")
+    src = bytes.strConcat(src, "    println(\"pn={qpn},{rpn}\")\n")
+    src = bytes.strConcat(src, "    println(\"np={qnp},{rnp}\")\n")
+    src = bytes.strConcat(src, "    println(\"nn={qnn},{rnn}\")\n")
+    src = bytes.strConcat(src, "    println(\"prod={prod}\")\n")
+    src = bytes.strConcat(src, "    println(\"flt={fu},{fi}\")\n")
+    src = bytes.strConcat(src, "}\n")
+
+    srcPath := os.joinPath(os.tempDir(), bytes.strConcat("sibe_int128_", bytes.strConcat(tag, ".sib")))
+    exePath := os.joinPath(os.tempDir(), bytes.strConcat("sibe_int128_", bytes.strConcat(tag, os.exeExt())))
+    assert(io.writeFile(srcPath, src), "failed to write int128 probe")
+
+    cfg := driver.newBuildConfig(a)
+    cfg.inputFile = srcPath
+    cfg.outputFile = exePath
+    cfg.optLevel = optLevel
+    cfg.forceRebuild = true
+    cfg.quiet = true
+    buildErr := driver.runBuild(a, cfg)
+    assertEq(buildErr, "")
+
+    // Main run: d_u = (1 << 65) + 3, neg1 = -1 (via d64=0 in min_div_n1 line below).
+    runArgs := list.newStrList()
+    runArgs.push("main")
+    runArgs.push("3")
+    runArgs.push("65")
+    // Separate probe with d64=0 for min_div_n1? Here neg1 = -(3)-1 = -4, checked below via exact math.
+    res := os.exec(exePath, runArgs)
+    assertEq(res.exitCode, i32(0))
+    assert(bytes.strContains(res.stdout, "umx=340282366920938463463374607431768211455"), "umx mismatch")
+    assert(bytes.strContains(res.stdout, "imx=170141183460469231731687303715884105727"), "imx mismatch")
+    assert(bytes.strContains(res.stdout, "imn=-170141183460469231731687303715884105728"), "imn mismatch")
+    assert(bytes.strContains(res.stdout, "qu=9223372036854775807"), "qu mismatch")
+    assert(bytes.strContains(res.stdout, "ru=9223372036854775810"), "ru mismatch")
+    assert(bytes.strContains(res.stdout, "mdn=42535295865117307932921825928971026432"), "mdn mismatch")
+    assert(bytes.strContains(res.stdout, "mrn=0"), "mrn mismatch")
+    assert(bytes.strContains(res.stdout, "pp=32,12249"), "pp mismatch")
+    assert(bytes.strContains(res.stdout, "pn=-32,12249"), "pn mismatch")
+    assert(bytes.strContains(res.stdout, "np=-32,-12249"), "np mismatch")
+    assert(bytes.strContains(res.stdout, "nn=32,-12249"), "nn mismatch")
+    assert(bytes.strContains(res.stdout, "flt=123456789"), "fu mismatch")
+    assert(bytes.strContains(res.stdout, "-987654321"), "fi mismatch")
+
+    // div-by-zero (u128)
+    dzArgs := list.newStrList()
+    dzArgs.push("divzero")
+    dzArgs.push("0")
+    dzArgs.push("65")
+    dzRes := os.exec(exePath, dzArgs)
+    assertEq(dzRes.exitCode, i32(1))
+    assert(bytes.strContains(dzRes.stderr, "panic: division by zero"), "expected divzero panic")
+
+    // rem-by-zero (i128)
+    rzArgs := list.newStrList()
+    rzArgs.push("remzero")
+    rzArgs.push("0")
+    rzArgs.push("65")
+    rzRes := os.exec(exePath, rzArgs)
+    assertEq(rzRes.exitCode, i32(1))
+    assert(bytes.strContains(rzRes.stderr, "panic: division by zero"), "expected remzero panic")
+
+    _ := os.removeFile(exePath)
+    _ := os.removeFile(srcPath)
+}
+
+@test
+func test_int128_runtime_div_rem_mul_float_o0_and_o3() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    runInt128Probe(a, "O0", 0)
+    runInt128Probe(a, "O3", 3)
+    a.destroy()
+}
+
+@test
+func test_int128_min_div_rem_neg_one_defined() {
+    let umx: u128 = u128(0) - u128(1)
+    let imx: i128 = i128(umx >> 1)
+    let imn: i128 = i128(0) - imx - i128(1)
+    let n1: i128 = i128(-1)
+    assertEq(imn / n1, imn)
+    assertEq(imn % n1, i128(0))
+}

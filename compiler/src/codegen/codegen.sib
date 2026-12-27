@@ -1207,11 +1207,39 @@ pub {
             return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
         }
         if ie.op == "/" {
+            if !isFloat && opType == "i128" {
+                fnName := if isSigned : "@__sibe_sdiv128" ? "@__sibe_udiv128"
+                cb := arena_list.newArenaBuf(cg.arena, 96)
+                cb.appendStr(res)
+                cb.appendStr(" = call i128 ")
+                cb.appendStr(fnName)
+                cb.appendStr("(i128 ")
+                cb.appendStr(left.reg)
+                cb.appendStr(", i128 ")
+                cb.appendStr(right.reg)
+                cb.push(')')
+                cg.pushInstr(cg.curBB(), cb.toString())
+                return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
+            }
             op := if isFloat : "fdiv" ? if isSigned : "sdiv" ? "udiv"
             cg.emitTypedOp(cg.curBB(), res, op, opType, left.reg, right.reg)
             return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
         }
         if ie.op == "%" {
+            if opType == "i128" {
+                fnName := if isSigned : "@__sibe_srem128" ? "@__sibe_urem128"
+                cb := arena_list.newArenaBuf(cg.arena, 96)
+                cb.appendStr(res)
+                cb.appendStr(" = call i128 ")
+                cb.appendStr(fnName)
+                cb.appendStr("(i128 ")
+                cb.appendStr(left.reg)
+                cb.appendStr(", i128 ")
+                cb.appendStr(right.reg)
+                cb.push(')')
+                cg.pushInstr(cg.curBB(), cb.toString())
+                return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
+            }
             op := if isSigned : "srem" ? "urem"
             cg.emitTypedOp(cg.curBB(), res, op, opType, left.reg, right.reg)
             return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
