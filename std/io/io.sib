@@ -425,12 +425,17 @@ pub {
         writeStdoutBytes(&frame)
     }
 
+    func maxFileReadBytes() usize {
+        if sizeof(usize) <= 4 : usize(1073741824) ? usize(4611686018427387904)
+    }
+
     func readBytes(path: string) IoBytesResult {
         fd := __sys_open(path, O_RDONLY, 0)
         if fd < 0 {
             return IoBytesResult{ok: false, errCode: i32(0 - fd), data: emptyIoBytes()}
         }
 
+        limit := maxFileReadBytes()
         fsize := __sys_fsize(fd)
         let buf: bytes.Bytes = if fsize > 0 && usize(fsize) < MAX_STREAM_READ : bytes.withCap(usize(fsize) + 1) ? bytes.withCap(4096)
 
@@ -448,7 +453,7 @@ pub {
             if n == 0 {
                 break
             }
-            if usize(n) > MAX_STREAM_READ || buf.len() > MAX_STREAM_READ - usize(n) {
+            if usize(n) > limit || buf.len() > limit - usize(n) {
                 __sys_close(fd)
                 return IoBytesResult{ok: false, errCode: ERR_NOMEM, data: emptyIoBytes()}
             }
