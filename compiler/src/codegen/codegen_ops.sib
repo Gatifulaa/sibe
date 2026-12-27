@@ -609,7 +609,7 @@ pub {
         }
     }
 
-    func resolveFormatParts(cg: *codegen_types.CodeGen, planNode: *u8, rawArgs: *arena_list.ArenaList) *arena_list.ArenaList {
+    func resolveFormatParts(cg: *codegen_types.CodeGen, planNode: *u8, rawArgs: *ast.ExprIdList) *arena_list.ArenaList {
         p1 := cg.formatPlans.get(planNode)
         if p1 != null {
             fp := p1 as *null_own.FormatPlan
@@ -621,8 +621,8 @@ pub {
             return fp.parts
         }
         out := arena_list.newArenaList(cg.arena, 8)
-        if rawArgs.len() == 0 { return out }
-        a0 := rawArgs.get(0) as *ast.ExprNode
+        if ast.exprIdListLen(rawArgs) == 0 { return out }
+        a0 := ast.getExprFromArenas(cg.astArenas, ast.getExprId(rawArgs, 0))
         if a0.kind != ast.EXPR_STRING { return out }
         tmpl := a0.text
         tlen := bytes.strLen(tmpl)
@@ -746,14 +746,14 @@ pub {
         val
     }
 
-    func resolveEnumTypeFromExpr(cg: *codegen_types.CodeGen, objOpt: ?*ast.ExprNode) *types.Type {
-        if objOpt == null { return tyUnknown(cg.arena) }
-        let o: *ast.ExprNode = objOpt
+    func resolveEnumTypeFromExpr(cg: *codegen_types.CodeGen, objId: ast.ExprId) *types.Type {
+        if ast.isNoExpr(objId) { return tyUnknown(cg.arena) }
+        let o: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, objId)
         if o.kind == ast.EXPR_IDENT {
             return types.makeCompositeType(cg.arena, types.KIND_ENUM, o.text, cg.packageName, null, 0)
         }
-        if o.kind == ast.EXPR_FIELD && o.left != null {
-            let p: *ast.ExprNode = o.left
+        if o.kind == ast.EXPR_FIELD && !ast.isNoExpr(o.left) {
+            let p: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, o.left)
             if p.kind == ast.EXPR_IDENT {
                 return types.makeCompositeType(cg.arena, types.KIND_ENUM, o.text, p.text, null, 0)
             }
@@ -869,10 +869,10 @@ pub {
         types.makeFuncType(cg.arena, ptypes, ret)
     }
 
-    func inferSibeType(cg: *codegen_types.CodeGen, exprOpt: ?*ast.ExprNode) *types.Type {
-        if exprOpt == null { return tyI32(cg.arena) }
-        let e: *ast.ExprNode = exprOpt
-        ntPtr := cg.nodeTypes.get(e as *u8)
+    func inferSibeType(cg: *codegen_types.CodeGen, exprId: ast.ExprId) *types.Type {
+        if ast.isNoExpr(exprId) { return tyI32(cg.arena) }
+        let e: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, exprId)
+        ntPtr := ast.getExprType(cg.astArenas, exprId)
         if ntPtr != null {
             nt := ntPtr as *types.Type
             if nt.kind != types.KIND_UNKNOWN && !nt.untyped { return nt }
@@ -964,27 +964,27 @@ pub {
             return tyVoid(cg.arena)
         }
         if e.kind == ast.EXPR_ARRAY {
-            if e.items != null {
-                items := e.items as *arena_list.ArenaList
+            if e.exprItems != null {
+                items := e.exprItems as *ast.ExprIdList
                 let el: *types.Type = tyI32(cg.arena)
-                if items.len() > 0 {
-                    el = inferSibeType(cg, items.get(0) as *ast.ExprNode)
+                if ast.exprIdListLen(items) > 0 {
+                    el = inferSibeType(cg, ast.getExprId(items, 0))
                 }
-                return types.makeArrayType(cg.arena, el, i64(items.len()))
+                return types.makeArrayType(cg.arena, el, i64(ast.exprIdListLen(items)))
             }
             return types.makeArrayType(cg.arena, tyI32(cg.arena), 0)
         }
         if e.kind == ast.EXPR_STRUCT_LIT {
-            if e.left != null {
-                let obj: *ast.ExprNode = e.left
+            if !ast.isNoExpr(e.left) {
+                let obj: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, e.left)
                 if obj.kind == ast.EXPR_IDENT {
                     if cg.lookupEnum(cg.packageName, obj.text) != null {
                         return types.makeCompositeType(cg.arena, types.KIND_ENUM, obj.text, cg.packageName, null, 0)
                     }
                     return types.makeCompositeType(cg.arena, types.KIND_STRUCT, e.text, obj.text, null, 0)
                 }
-                if obj.kind == ast.EXPR_FIELD && obj.left != null {
-                    let pObj: *ast.ExprNode = obj.left
+                if obj.kind == ast.EXPR_FIELD && !ast.isNoExpr(obj.left) {
+                    let pObj: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, obj.left)
                     if pObj.kind == ast.EXPR_IDENT {
                         return types.makeCompositeType(cg.arena, types.KIND_ENUM, obj.text, pObj.text, null, 0)
                     }
@@ -1006,8 +1006,8 @@ pub {
             }
             return tyI32(cg.arena)
         }
-        if e.kind == ast.EXPR_FIELD && e.left != null {
-            let obj: *ast.ExprNode = e.left
+        if e.kind == ast.EXPR_FIELD && !ast.isNoExpr(e.left) {
+            let obj: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, e.left)
             if obj.kind == ast.EXPR_IDENT {
                 let isLocal: bool = false
                 if cg.currentFunc != null {
@@ -1040,15 +1040,15 @@ pub {
                     }
                 }
             }
-            if obj.kind == ast.EXPR_FIELD && obj.left != null {
-                let pObj: *ast.ExprNode = obj.left
+            if obj.kind == ast.EXPR_FIELD && !ast.isNoExpr(obj.left) {
+                let pObj: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, obj.left)
                 if pObj.kind == ast.EXPR_IDENT {
                     if cg.lookupEnum(pObj.text, obj.text) != null {
                         return types.makeCompositeType(cg.arena, types.KIND_ENUM, obj.text, pObj.text, null, 0)
                     }
                 }
             }
-            objOpt := types.unwrapOptional(inferSibeType(cg, obj))
+            objOpt := types.unwrapOptional(inferSibeType(cg, e.left))
             if objOpt != null {
                 let os: *types.Type = objOpt
                 if os.kind == types.KIND_POINTER && os.elem != null {
@@ -1073,8 +1073,8 @@ pub {
             }
             return tyI32(cg.arena)
         }
-        if e.kind == ast.EXPR_CALL && e.left != null {
-            let fnE: *ast.ExprNode = e.left
+        if e.kind == ast.EXPR_CALL && !ast.isNoExpr(e.left) {
+            let fnE: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, e.left)
             if fnE.kind == ast.EXPR_IDENT {
                 nm := fnE.text
                 if nm == "print" || nm == "println" || nm == "eprint" || nm == "eprintln" {
@@ -1082,10 +1082,10 @@ pub {
                 }
                 if nm == "format" { return tyString(cg.arena) }
                 if nm == "box" {
-                    if e.items != null {
-                        args := e.items as *arena_list.ArenaList
-                        if args.len() > 0 {
-                            return types.makePtrType(cg.arena, inferSibeType(cg, args.get(0) as *ast.ExprNode))
+                    if e.exprItems != null {
+                        args := e.exprItems as *ast.ExprIdList
+                        if ast.exprIdListLen(args) > 0 {
+                            return types.makePtrType(cg.arena, inferSibeType(cg, ast.getExprId(args, 0)))
                         }
                     }
                     return ptrU8Type(cg.arena)
@@ -1109,8 +1109,8 @@ pub {
                     return cg.resolveSibeType(fn.retTy)
                 }
             }
-            if fnE.kind == ast.EXPR_FIELD && fnE.left != null {
-                let obj: *ast.ExprNode = fnE.left
+            if fnE.kind == ast.EXPR_FIELD && !ast.isNoExpr(fnE.left) {
+                let obj: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, fnE.left)
                 if obj.kind == ast.EXPR_IDENT {
                     pOpt := cg.importedPkgs.get(obj.text)
                     if pOpt != null {
@@ -1132,8 +1132,8 @@ pub {
                         return types.makeCompositeType(cg.arena, types.KIND_ENUM, obj.text, cg.packageName, null, 0)
                     }
                 }
-                if obj.kind == ast.EXPR_FIELD && obj.left != null {
-                    let pObj: *ast.ExprNode = obj.left
+                if obj.kind == ast.EXPR_FIELD && !ast.isNoExpr(obj.left) {
+                    let pObj: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, obj.left)
                     if pObj.kind == ast.EXPR_IDENT {
                         if cg.lookupEnum(pObj.text, obj.text) != null {
                             return types.makeCompositeType(cg.arena, types.KIND_ENUM, obj.text, pObj.text, null, 0)
@@ -1146,7 +1146,7 @@ pub {
                         }
                     }
                 }
-                objOpt := types.unwrapOptional(inferSibeType(cg, obj))
+                objOpt := types.unwrapOptional(inferSibeType(cg, fnE.left))
                 if objOpt != null {
                     let os: *types.Type = objOpt
                     if os.kind == types.KIND_POINTER && os.elem != null {
@@ -1168,7 +1168,7 @@ pub {
                 nt := ntPtr as *types.Type
                 if nt.kind != types.KIND_UNKNOWN { return nt }
             }
-            calSibe := inferSibeType(cg, fnE)
+            calSibe := inferSibeType(cg, e.left)
             if calSibe.kind == types.KIND_FUNC && calSibe.elem != null {
                 return calSibe.elem as *types.Type
             }
@@ -1176,8 +1176,9 @@ pub {
         tyI32(cg.arena)
     }
 
-    func inferRangeElemType(cg: *codegen_types.CodeGen, re: *ast.ExprNode) *types.Type {
-        ntPtr := cg.nodeTypes.get(re as *u8)
+    func inferRangeElemType(cg: *codegen_types.CodeGen, reId: ast.ExprId) *types.Type {
+        re := ast.getExprFromArenas(cg.astArenas, reId)
+        ntPtr := ast.getExprType(cg.astArenas, reId)
         if ntPtr != null {
             nt := ntPtr as *types.Type
             if nt.kind == types.KIND_RANGE && nt.elem != null {
@@ -1202,10 +1203,10 @@ pub {
                 nt := ntPtr as *types.Type
                 if nt.kind != types.KIND_UNKNOWN {
                     sibeTy = nt
-                } else if st.expr != null {
+                } else if !ast.isNoExpr(st.expr) {
                     sibeTy = inferSibeType(cg, st.expr)
                 }
-            } else if st.expr != null {
+            } else if !ast.isNoExpr(st.expr) {
                 sibeTy = inferSibeType(cg, st.expr)
             }
         }
@@ -1220,8 +1221,8 @@ pub {
         cg.globalVars.set(mangled, gv as *u8)
 
         let initVal: string = cg.zeroValue(llvmTy)
-        if st.expr != null {
-            let ex: *ast.ExprNode = st.expr
+        if !ast.isNoExpr(st.expr) {
+            let ex: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, st.expr)
             if ex.kind == ast.EXPR_INT {
                 initVal = codegen_types.formatIRInt(cg.arena, ex.text, false, sibeTy)
             } else if ex.kind == ast.EXPR_CHAR {
@@ -1233,8 +1234,8 @@ pub {
                 initVal = codegen_types.parseFloatHex(cg.arena, ex.text, false, sibeTy.bits == 32)
             } else if ex.kind == ast.EXPR_BOOL {
                 initVal = if ex.text == "true" : "1" ? "0"
-            } else if ex.kind == ast.EXPR_PREFIX && ex.op == "-" && ex.right != null {
-                let sub: *ast.ExprNode = ex.right
+            } else if ex.kind == ast.EXPR_PREFIX && ex.op == "-" && !ast.isNoExpr(ex.right) {
+                let sub: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, ex.right)
                 if sub.kind == ast.EXPR_INT {
                     initVal = codegen_types.formatIRInt(cg.arena, sub.text, true, sibeTy)
                 } else if sub.kind == ast.EXPR_FLOAT {

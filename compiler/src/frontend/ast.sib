@@ -66,11 +66,12 @@ pub {
         pub argName: string,
         pub line: usize,
         pub col: usize,
-        pub left: ?*ExprNode,
-        pub right: ?*ExprNode,
-        pub cond: ?*ExprNode,
+        pub left: ExprId,
+        pub right: ExprId,
+        pub cond: ExprId,
         pub ty: TypeId,
         pub items: ?*arena_list.ArenaList,
+        pub exprItems: ?*ExprIdList,
         pub fnDecl: ?*FuncDecl,
         pub captures: ?*arena_list.ArenaList,
         pub isOuterParen: bool,
@@ -81,7 +82,7 @@ pub {
 
     struct FieldInitNode {
         pub name: string,
-        pub val: ?*ExprNode,
+        pub val: ExprId,
         pub line: usize,
         pub col: usize
     }
@@ -92,7 +93,7 @@ pub {
         pub variantName: string,
         pub binds: *arena_list.ArenaList,
         pub fieldBinds: *arena_list.ArenaList,
-        pub patLit: ?*ExprNode,
+        pub patLit: ExprId,
         pub body: StmtId,
         pub line: usize,
         pub col: usize
@@ -107,9 +108,9 @@ pub {
         pub isUnsafe: bool,
         pub hasSemi: bool,
         pub ty: TypeId,
-        pub target: ?*ExprNode,
-        pub expr: ?*ExprNode,
-        pub cond: ?*ExprNode,
+        pub target: ExprId,
+        pub expr: ExprId,
+        pub cond: ExprId,
         pub body: StmtId,
         pub elseBody: StmtId,
         pub stmts: ?*StmtIdList,
@@ -136,7 +137,7 @@ pub {
         pub name: string,
         pub ty: TypeId,
         pub isOwned: bool,
-        pub defaultVal: ?*ExprNode,
+        pub defaultVal: ExprId,
         pub line: usize,
         pub col: usize
     }
@@ -264,6 +265,7 @@ pub {
         pub arena: *mem.Arena,
         pub arenaId: u32,
         pub exprs: *arena_list.ArenaList,
+        pub exprTypes: *arena_list.ArenaList,
         pub stmts: *arena_list.ArenaList,
         pub types: *arena_list.ArenaList
     }
@@ -273,16 +275,70 @@ pub {
         aa.arena = a
         aa.arenaId = id
         aa.exprs = arena_list.newArenaList(a, 32)
+        aa.exprTypes = arena_list.newArenaList(a, 32)
         aa.stmts = arena_list.newArenaList(a, 32)
         aa.types = arena_list.newArenaList(a, 16)
         // Reserve index 0 as sentinel ("no node")
         aa.exprs.push(null as *u8)
+        aa.exprTypes.push(null as *u8)
         aa.stmts.push(null as *u8)
         aa.types.push(null as *u8)
         aa
     }
 
     func noExpr(arenaId: u32) ExprId { ExprId { idx: NO_EXPR, arenaId: arenaId } }
+    func isNoExpr(id: ExprId) bool { id.idx == NO_EXPR }
+
+    struct ExprIdList {
+        pub arena: *mem.Arena,
+        pub data: *ExprId,
+        pub count: usize,
+        pub cap: usize
+    }
+
+    func newExprIdList(a: *mem.Arena, initialCap: usize) *ExprIdList {
+        let c: usize = if initialCap > 0 : initialCap ? 4
+        el := arena_list.arenaAllocZeroed(a, sizeof(ExprIdList)) as *ExprIdList
+        el.arena = a
+        el.cap = c
+        el.count = 0
+        el.data = arena_list.arenaAllocZeroed(a, c * sizeof(ExprId)) as *ExprId
+        el
+    }
+
+    func pushExprId(el: *ExprIdList, id: ExprId) {
+        if el.count >= el.cap {
+            let nCap: usize = if el.cap > 0 : el.cap * 2 ? 4
+            nd := arena_list.arenaAllocZeroed(el.arena, nCap * sizeof(ExprId)) as *ExprId
+            let i: usize = 0
+            while i < el.count {
+                nd[i] = el.data[i]
+                i = i + 1
+            }
+            el.data = nd
+            el.cap = nCap
+        }
+        el.data[el.count] = id
+        el.count = el.count + 1
+    }
+
+    func getExprId(el: *ExprIdList, i: usize) ExprId {
+        if i >= el.count {
+            panic("ExprIdList: index out of bounds")
+        }
+        el.data[i]
+    }
+
+    func setExprId(el: *ExprIdList, i: usize, id: ExprId) {
+        if i >= el.count {
+            panic("ExprIdList: index out of bounds")
+        }
+        el.data[i] = id
+    }
+
+    func exprIdListLen(el: *ExprIdList) usize {
+        el.count
+    }
     func noStmt(arenaId: u32) StmtId { StmtId { idx: NO_STMT, arenaId: arenaId } }
     func isNoStmt(id: StmtId) bool { id.idx == NO_STMT }
 
@@ -420,9 +476,50 @@ pub {
         getStmt(aa, id)
     }
 
+    func getExprFromArenas(arenas: *arena_list.ArenaList, id: ExprId) *ExprNode {
+        if id.idx == NO_EXPR {
+            panic("ExprId is NO_EXPR sentinel")
+        }
+        aaOpt := lookupAstArena(arenas, id.arenaId)
+        if aaOpt == null {
+            panic("NodeId belongs to another AstArena")
+        }
+        let aa: *AstArena = aaOpt
+        getExpr(aa, id)
+    }
+
+    func setExprType(arenas: *arena_list.ArenaList, id: ExprId, ty: ?*u8) {
+        if id.idx == NO_EXPR {
+            panic("ExprId is NO_EXPR sentinel")
+        }
+        aaOpt := lookupAstArena(arenas, id.arenaId)
+        if aaOpt == null {
+            panic("NodeId belongs to another AstArena")
+        }
+        let aa: *AstArena = aaOpt
+        idx := usize(id.idx)
+        while aa.exprTypes.len() <= idx {
+            aa.exprTypes.push(null as *u8)
+        }
+        aa.exprTypes.set(idx, ty as *u8)
+    }
+
+    func getExprType(arenas: *arena_list.ArenaList, id: ExprId) ?*u8 {
+        if id.idx == NO_EXPR { return null }
+        aaOpt := lookupAstArena(arenas, id.arenaId)
+        if aaOpt == null {
+            panic("NodeId belongs to another AstArena")
+        }
+        let aa: *AstArena = aaOpt
+        idx := usize(id.idx)
+        if idx >= aa.exprTypes.len() { return null }
+        aa.exprTypes.get(idx)
+    }
+
     func pushExpr(aa: *AstArena, n: *ExprNode) ExprId {
         idx := u32(aa.exprs.len())
         aa.exprs.push(n as *u8)
+        aa.exprTypes.push(null as *u8)
         ExprId { idx: idx, arenaId: aa.arenaId }
     }
 
@@ -439,10 +536,13 @@ pub {
     }
 
     func getExpr(aa: *AstArena, id: ExprId) *ExprNode {
+        if id.idx == NO_EXPR {
+            panic("ExprId is NO_EXPR sentinel")
+        }
         if id.arenaId != aa.arenaId {
             panic("NodeId belongs to another AstArena")
         }
-        if id.idx == NO_EXPR || usize(id.idx) >= aa.exprs.len() {
+        if usize(id.idx) >= aa.exprs.len() {
             panic("ExprId out of bounds or sentinel")
         }
         aa.exprs.get(usize(id.idx)) as *ExprNode
