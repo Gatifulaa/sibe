@@ -30,7 +30,14 @@ func test_frontend_diag_snippet_formatting() {
     out := diag.formatError(a, "sample.sib", "E0109", "resolution", 2, 5, src, "undefined function", "not found", "define bad_call")
     assert(bytes.strContains(out, "sample.sib:2:5: error[E0109] (resolution): undefined function"), "header mismatch")
     assert(bytes.strContains(out, "bad_call()"), "source line snippet missing")
-    assert(bytes.strContains(out, "maybe try: define bad_call"), "help hint missing")
+    assert(bytes.strContains(out, "try: define bad_call"), "try hint missing")
+
+    ctx := diag.formatStyledErrorWithContext(a, "sample.sib", "E0620", "ownership", 3, 5, 2, 13, "value moved here", "func f() {\n    consume(buf)\n    buf.len()\n}\n", "cannot use 'buf' after passing ownership to 'consume'", "used after move", "consume(buf.copy())")
+    assert(bytes.strContains(ctx, "E0620"), "error code missing")
+    assert(bytes.strContains(ctx, "sample.sib:3:5"), "new '>' location marker missing")
+    assert(bytes.strContains(ctx, "^^^"), "primary caret underline missing")
+    assert(bytes.strContains(ctx, "~~~"), "secondary context tilde underline missing")
+    assert(bytes.strContains(ctx, "consume(buf.copy())"), "try suggestion missing")
     a.destroy()
 }
 
@@ -90,6 +97,37 @@ func test_diag_1_50_1000_errors_no_quadratic_hang() {
         i = i + 1
     }
     assert(time.nowMs() - t1000 < 2000, "1000 errs must finish in < 2000ms")
+
+    a.destroy()
+}
+
+@test
+func test_diag_multispan_exact_alignment_tabs_and_utf8() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // Multi-line gap with "..." and ascending line order (E0501)
+    src1 := "func add(a: i32, b: i32) i32 { a + b }\n\nfunc main() {\n    total := add(1)\n}\n"
+    sp1 := arena_list.newArenaList(a, 2)
+    sp1.push(diag.newDiagSpan(a, 4, 14, 6, true, "argument 'b' is missing") as *u8)
+    sp1.push(diag.newDiagSpan(a, 1, 18, 6, false, "'b' is declared here") as *u8)
+    out1 := diag.formatDiagMultiColor(a, "error", "main.sib", "E0501", 4, 14, src1, "cannot call 'add' without argument 'b'", sp1, "note: pass a value of type 'i32' for parameter 'b'", false)
+    exp1 := "error[E0501]: cannot call 'add' without argument 'b'\n  > main.sib:4:14\n   |\n 1 | func add(a: i32, b: i32) i32 { a + b }\n   |                  ~~~~~~ 'b' is declared here\n  ...\n 4 |     total := add(1)\n   |              ^^^^^^ argument 'b' is missing\n  note: pass a value of type 'i32' for parameter 'b'"
+    assertEq(out1, exp1)
+
+    // Same-line ~~~ and ^^^ with tab and UTF-8 accent ("olá" is 5 display cols, 6 UTF-8 bytes)
+    src2 := "func main() {\n\tlet x: i32 = \"olá\"\n}\n"
+    sp2 := arena_list.newArenaList(a, 2)
+    sp2.push(diag.newDiagSpan(a, 2, 9, 3, false, "") as *u8)
+    sp2.push(diag.newDiagSpan(a, 2, 15, 6, true, "this value is a 'string'") as *u8)
+    out2 := diag.formatDiagMultiColor(a, "error", "main.sib", "E0202", 2, 15, src2, "cannot assign a value of type 'string' to 'x' of type 'i32'", sp2, "note: use a value of type 'i32' or change the type of 'x'", false)
+    exp2 := "error[E0202]: cannot assign a value of type 'string' to 'x' of type 'i32'\n  > main.sib:2:15\n   |\n 2 | \tlet x: i32 = \"olá\"\n   | \t       ~~~   ^^^^^ this value is a 'string'\n  note: use a value of type 'i32' or change the type of 'x'"
+    assertEq(out2, exp2)
+
+    // Full-line try: replacement for E0101
+    src3 := "func main() {\n    let x: [2]*i32 = [null, null]\n}\n"
+    fullTry := diag.replaceSpanInLine(a, src3, 2, 12, 7, "[*i32; 2]")
+    assertEq(fullTry, "let x: [*i32; 2] = [null, null]")
 
     a.destroy()
 }

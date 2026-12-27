@@ -4,6 +4,7 @@ import {
     support/arena_list
     frontend/lexer
     frontend/ast
+    frontend/diag
 }
 
 const PREC_LOWEST: i32 = 1
@@ -253,8 +254,10 @@ impl Parser {
                         elemTxt = elNode.name
                     }
                 }
-                msg := arena_list.arenaConcat(p.arena, "array size must come after the element type; try: [", arena_list.arenaConcat(p.arena, elemTxt, arena_list.arenaConcat(p.arena, "; ", arena_list.arenaConcat(p.arena, nTok.lexeme, "]"))))
-                p.addErr(tok, msg)
+                tryTy := arena_list.arenaConcat(p.arena, "[", arena_list.arenaConcat(p.arena, elemTxt, arena_list.arenaConcat(p.arena, "; ", arena_list.arenaConcat(p.arena, nTok.lexeme, "]"))))
+                rawArrLen := arena_list.arenaConcat(p.arena, "[", arena_list.arenaConcat(p.arena, nTok.lexeme, arena_list.arenaConcat(p.arena, "]", elemTxt)))
+                fullTry := diag.replaceSpanInLine(p.arena, p.prog.source, tok.line, tok.col, bytes.strLen(rawArrLen), tryTy)
+                p.addErrCodeHelp(tok, "E0101", "cannot place the array size before the element type", fullTry)
                 p.depth = p.depth - 1
                 tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode
                 tn.kind = ast.TY_ARRAY
@@ -1681,8 +1684,14 @@ impl Parser {
                 call.kind = ast.EXPR_CALL
                 call.left = left
                 call.items = args
-                call.line = opTok.line
-                call.col = opTok.col
+                if left != null {
+                    let lNode: *ast.ExprNode = left
+                    call.line = lNode.line
+                    call.col = lNode.col
+                } else {
+                    call.line = opTok.line
+                    call.col = opTok.col
+                }
                 left = call
                 continue
             }

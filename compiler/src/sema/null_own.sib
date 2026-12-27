@@ -48,7 +48,9 @@ pub {
         pub isBuiltin: bool,
         pub isRawPtr: bool,
         pub isVerifiedRef: bool,
-        pub scopeDepth: i32
+        pub scopeDepth: i32,
+        pub line: usize,
+        pub col: usize
     }
 
     struct Scope {

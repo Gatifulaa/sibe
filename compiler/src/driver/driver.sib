@@ -310,7 +310,11 @@ func printProgParseErrors(a: *mem.Arena, prog: *ast.Program) {
     while i < prog.errors.len() {
         pe := prog.errors.get(i) as *ast.ParseError
         code := if bytes.strLen(pe.code) > 0 : pe.code ? "E0101"
-        msg := diag.formatStyledError(a, pe.filename, code, "syntax", pe.line, pe.col, prog.source, pe.msg, pe.msg, pe.help)
+        let spanMsg: string = ""
+        if code == "E0101" && pe.msg == "cannot place the array size before the element type" {
+            spanMsg = "the size must come after the type"
+        }
+        msg := diag.formatStyledError(a, pe.filename, code, "syntax", pe.line, pe.col, prog.source, pe.msg, spanMsg, pe.help)
         io.writeStderr(msg)
         io.writeStderr("\n")
         i = i + 1

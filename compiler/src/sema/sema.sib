@@ -246,6 +246,171 @@ impl Analyzer {
         a.errors.push(formatted as *u8)
     }
 
+    func addDiagMulti(a: *Analyzer, line: usize, col: usize, code: string, msg: string, spans: *arena_list.ArenaList, help: string) {
+        formatted := diag.formatDiagMulti(a.arena, "error", a.filename, code, line, col, a.source, msg, spans, help)
+        a.errors.push(formatted as *u8)
+    }
+
+    func spanLenOfTokenAt(a: *Analyzer, line: usize, col: usize) usize {
+        slen := bytes.strLen(a.source)
+        if slen == 0 || line < 1 { return 1 }
+        srcPtr := __str_to_ptr(a.source)
+        let curLine: usize = 1
+        let pos: usize = 0
+        let ls: usize = 0
+        let found: bool = false
+        while pos <= slen {
+            if curLine == line { ls = pos
+                found = true
+                break }
+            if pos == slen { break }
+            if srcPtr[pos] == '\n' { curLine = curLine + 1 }
+            pos = pos + 1
+        }
+        if !found { return 1 }
+        let le: usize = ls
+        while le < slen && srcPtr[le] != '\n' { le = le + 1 }
+        if le > ls && srcPtr[le - 1] == '\r' { le = le - 1 }
+        rawLen := le - ls
+        let start: usize = if col >= 1 : col - 1 ? 0
+        if start >= rawLen { return 1 }
+        let end: usize = start
+        if srcPtr[ls + start] == '"' {
+            end = start + 1
+            while end < rawLen {
+                if srcPtr[ls + end] == '"' { end = end + 1
+                    break }
+                if srcPtr[ls + end] == '\\' && end + 1 < rawLen { end = end + 2 } else { end = end + 1 }
+            }
+            return end - start
+        }
+        while end < rawLen && srcPtr[ls + end] != ' ' && srcPtr[ls + end] != '\t' && srcPtr[ls + end] != ',' && srcPtr[ls + end] != ';' && srcPtr[ls + end] != '{' && srcPtr[ls + end] != '}' {
+            end = end + 1
+        }
+        if end > start : end - start ? 1
+    }
+
+    func callSpanLenAt(a: *Analyzer, line: usize, col: usize) usize {
+        slen := bytes.strLen(a.source)
+        if slen == 0 || line < 1 { return 1 }
+        srcPtr := __str_to_ptr(a.source)
+        let curLine: usize = 1
+        let pos: usize = 0
+        let ls: usize = 0
+        let found: bool = false
+        while pos <= slen {
+            if curLine == line { ls = pos
+                found = true
+                break }
+            if pos == slen { break }
+            if srcPtr[pos] == '\n' { curLine = curLine + 1 }
+            pos = pos + 1
+        }
+        if !found { return 1 }
+        let le: usize = ls
+        while le < slen && srcPtr[le] != '\n' { le = le + 1 }
+        if le > ls && srcPtr[le - 1] == '\r' { le = le - 1 }
+        rawLen := le - ls
+        let start: usize = if col >= 1 : col - 1 ? 0
+        if start >= rawLen { return 1 }
+        let end: usize = start
+        let depth: i32 = 0
+        let sawOpen: bool = false
+        while end < rawLen {
+            ch := srcPtr[ls + end]
+            if ch == '(' {
+                sawOpen = true
+                depth = depth + 1
+            } else if ch == ')' && sawOpen {
+                depth = depth - 1
+                end = end + 1
+                if depth == 0 { return end - start }
+                continue
+            } else if !sawOpen && (ch == ' ' || ch == '\t' || ch == ',' || ch == ';') {
+                break
+            }
+            end = end + 1
+        }
+        if end > start : end - start ? 1
+    }
+
+    func addDiagCtx(a: *Analyzer, line: usize, col: usize, ctxLine: usize, ctxCol: usize, ctxMsg: string, code: string, cat: string, msg: string, spanMsg: string, help: string) {
+        spans := arena_list.newArenaList(a.arena, 2)
+        spans.push(diag.newDiagSpan(a.arena, ctxLine, ctxCol, a.spanLenOfTokenAt(ctxLine, ctxCol), false, ctxMsg) as *u8)
+        spans.push(diag.newDiagSpan(a.arena, line, col, a.spanLenOfTokenAt(line, col), true, spanMsg) as *u8)
+        a.addDiagMulti(line, col, code, msg, spans, help)
+    }
+
+    func editDistLe2(a: *Analyzer, sa: string, sb: string) i32 {
+        la := bytes.strLen(sa)
+        lb := bytes.strLen(sb)
+        if la == 0 { return if lb <= 2 : i32(lb) ? 3 }
+        if lb == 0 { return if la <= 2 : i32(la) ? 3 }
+        let diff: i32 = if la > lb : i32(la - lb) ? i32(lb - la)
+        if diff > 2 { return 3 }
+        if la > 40 || lb > 40 { return 3 }
+        pa := __str_to_ptr(sa)
+        pb := __str_to_ptr(sb)
+        r0 := arena_list.arenaAllocZeroed(a.arena, 42 * sizeof(i32)) as *i32
+        r1 := arena_list.arenaAllocZeroed(a.arena, 42 * sizeof(i32)) as *i32
+        let j: usize = 0
+        while j <= lb {
+            r0[j] = i32(j)
+            j = j + 1
+        }
+        let i: usize = 1
+        while i <= la {
+            r1[0] = i32(i)
+            let rowMin: i32 = r1[0]
+            j = 1
+            while j <= lb {
+                let cost: i32 = if pa[i - 1] == pb[j - 1] : 0 ? 1
+                let del: i32 = r0[j] + 1
+                let ins: i32 = r1[j - 1] + 1
+                let sub: i32 = r0[j - 1] + cost
+                let best: i32 = del
+                if ins < best { best = ins }
+                if sub < best { best = sub }
+                r1[j] = best
+                if best < rowMin { rowMin = best }
+                j = j + 1
+            }
+            if rowMin > 2 { return 3 }
+            j = 0
+            while j <= lb {
+                r0[j] = r1[j]
+                j = j + 1
+            }
+            i = i + 1
+        }
+        r0[lb]
+    }
+
+    func findSimilarName(a: *Analyzer, target: string) ?string {
+        if bytes.strLen(target) < 2 { return null }
+        let bestDist: i32 = 3
+        let bestName: string = ""
+        let scOpt: ?*null_own.Scope = a.scope
+        while scOpt != null {
+            let sc: *null_own.Scope = scOpt
+            let ki: usize = 0
+            while ki < sc.symbols.keys.len() {
+                cand := __ptr_to_str(sc.symbols.keys.get(ki))
+                if cand != target && bytes.strLen(cand) >= 2 {
+                    d := a.editDistLe2(target, cand)
+                    if d < bestDist {
+                        bestDist = d
+                        bestName = cand
+                    }
+                }
+                ki = ki + 1
+            }
+            scOpt = sc.parent
+        }
+        if bestDist <= 2 { return bestName }
+        null
+    }
+
     func addWarn(a: *Analyzer, line: usize, col: usize, code: string, cat: string, msg: string, spanMsg: string, help: string) {
         formatted := diag.formatStyledWarning(a.arena, a.filename, code, cat, line, col, a.source, msg, spanMsg, help)
         a.warnings.push(formatted as *u8)
@@ -1498,7 +1663,15 @@ impl Analyzer {
             if a.importedPkgs.has(id.text) {
                 return types.makeCompositeType(a.arena, types.KIND_PACKAGE, id.text, id.text, null, 0)
             }
-            a.addDiag(id.line, id.col, "E0107", "resolution", arena_list.arenaConcat(a.arena, "undefined variable ", id.text), "not declared in scope", "")
+            simOpt := a.findSimilarName(id.text)
+            let helpMsg: string = ""
+            if simOpt != null {
+                let sug: string = simOpt
+                helpMsg = diag.replaceSpanInLine(a.arena, a.source, id.line, id.col, bytes.strLen(id.text), sug)
+            } else {
+                helpMsg = arena_list.arenaConcat(a.arena, "note: declare '", arena_list.arenaConcat(a.arena, id.text, "' before using it or check the spelling"))
+            }
+            a.addDiag(id.line, id.col, "E0107", "resolution", arena_list.arenaConcat(a.arena, "undefined variable '", arena_list.arenaConcat(a.arena, id.text, "'")), "not declared in scope", helpMsg)
             return a.unknownType()
         }
         let sym: *null_own.Symbol = symOpt
@@ -1585,7 +1758,7 @@ impl Analyzer {
             }
             if rt.kind == types.KIND_UNKNOWN { return a.unknownType() }
             if rt.kind == types.KIND_OPTIONAL || rt.kind == types.KIND_NULL {
-                a.addDiag(pe.line, pe.col, "E0301", "null-safety", "cannot dereference nullable value without null check", "may be null", "check != null first")
+                a.addDiag(pe.line, pe.col, "E0301", "null-safety", "cannot dereference nullable value without a null check", "this value may be null", "note: check whether the value is null before dereferencing it (for example: 'if value != null { ... }')")
                 return a.unknownType()
             }
             if rt.kind != types.KIND_POINTER {
@@ -1958,7 +2131,7 @@ impl Analyzer {
         }
 
         if fn.isUnsafe && a.unsafeDepth == 0 {
-            a.addDiag(call.line, call.col, "E0625", "unsafe", arena_list.arenaConcat(a.arena, "cannot call unsafe function '", arena_list.arenaConcat(a.arena, fn.name, "' outside an 'unsafe' block")), "unsafe call requires explicit opt-in", arena_list.arenaConcat(a.arena, "unsafe ", arena_list.arenaConcat(a.arena, fn.name, "(...)")))
+            a.addDiag(call.line, call.col, "E0625", "unsafe", arena_list.arenaConcat(a.arena, "cannot call unsafe function '", arena_list.arenaConcat(a.arena, fn.name, "' outside an 'unsafe' block")), "unsafe calls require explicit opt-in", arena_list.arenaConcat(a.arena, "unsafe _ := ", arena_list.arenaConcat(a.arena, fn.name, "()")))
         }
         if hasReorderErr && !sawNamed && args.len() > expectedCount {
             let ri: usize = 0
@@ -1998,7 +2171,14 @@ impl Analyzer {
                         _ := a.analyzeExpr(defEx, moveArg)
                         slotExprs.set(si, defEx as *u8)
                     } else {
-                        a.addDiag(call.line, call.col, "E0501", "call", arena_list.arenaConcat(a.arena, "missing required argument for ", fn.name), "missing argument", "")
+                        spans := arena_list.newArenaList(a.arena, 2)
+                        let paramLen: usize = bytes.strLen(pd.name) + 2 + bytes.strLen(types.typeString(a.arena, pt))
+                        spans.push(diag.newDiagSpan(a.arena, pd.line, pd.col, paramLen, false, arena_list.arenaConcat(a.arena, "'", arena_list.arenaConcat(a.arena, pd.name, "' is declared here"))) as *u8)
+                        spans.push(diag.newDiagSpan(a.arena, call.line, call.col, a.callSpanLenAt(call.line, call.col), true, arena_list.arenaConcat(a.arena, "argument '", arena_list.arenaConcat(a.arena, pd.name, "' is missing"))) as *u8)
+                        title := arena_list.arenaConcat(a.arena, "cannot call '", arena_list.arenaConcat(a.arena, fn.name, arena_list.arenaConcat(a.arena, "' without argument '", arena_list.arenaConcat(a.arena, pd.name, "'"))))
+                        note := arena_list.arenaConcat(a.arena, "note: pass a value of type '", arena_list.arenaConcat(a.arena, types.typeString(a.arena, pt), "' for parameter '"))
+                        note = arena_list.arenaConcat(a.arena, note, arena_list.arenaConcat(a.arena, pd.name, "'"))
+                        a.addDiagMulti(call.line, call.col, "E0501", title, spans, note)
                         hasReorderErr = true
                     }
                 } else {
@@ -2458,7 +2638,7 @@ impl Analyzer {
         objType := a.analyzeExpr(obj, false)
         if objType.kind == types.KIND_UNKNOWN { return a.unknownType() }
         if objType.kind == types.KIND_OPTIONAL || objType.kind == types.KIND_NULL {
-            a.addDiag(fa.line, fa.col, "E0301", "null-safety", arena_list.arenaConcat(a.arena, "cannot access field on nullable value: ", fa.text), "may be null", "check != null first")
+            a.addDiag(fa.line, fa.col, "E0301", "null-safety", arena_list.arenaConcat(a.arena, "cannot access field '", arena_list.arenaConcat(a.arena, fa.text, "' on a nullable value")), "this value may be null", "note: check whether the value is null before accessing the field (for example: 'if value != null { ... }')")
             return a.unknownType()
         }
         let stType: *types.Type = objType
@@ -2815,9 +2995,19 @@ impl Analyzer {
         st := ast.getStmtFromArenas(a.astArenas, stId)
         a.warnSemi(st.hasSemi, st.semiLine, st.semiCol)
         isDiscard := st.name == "_"
-        if !isDiscard && a.scope.resolveInCurrent(st.name) != null {
-            a.addDiag(st.line, st.col, "E0106", "redeclaration", arena_list.arenaConcat(a.arena, "variable already declared: ", st.name), "already declared", "")
-            return
+        if !isDiscard {
+            prevOpt := a.scope.resolveInCurrent(st.name)
+            if prevOpt != null {
+                let prev: *null_own.Symbol = prevOpt
+                msg := arena_list.arenaConcat(a.arena, "cannot redeclare variable '", arena_list.arenaConcat(a.arena, st.name, "' in the same scope"))
+                note := "note: assign to the existing variable with '=' or choose a different name"
+                if prev.line >= 1 {
+                    a.addDiagCtx(st.line, st.col, prev.line, prev.col, "first declared here", "E0106", "redeclaration", msg, "name is already bound in this scope", note)
+                } else {
+                    a.addDiag(st.line, st.col, "E0106", "redeclaration", msg, "name is already bound in this scope", note)
+                }
+                return
+            }
         }
         if st.isPub && a.curFunc != null {
             a.addDiag(st.line, st.col, "E0701", "visibility", "'pub' cannot be used on local variable", "invalid visibility", "")
@@ -2857,7 +3047,20 @@ impl Analyzer {
                 } else if vt.kind == types.KIND_NULL && dt.kind != types.KIND_OPTIONAL {
                     a.addDiag(st.line, st.col, "E0303", "null-safety", arena_list.arenaConcat(a.arena, "cannot initialize non-optional with null: ", st.name), "use '?' optional type", "")
                 } else {
-                    a.addDiag(st.line, st.col, "E0202", "type", arena_list.arenaConcat(a.arena, "type mismatch in declaration of ", st.name), "type mismatch", "")
+                    dtStr := types.typeString(a.arena, dt)
+                    vtStr := types.typeString(a.arena, vt)
+                    msg := arena_list.arenaConcat(a.arena, "cannot assign a '", arena_list.arenaConcat(a.arena, vtStr, arena_list.arenaConcat(a.arena, "' value to '", arena_list.arenaConcat(a.arena, st.name, arena_list.arenaConcat(a.arena, "' of type '", arena_list.arenaConcat(a.arena, dtStr, "'"))))))
+                    note := arena_list.arenaConcat(a.arena, "note: use a value of type '", arena_list.arenaConcat(a.arena, dtStr, arena_list.arenaConcat(a.arena, "' or change the type of '", arena_list.arenaConcat(a.arena, st.name, "'"))))
+                    if !ast.isNoType(st.ty) && st.expr != null {
+                        tyNode := ast.getTypeFromArenas(a.astArenas, st.ty)
+                        exNode := st.expr as *ast.ExprNode
+                        spans := arena_list.newArenaList(a.arena, 2)
+                        spans.push(diag.newDiagSpan(a.arena, tyNode.line, tyNode.col, a.spanLenOfTokenAt(tyNode.line, tyNode.col), false, "") as *u8)
+                        spans.push(diag.newDiagSpan(a.arena, exNode.line, exNode.col, a.spanLenOfTokenAt(exNode.line, exNode.col), true, arena_list.arenaConcat(a.arena, "this value is a '", arena_list.arenaConcat(a.arena, vtStr, "'"))) as *u8)
+                        a.addDiagMulti(exNode.line, exNode.col, "E0202", msg, spans, note)
+                    } else {
+                        a.addDiag(st.line, st.col, "E0202", "type", msg, "incompatible value type", note)
+                    }
                 }
             } else if st.expr != null && (vt.untyped || vt.kind == types.KIND_ARRAY) {
                 if dt.kind == types.KIND_ARRAY || dt.kind == types.KIND_INT || dt.kind == types.KIND_FLOAT {
@@ -2885,8 +3088,14 @@ impl Analyzer {
                     a.pendingErrSym = null
                     a.pendingErrType = vt.elem
                     a.pendingErrRawType = vt
-                    a.pendingErrLine = st.line
-                    a.pendingErrCol = st.col
+                    if st.expr != null {
+                        let ex: *ast.ExprNode = st.expr
+                        a.pendingErrLine = ex.line
+                        a.pendingErrCol = ex.col
+                    } else {
+                        a.pendingErrLine = st.line
+                        a.pendingErrCol = st.col
+                    }
                     a.pendingErrIsDiscard = true
                     a.pendingErrStmt = stId
                 }
@@ -2904,6 +3113,8 @@ impl Analyzer {
         sym.pkg = a.pkgName
         sym.isMut = st.isMut
         sym.isExported = st.isPub
+        sym.line = st.line
+        sym.col = st.col
         a.scope.define(st.name, sym)
         a.nodeTypes.set(st as *u8, finalT as *u8)
 
@@ -2960,8 +3171,14 @@ impl Analyzer {
                 a.pendingErrSym = sym
                 a.pendingErrType = vt.elem
                 a.pendingErrRawType = vt
-                a.pendingErrLine = st.line
-                a.pendingErrCol = st.col
+                if st.expr != null {
+                    let ex: *ast.ExprNode = st.expr
+                    a.pendingErrLine = ex.line
+                    a.pendingErrCol = ex.col
+                } else {
+                    a.pendingErrLine = st.line
+                    a.pendingErrCol = st.col
+                }
                 a.pendingErrIsDiscard = false
                 a.pendingErrStmt = stId
             }
@@ -2983,7 +3200,13 @@ impl Analyzer {
             }
             let sym: *null_own.Symbol = sOpt
             if !sym.isMut {
-                a.addDiag(st.line, st.col, "E0204", "mutability", arena_list.arenaConcat(a.arena, "cannot assign to constant ", sym.name), "immutable", "")
+                msg := arena_list.arenaConcat(a.arena, "cannot assign to constant '", arena_list.arenaConcat(a.arena, sym.name, "'"))
+                note := arena_list.arenaConcat(a.arena, "note: declare '", arena_list.arenaConcat(a.arena, sym.name, "' with 'let' or ':=' if it needs to change"))
+                if sym.line >= 1 {
+                    a.addDiagCtx(st.line, st.col, sym.line, sym.col, "declared as constant here", "E0204", "mutability", msg, "cannot mutate an immutable binding", note)
+                } else {
+                    a.addDiag(st.line, st.col, "E0204", "mutability", msg, "cannot mutate an immutable binding", note)
+                }
             }
             vt := a.analyzeExpr(st.expr, true)
         if tgt.kind == ast.EXPR_FIELD && a.isVerifiedRefExpr(st.expr) {
@@ -3230,9 +3453,13 @@ impl Analyzer {
             return
         }
         if isDisc {
-            a.addDiag(pLine, pCol, "E0612", "error-safety", "cannot discard fallible result in a function that does not return '!T'", "unhandled error", "bind to a variable and check 'if x == error'")
+            spans := arena_list.newArenaList(a.arena, 1)
+            spans.push(diag.newDiagSpan(a.arena, pLine, pCol, a.callSpanLenAt(pLine, pCol), true, "error must be handled here") as *u8)
+            a.addDiagMulti(pLine, pCol, "E0612", "cannot discard a fallible result in a function that does not return '!T'", spans, "note: bind the result to a variable and handle it with 'if x == error { ... }'")
         } else {
-            a.addDiag(pLine, pCol, "E0612", "error-safety", "fallible result must be checked immediately with 'if x == error'", "unhandled error", "add 'if x == error : ...' right after the call")
+            spans := arena_list.newArenaList(a.arena, 1)
+            spans.push(diag.newDiagSpan(a.arena, pLine, pCol, a.callSpanLenAt(pLine, pCol), true, "error is not checked in the next statement") as *u8)
+            a.addDiagMulti(pLine, pCol, "E0612", "cannot ignore a fallible result without checking it immediately", spans, "note: add 'if x == error { return }' right after the call")
         }
     }
 
