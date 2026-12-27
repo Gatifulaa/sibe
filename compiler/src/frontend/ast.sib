@@ -93,7 +93,7 @@ pub {
         pub binds: *arena_list.ArenaList,
         pub fieldBinds: *arena_list.ArenaList,
         pub patLit: ?*ExprNode,
-        pub body: ?*StmtNode,
+        pub body: StmtId,
         pub line: usize,
         pub col: usize
     }
@@ -110,9 +110,9 @@ pub {
         pub target: ?*ExprNode,
         pub expr: ?*ExprNode,
         pub cond: ?*ExprNode,
-        pub body: ?*StmtNode,
-        pub elseBody: ?*StmtNode,
-        pub stmts: ?*arena_list.ArenaList,
+        pub body: StmtId,
+        pub elseBody: StmtId,
+        pub stmts: ?*StmtIdList,
         pub line: usize,
         pub col: usize,
         pub semiLine: usize,
@@ -185,7 +185,7 @@ pub {
         pub doc: string,
         pub params: *arena_list.ArenaList,
         pub retTy: TypeId,
-        pub body: ?*StmtNode,
+        pub body: StmtId,
         pub line: usize,
         pub col: usize,
         pub testLine: usize,
@@ -219,7 +219,7 @@ pub {
         pub enums: *arena_list.ArenaList,
         pub impls: *arena_list.ArenaList,
         pub funcs: *arena_list.ArenaList,
-        pub stmts: *arena_list.ArenaList,
+        pub stmts: *StmtIdList,
         pub errors: *arena_list.ArenaList
     }
 
@@ -234,7 +234,7 @@ pub {
         p.enums = arena_list.newArenaList(a, 8)
         p.impls = arena_list.newArenaList(a, 16)
         p.funcs = arena_list.newArenaList(a, 32)
-        p.stmts = arena_list.newArenaList(a, 16)
+        p.stmts = newStmtIdList(a, 16)
         p.errors = arena_list.newArenaList(a, 8)
         p
     }
@@ -284,6 +284,51 @@ pub {
 
     func noExpr(arenaId: u32) ExprId { ExprId { idx: NO_EXPR, arenaId: arenaId } }
     func noStmt(arenaId: u32) StmtId { StmtId { idx: NO_STMT, arenaId: arenaId } }
+    func isNoStmt(id: StmtId) bool { id.idx == NO_STMT }
+
+    struct StmtIdList {
+        pub arena: *mem.Arena,
+        pub data: *StmtId,
+        pub count: usize,
+        pub cap: usize
+    }
+
+    func newStmtIdList(a: *mem.Arena, initialCap: usize) *StmtIdList {
+        let c: usize = if initialCap > 0 : initialCap ? 4
+        sl := arena_list.arenaAllocZeroed(a, sizeof(StmtIdList)) as *StmtIdList
+        sl.arena = a
+        sl.cap = c
+        sl.count = 0
+        sl.data = arena_list.arenaAllocZeroed(a, c * sizeof(StmtId)) as *StmtId
+        sl
+    }
+
+    func pushStmtId(sl: *StmtIdList, id: StmtId) {
+        if sl.count >= sl.cap {
+            let nCap: usize = if sl.cap > 0 : sl.cap * 2 ? 4
+            nd := arena_list.arenaAllocZeroed(sl.arena, nCap * sizeof(StmtId)) as *StmtId
+            let i: usize = 0
+            while i < sl.count {
+                nd[i] = sl.data[i]
+                i = i + 1
+            }
+            sl.data = nd
+            sl.cap = nCap
+        }
+        sl.data[sl.count] = id
+        sl.count = sl.count + 1
+    }
+
+    func getStmtId(sl: *StmtIdList, i: usize) StmtId {
+        if i >= sl.count {
+            panic("StmtIdList: index out of bounds")
+        }
+        sl.data[i]
+    }
+
+    func stmtIdListLen(sl: *StmtIdList) usize {
+        sl.count
+    }
     func noType(arenaId: u32) TypeId { TypeId { idx: NO_TYPE, arenaId: arenaId } }
     func isNoType(id: TypeId) bool { id.idx == NO_TYPE }
 
@@ -363,6 +408,18 @@ pub {
         getType(aa, id)
     }
 
+    func getStmtFromArenas(arenas: *arena_list.ArenaList, id: StmtId) *StmtNode {
+        if id.idx == NO_STMT {
+            panic("StmtId is NO_STMT sentinel")
+        }
+        aaOpt := lookupAstArena(arenas, id.arenaId)
+        if aaOpt == null {
+            panic("NodeId belongs to another AstArena")
+        }
+        let aa: *AstArena = aaOpt
+        getStmt(aa, id)
+    }
+
     func pushExpr(aa: *AstArena, n: *ExprNode) ExprId {
         idx := u32(aa.exprs.len())
         aa.exprs.push(n as *u8)
@@ -392,10 +449,13 @@ pub {
     }
 
     func getStmt(aa: *AstArena, id: StmtId) *StmtNode {
+        if id.idx == NO_STMT {
+            panic("StmtId is NO_STMT sentinel")
+        }
         if id.arenaId != aa.arenaId {
             panic("NodeId belongs to another AstArena")
         }
-        if id.idx == NO_STMT || usize(id.idx) >= aa.stmts.len() {
+        if usize(id.idx) >= aa.stmts.len() {
             panic("StmtId out of bounds or sentinel")
         }
         aa.stmts.get(usize(id.idx)) as *StmtNode

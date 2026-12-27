@@ -56,7 +56,7 @@ pub {
         pub pendingErrLine: usize,
         pub pendingErrCol: usize,
         pub pendingErrIsDiscard: bool,
-        pub pendingErrStmt: ?*ast.StmtNode,
+        pub pendingErrStmt: ast.StmtId,
         pub autoPropStmts: *arena_map.ArenaPtrMap,
         pub errCheckIfs: *arena_map.ArenaPtrMap,
         pub errNarrowSym: ?*null_own.Symbol
@@ -165,21 +165,21 @@ func rootIdent(eOpt: ?*ast.ExprNode) ?*ast.ExprNode {
     null
 }
 
-func stmtContainsBreak(sOpt: ?*ast.StmtNode) bool {
-    if sOpt == null { return false }
-    let s: *ast.StmtNode = sOpt
+func stmtContainsBreak(arenas: *arena_list.ArenaList, sId: ast.StmtId) bool {
+    if ast.isNoStmt(sId) { return false }
+    let s: *ast.StmtNode = ast.getStmtFromArenas(arenas, sId)
     if s.kind == ast.STMT_BREAK { return true }
     if s.kind == ast.STMT_BLOCK && s.stmts != null {
-        let l: *arena_list.ArenaList = s.stmts
+        let l: *ast.StmtIdList = s.stmts
         let i: usize = 0
-        while i < l.len() {
-            if stmtContainsBreak(l.get(i) as *ast.StmtNode) { return true }
+        while i < ast.stmtIdListLen(l) {
+            if stmtContainsBreak(arenas, ast.getStmtId(l, i)) { return true }
             i = i + 1
         }
         return false
     }
     if s.kind == ast.STMT_IF {
-        return stmtContainsBreak(s.body) || stmtContainsBreak(s.elseBody)
+        return stmtContainsBreak(arenas, s.body) || stmtContainsBreak(arenas, s.elseBody)
     }
     false
 }
@@ -858,14 +858,14 @@ impl Analyzer {
             let i: usize = 0
             while i < arms.len() {
                 arm := arms.get(i) as *ast.MatchArmNode
-                if arm.body != null {
-                    let b: *ast.StmtNode = arm.body
+                if !ast.isNoStmt(arm.body) {
+                    let b: *ast.StmtNode = ast.getStmtFromArenas(a.astArenas, arm.body)
                     let tailExpr: ?*ast.ExprNode = null
                     if b.kind == ast.STMT_EXPR { tailExpr = b.expr }
                     else if b.kind == ast.STMT_BLOCK && b.stmts != null {
-                        sl := b.stmts as *arena_list.ArenaList
-                        if sl.len() > 0 {
-                            lastS := sl.get(sl.len() - 1) as *ast.StmtNode
+                        sl := b.stmts as *ast.StmtIdList
+                        if ast.stmtIdListLen(sl) > 0 {
+                            lastS := ast.getStmtFromArenas(a.astArenas, ast.getStmtId(sl, ast.stmtIdListLen(sl) - 1))
                             if lastS.kind == ast.STMT_EXPR { tailExpr = lastS.expr }
                         }
                     }
@@ -974,13 +974,13 @@ impl Analyzer {
             let i: usize = 0
             while i < arms.len() {
                 arm := arms.get(i) as *ast.MatchArmNode
-                if arm.body != null {
-                    let b: *ast.StmtNode = arm.body
+                if !ast.isNoStmt(arm.body) {
+                    let b: *ast.StmtNode = ast.getStmtFromArenas(a.astArenas, arm.body)
                     if b.kind == ast.STMT_EXPR { a.checkReturnEscapeAt(b.expr, minDepth, line, col) }
                     else if b.kind == ast.STMT_BLOCK && b.stmts != null {
-                        sl := b.stmts as *arena_list.ArenaList
-                        if sl.len() > 0 {
-                            ls := sl.get(sl.len() - 1) as *ast.StmtNode
+                        sl := b.stmts as *ast.StmtIdList
+                        if ast.stmtIdListLen(sl) > 0 {
+                            ls := ast.getStmtFromArenas(a.astArenas, ast.getStmtId(sl, ast.stmtIdListLen(sl) - 1))
                             if ls.kind == ast.STMT_EXPR { a.checkReturnEscapeAt(ls.expr, minDepth, line, col) }
                         }
                     }
@@ -1024,13 +1024,13 @@ impl Analyzer {
             let i: usize = 0
             while i < arms.len() {
                 arm := arms.get(i) as *ast.MatchArmNode
-                if arm.body != null {
-                    let b: *ast.StmtNode = arm.body
+                if !ast.isNoStmt(arm.body) {
+                    let b: *ast.StmtNode = ast.getStmtFromArenas(a.astArenas, arm.body)
                     if b.kind == ast.STMT_EXPR && a.isVerifiedRefExpr(b.expr) { return true }
                     if b.kind == ast.STMT_BLOCK && b.stmts != null {
-                        sl := b.stmts as *arena_list.ArenaList
-                        if sl.len() > 0 {
-                            ls := sl.get(sl.len() - 1) as *ast.StmtNode
+                        sl := b.stmts as *ast.StmtIdList
+                        if ast.stmtIdListLen(sl) > 0 {
+                            ls := ast.getStmtFromArenas(a.astArenas, ast.getStmtId(sl, ast.stmtIdListLen(sl) - 1))
                             if ls.kind == ast.STMT_EXPR && a.isVerifiedRefExpr(ls.expr) { return true }
                         }
                     }
@@ -1142,14 +1142,14 @@ impl Analyzer {
         }
     }
 
-    func collectMutatedSymbols(a: *Analyzer, stmtOpt: ?*ast.StmtNode, out: *arena_map.ArenaPtrMap) {
-        if stmtOpt == null { return }
-        let s: *ast.StmtNode = stmtOpt
+    func collectMutatedSymbols(a: *Analyzer, stmtId: ast.StmtId, out: *arena_map.ArenaPtrMap) {
+        if ast.isNoStmt(stmtId) { return }
+        let s: *ast.StmtNode = ast.getStmtFromArenas(a.astArenas, stmtId)
         if s.kind == ast.STMT_BLOCK && s.stmts != null {
-            sl := s.stmts as *arena_list.ArenaList
+            sl := s.stmts as *ast.StmtIdList
             let i: usize = 0
-            while i < sl.len() {
-                a.collectMutatedSymbols(sl.get(i) as *ast.StmtNode, out)
+            while i < ast.stmtIdListLen(sl) {
+                a.collectMutatedSymbols(ast.getStmtId(sl, i), out)
                 i = i + 1
             }
             return
@@ -1473,7 +1473,7 @@ impl Analyzer {
             pi = pi + 1
         }
 
-        if fn.body != null {
+        if !ast.isNoStmt(fn.body) {
             let tailT: ?*types.Type = null
             _ := a.analyzeTailBlock(fn.body, false, retType, &tailT)
         }
@@ -2753,22 +2753,22 @@ impl Analyzer {
                 }
             }
 
-            if arm.body != null {
-                let b: *ast.StmtNode = arm.body
+            if !ast.isNoStmt(arm.body) {
+                let b: *ast.StmtNode = ast.getStmtFromArenas(a.astArenas, arm.body)
                 let armT: *types.Type = a.voidType()
                 if b.kind == ast.STMT_EXPR && b.expr != null {
                     armT = a.analyzeExpr(b.expr, true)
                 } else {
-                    _ := a.analyzeTailBlock(b, false, expected, &armT)
+                    _ := a.analyzeTailBlock(arm.body, false, expected, &armT)
                 }
                 if armT.kind != types.KIND_NEVER && armT.kind != types.KIND_VOID {
                     let armExpr: ?*ast.ExprNode = null
                     if b.kind == ast.STMT_EXPR {
                         armExpr = b.expr
                     } else if b.kind == ast.STMT_BLOCK && b.stmts != null {
-                        sl := b.stmts as *arena_list.ArenaList
-                        if sl.len() > 0 {
-                            ls := sl.get(sl.len() - 1) as *ast.StmtNode
+                        sl := b.stmts as *ast.StmtIdList
+                        if ast.stmtIdListLen(sl) > 0 {
+                            ls := ast.getStmtFromArenas(a.astArenas, ast.getStmtId(sl, ast.stmtIdListLen(sl) - 1))
                             if ls.kind == ast.STMT_EXPR { armExpr = ls.expr }
                         }
                     }
@@ -2810,7 +2810,8 @@ impl Analyzer {
         out
     }
 
-    func analyzeLetStmt(a: *Analyzer, st: *ast.StmtNode) {
+    func analyzeLetStmt(a: *Analyzer, stId: ast.StmtId) {
+        st := ast.getStmtFromArenas(a.astArenas, stId)
         a.warnSemi(st.hasSemi, st.semiLine, st.semiCol)
         isDiscard := st.name == "_"
         if !isDiscard && a.scope.resolveInCurrent(st.name) != null {
@@ -2886,7 +2887,7 @@ impl Analyzer {
                     a.pendingErrLine = st.line
                     a.pendingErrCol = st.col
                     a.pendingErrIsDiscard = true
-                    a.pendingErrStmt = st
+                    a.pendingErrStmt = stId
                 }
             }
             return
@@ -2961,12 +2962,13 @@ impl Analyzer {
                 a.pendingErrLine = st.line
                 a.pendingErrCol = st.col
                 a.pendingErrIsDiscard = false
-                a.pendingErrStmt = st
+                a.pendingErrStmt = stId
             }
         }
     }
 
-    func analyzeAssignStmt(a: *Analyzer, st: *ast.StmtNode) {
+    func analyzeAssignStmt(a: *Analyzer, stId: ast.StmtId) {
+        st := ast.getStmtFromArenas(a.astArenas, stId)
         a.warnSemi(st.hasSemi, st.semiLine, st.semiCol)
         if st.target == null { return }
         let tgt: *ast.ExprNode = st.target
@@ -3095,23 +3097,23 @@ impl Analyzer {
         }
     }
 
-    func analyzeStmtFlow(a: *Analyzer, stOpt: ?*ast.StmtNode) bool {
-        if stOpt == null { return false }
-        let st: *ast.StmtNode = stOpt
+    func analyzeStmtFlow(a: *Analyzer, stId: ast.StmtId) bool {
+        if ast.isNoStmt(stId) { return false }
+        let st: *ast.StmtNode = ast.getStmtFromArenas(a.astArenas, stId)
         let prevUnsafe: i32 = a.unsafeDepth
         if st.isUnsafe { a.unsafeDepth = a.unsafeDepth + 1 }
         if st.kind == ast.STMT_BLOCK {
-            res := a.analyzeBlock(st, true)
+            res := a.analyzeBlock(stId, true)
             a.unsafeDepth = prevUnsafe
             return res
         }
         if st.kind == ast.STMT_LET {
-            a.analyzeLetStmt(st)
+            a.analyzeLetStmt(stId)
             a.unsafeDepth = prevUnsafe
             return false
         }
         if st.kind == ast.STMT_ASSIGN {
-            a.analyzeAssignStmt(st)
+            a.analyzeAssignStmt(stId)
             a.unsafeDepth = prevUnsafe
             return false
         }
@@ -3164,7 +3166,7 @@ impl Analyzer {
                 a.pendingErrLine = st.line
                 a.pendingErrCol = st.col
                 a.pendingErrIsDiscard = true
-                a.pendingErrStmt = st
+                a.pendingErrStmt = stId
             }
             return et.kind == types.KIND_NEVER
         }
@@ -3184,18 +3186,18 @@ impl Analyzer {
         null
     }
 
-    func stmtAssignsIdent(a: *Analyzer, stOpt: ?*ast.StmtNode, name: string) bool {
-        if stOpt == null { return false }
-        let st: *ast.StmtNode = stOpt
+    func stmtAssignsIdent(a: *Analyzer, stId: ast.StmtId, name: string) bool {
+        if ast.isNoStmt(stId) { return false }
+        let st: *ast.StmtNode = ast.getStmtFromArenas(a.astArenas, stId)
         if st.kind == ast.STMT_ASSIGN && st.target != null {
             let t: *ast.ExprNode = st.target
             if t.kind == ast.EXPR_IDENT && t.text == name { return true }
         }
         if st.kind == ast.STMT_BLOCK && st.stmts != null {
-            sl := st.stmts as *arena_list.ArenaList
+            sl := st.stmts as *ast.StmtIdList
             let i: usize = 0
-            while i < sl.len() {
-                if a.stmtAssignsIdent(sl.get(i) as *ast.StmtNode, name) { return true }
+            while i < ast.stmtIdListLen(sl) {
+                if a.stmtAssignsIdent(ast.getStmtId(sl, i), name) { return true }
                 i = i + 1
             }
         }
@@ -3203,8 +3205,8 @@ impl Analyzer {
     }
 
     func flushPendingErr(a: *Analyzer) {
-        if a.pendingErrStmt == null { return }
-        let pStmt: *ast.StmtNode = a.pendingErrStmt
+        if ast.isNoStmt(a.pendingErrStmt) { return }
+        let pStmt: *ast.StmtNode = ast.getStmtFromArenas(a.astArenas, a.pendingErrStmt)
         let rawTyOpt: ?*types.Type = a.pendingErrRawType
         let pLine: usize = a.pendingErrLine
         let pCol: usize = a.pendingErrCol
@@ -3213,7 +3215,7 @@ impl Analyzer {
         a.pendingErrType = null
         a.pendingErrRawType = null
         a.pendingErrIsDiscard = false
-        a.pendingErrStmt = null
+        a.pendingErrStmt = ast.noStmt(0)
 
         let canProp: bool = false
         if a.curRetType != null {
@@ -3233,9 +3235,9 @@ impl Analyzer {
         }
     }
 
-    func analyzeBlock(a: *Analyzer, blkOpt: ?*ast.StmtNode, createScope: bool) bool {
-        if blkOpt == null { return false }
-        let blk: *ast.StmtNode = blkOpt
+    func analyzeBlock(a: *Analyzer, blkId: ast.StmtId, createScope: bool) bool {
+        if ast.isNoStmt(blkId) { return false }
+        let blk: *ast.StmtNode = ast.getStmtFromArenas(a.astArenas, blkId)
         prevScope := a.scope
         if createScope {
             a.scope = null_own.newScope(a.arena, prevScope, a.pkgName)
@@ -3243,11 +3245,12 @@ impl Analyzer {
         }
         let terminated: bool = false
         if blk.stmts != null {
-            sl := blk.stmts as *arena_list.ArenaList
+            sl := blk.stmts as *ast.StmtIdList
             let i: usize = 0
-            while i < sl.len() {
-                st := sl.get(i) as *ast.StmtNode
-                if a.pendingErrStmt != null {
+            while i < ast.stmtIdListLen(sl) {
+                stId := ast.getStmtId(sl, i)
+                st := ast.getStmtFromArenas(a.astArenas, stId)
+                if !ast.isNoStmt(a.pendingErrStmt) {
                     let isMatchCheck: bool = false
                     if st.kind == ast.STMT_IF && !a.pendingErrIsDiscard && a.pendingErrSym != null {
                         let ps: *null_own.Symbol = a.pendingErrSym
@@ -3261,7 +3264,7 @@ impl Analyzer {
                         a.flushPendingErr()
                     }
                 }
-                if a.analyzeStmtFlow(st) {
+                if a.analyzeStmtFlow(stId) {
                     terminated = true
                 }
                 i = i + 1
@@ -3298,7 +3301,7 @@ impl Analyzer {
             a.pendingErrType = null
             a.pendingErrRawType = null
             a.pendingErrIsDiscard = false
-            a.pendingErrStmt = null
+            a.pendingErrStmt = ast.noStmt(0)
 
             // Inside `if x == error`, narrow x's field accesses to Error while keeping x's value type for fallback assignment
             prevErrNarrow := a.errNarrowSym
@@ -3310,7 +3313,7 @@ impl Analyzer {
             if !thenTerm && !assignsFallback {
                 a.addDiag(st.line, st.col, "E0611", "error-safety", arena_list.arenaConcat(a.arena, "error check block for '", arena_list.arenaConcat(a.arena, errVar, "' must exit or assign a fallback value")), "incomplete error handler", "return/break/continue or assign to the variable")
             }
-            if st.elseBody != null {
+            if !ast.isNoStmt(st.elseBody) {
                 _ := a.analyzeStmtFlow(st.elseBody)
             }
             return false
@@ -3341,7 +3344,7 @@ impl Analyzer {
             a.nullEnv = fe
         }
         let elseTerm: bool = false
-        if st.elseBody != null {
+        if !ast.isNoStmt(st.elseBody) {
             elseTerm = a.analyzeStmtFlow(st.elseBody)
         }
         elseEndEnv := a.nullEnv
@@ -3399,7 +3402,7 @@ impl Analyzer {
         a.own.exitScope()
         a.scope = prevScope
 
-        if stmtContainsBreak(st.body) {
+        if stmtContainsBreak(a.astArenas, st.body) {
             if fEnvOpt != null {
                 let fe: *null_own.NullEnv = fEnvOpt
                 let ki: usize = 0
@@ -3448,14 +3451,14 @@ impl Analyzer {
         a.scope = prevScope
     }
 
-    func analyzeTailBlock(a: *Analyzer, blkOpt: ?*ast.StmtNode, createScope: bool, expected: ?*types.Type, tailOut: *?*types.Type) bool {
-        if blkOpt == null {
+    func analyzeTailBlock(a: *Analyzer, blkId: ast.StmtId, createScope: bool, expected: ?*types.Type, tailOut: *?*types.Type) bool {
+        if ast.isNoStmt(blkId) {
             *tailOut = a.voidType()
             return false
         }
-        let blk: *ast.StmtNode = blkOpt
+        let blk: *ast.StmtNode = ast.getStmtFromArenas(a.astArenas, blkId)
         if blk.kind != ast.STMT_BLOCK || blk.stmts == null {
-            t := a.analyzeStmtFlow(blk)
+            t := a.analyzeStmtFlow(blkId)
             *tailOut = if t : a.neverType() ? a.voidType()
             return t
         }
@@ -3464,14 +3467,15 @@ impl Analyzer {
             a.scope = null_own.newScope(a.arena, prevScope, a.pkgName)
             a.own.enterScope()
         }
-        sl := blk.stmts as *arena_list.ArenaList
+        sl := blk.stmts as *ast.StmtIdList
         let terminated: bool = false
         let lastT: *types.Type = a.voidType()
         let i: usize = 0
-        while i < sl.len() {
-            sub := sl.get(i) as *ast.StmtNode
-            isLast := i + 1 == sl.len()
-            if a.pendingErrStmt != null {
+        while i < ast.stmtIdListLen(sl) {
+            subId := ast.getStmtId(sl, i)
+            sub := ast.getStmtFromArenas(a.astArenas, subId)
+            isLast := i + 1 == ast.stmtIdListLen(sl)
+            if !ast.isNoStmt(a.pendingErrStmt) {
                 let isMatchCheck: bool = false
                 if sub.kind == ast.STMT_IF && !a.pendingErrIsDiscard && a.pendingErrSym != null {
                     let ps: *null_own.Symbol = a.pendingErrSym
@@ -3511,7 +3515,7 @@ impl Analyzer {
                     continue
                 }
             }
-            if a.analyzeStmtFlow(sub) {
+            if a.analyzeStmtFlow(subId) {
                 terminated = true
                 lastT = a.neverType()
                 if isLast && sub.kind == ast.STMT_RETURN && expected != null {
@@ -3686,7 +3690,7 @@ impl Analyzer {
             pi = pi + 1
         }
 
-        if fn.body != null {
+        if !ast.isNoStmt(fn.body) {
             let tailT: ?*types.Type = null
             _ := a.analyzeTailBlock(fn.body, false, retType, &tailT)
         }
@@ -3717,8 +3721,8 @@ pub {
         a.validateStructsAndEnums(prog)
 
         let si: usize = 0
-        while si < prog.stmts.len() {
-            _ := a.analyzeStmtFlow(prog.stmts.get(si) as *ast.StmtNode)
+        while si < ast.stmtIdListLen(prog.stmts) {
+            _ := a.analyzeStmtFlow(ast.getStmtId(prog.stmts, si))
             si = si + 1
         }
         let fi: usize = 0

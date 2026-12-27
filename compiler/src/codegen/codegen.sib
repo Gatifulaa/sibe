@@ -2946,12 +2946,12 @@ vb.appendStr("__")
         codegen_types.newIRVal(cg.arena, res, thenVal.llvmType, thenVal.sibeType)
     }
 
-    func generateMatchArmValue(cg: *codegen_types.CodeGen, bodyOpt: ?*ast.StmtNode, targetOpt: ?*types.Type, hasValOut: *bool) *codegen_types.IRValue {
-        if bodyOpt == null {
+    func generateMatchArmValue(cg: *codegen_types.CodeGen, bodyId: ast.StmtId, targetOpt: ?*types.Type, hasValOut: *bool) *codegen_types.IRValue {
+        if ast.isNoStmt(bodyId) {
             *hasValOut = false
             return codegen_ops.voidIRVal(cg)
         }
-        let b: *ast.StmtNode = bodyOpt
+        let b: *ast.StmtNode = ast.getStmtFromArenas(cg.astArenas, bodyId)
         if b.kind == ast.STMT_EXPR {
             *hasValOut = true
             return generateExpressionWithTarget(cg, b.expr, targetOpt)
@@ -2959,12 +2959,13 @@ vb.appendStr("__")
         if b.kind == ast.STMT_BLOCK && b.stmts != null && cg.currentFunc != null {
             let fc: *codegen_types.FunctionContext = cg.currentFunc
             fc.pushScope()
-            sl := b.stmts as *arena_list.ArenaList
+            sl := b.stmts as *ast.StmtIdList
             let i: usize = 0
-            while i < sl.len() {
+            while i < ast.stmtIdListLen(sl) {
                 if bytes.strLen(cg.curBB().terminator) > 0 { break }
-                st := sl.get(i) as *ast.StmtNode
-                if i + 1 == sl.len() && targetOpt != null {
+                stId := ast.getStmtId(sl, i)
+                st := ast.getStmtFromArenas(cg.astArenas, stId)
+                if i + 1 == ast.stmtIdListLen(sl) && targetOpt != null {
                     let tgt: *types.Type = targetOpt
                     if tgt.kind != types.KIND_VOID && tgt.kind != types.KIND_NEVER && st.kind == ast.STMT_EXPR {
                         v := generateExpressionWithTarget(cg, st.expr, targetOpt)
@@ -2973,14 +2974,14 @@ vb.appendStr("__")
                         return v
                     }
                 }
-                generateStatement(cg, st)
+                generateStatement(cg, stId)
                 i = i + 1
             }
             fc.popScope()
             *hasValOut = false
             return codegen_ops.voidIRVal(cg)
         }
-        generateStatement(cg, b)
+        generateStatement(cg, bodyId)
         *hasValOut = false
         codegen_ops.voidIRVal(cg)
     }
@@ -5042,15 +5043,16 @@ lv.sibeType = fSibe
         l.kind == ast.EXPR_IDENT && l.text == varName && r.kind == ast.EXPR_IDENT && r.text == "error"
     }
 
-    func generateBlockStmt(cg: *codegen_types.CodeGen, blkOpt: ?*ast.StmtNode) {
-        if blkOpt == null { return }
-        let blk: *ast.StmtNode = blkOpt
+    func generateBlockStmt(cg: *codegen_types.CodeGen, blkId: ast.StmtId) {
+        if ast.isNoStmt(blkId) { return }
+        let blk: *ast.StmtNode = ast.getStmtFromArenas(cg.astArenas, blkId)
         if blk.stmts == null { return }
-        sl := blk.stmts as *arena_list.ArenaList
+        sl := blk.stmts as *ast.StmtIdList
         let i: usize = 0
-        while i < sl.len() {
+        while i < ast.stmtIdListLen(sl) {
             if bytes.strLen(cg.curBB().terminator) > 0 { break }
-            st := sl.get(i) as *ast.StmtNode
+            stId := ast.getStmtId(sl, i)
+            st := ast.getStmtFromArenas(cg.astArenas, stId)
             if bytes.strLen(cg.pendingErrOk) > 0 {
                 let matchesCheck: bool = (st.kind == ast.STMT_IF && isCodegenErrCheckCond(st.cond, cg.pendingErrVar))
                 if !matchesCheck {
@@ -5058,7 +5060,7 @@ lv.sibeType = fSibe
                 }
             }
             if bytes.strLen(cg.curBB().terminator) > 0 { break }
-            generateStatement(cg, st)
+            generateStatement(cg, stId)
             i = i + 1
         }
         if bytes.strLen(cg.pendingErrOk) > 0 {
@@ -5066,13 +5068,13 @@ lv.sibeType = fSibe
         }
     }
 
-    func generateStatement(cg: *codegen_types.CodeGen, stOpt: ?*ast.StmtNode) {
-        if stOpt == null { return }
-        let st: *ast.StmtNode = stOpt
+    func generateStatement(cg: *codegen_types.CodeGen, stId: ast.StmtId) {
+        if ast.isNoStmt(stId) { return }
+        let st: *ast.StmtNode = ast.getStmtFromArenas(cg.astArenas, stId)
         if st.kind == ast.STMT_BLOCK && cg.currentFunc != null {
             let fc: *codegen_types.FunctionContext = cg.currentFunc
             fc.pushScope()
-            generateBlockStmt(cg, st)
+            generateBlockStmt(cg, stId)
             fc.popScope()
             return
         }
@@ -5347,7 +5349,7 @@ lv.isMut = false
 
         fc.currentBB = elseBB
         fc.blocks.push(elseBB as *u8)
-        if st.elseBody != null {
+        if !ast.isNoStmt(st.elseBody) {
             fc.pushScope()
             generateStatement(cg, st.elseBody)
             fc.popScope()
@@ -5361,15 +5363,16 @@ lv.isMut = false
         }
     }
 
-    func generateTailBlockStmt(cg: *codegen_types.CodeGen, blkOpt: ?*ast.StmtNode, isTailReturn: bool, retType: string, retSibeOpt: ?*types.Type) {
-        if blkOpt == null { return }
-        let blk: *ast.StmtNode = blkOpt
+    func generateTailBlockStmt(cg: *codegen_types.CodeGen, blkId: ast.StmtId, isTailReturn: bool, retType: string, retSibeOpt: ?*types.Type) {
+        if ast.isNoStmt(blkId) { return }
+        let blk: *ast.StmtNode = ast.getStmtFromArenas(cg.astArenas, blkId)
         if blk.stmts == null { return }
-        sl := blk.stmts as *arena_list.ArenaList
+        sl := blk.stmts as *ast.StmtIdList
         let i: usize = 0
-        while i < sl.len() {
+        while i < ast.stmtIdListLen(sl) {
             if bytes.strLen(cg.curBB().terminator) > 0 { break }
-            st := sl.get(i) as *ast.StmtNode
+            stId := ast.getStmtId(sl, i)
+            st := ast.getStmtFromArenas(cg.astArenas, stId)
             if bytes.strLen(cg.pendingErrOk) > 0 {
                 let matchesCheck: bool = (st.kind == ast.STMT_IF && isCodegenErrCheckCond(st.cond, cg.pendingErrVar))
                 if !matchesCheck {
@@ -5377,10 +5380,10 @@ lv.isMut = false
                 }
             }
             if bytes.strLen(cg.curBB().terminator) > 0 { break }
-            if isTailReturn && i + 1 == sl.len() {
-                generateTailStmt(cg, st, retType, retSibeOpt)
+            if isTailReturn && i + 1 == ast.stmtIdListLen(sl) {
+                generateTailStmt(cg, stId, retType, retSibeOpt)
             } else {
-                generateStatement(cg, st)
+                generateStatement(cg, stId)
             }
             i = i + 1
         }
@@ -5389,9 +5392,9 @@ lv.isMut = false
         }
     }
 
-    func generateTailStmt(cg: *codegen_types.CodeGen, stOpt: ?*ast.StmtNode, retType: string, retSibeOpt: ?*types.Type) {
-        if stOpt == null { return }
-        let st: *ast.StmtNode = stOpt
+    func generateTailStmt(cg: *codegen_types.CodeGen, stId: ast.StmtId, retType: string, retSibeOpt: ?*types.Type) {
+        if ast.isNoStmt(stId) { return }
+        let st: *ast.StmtNode = ast.getStmtFromArenas(cg.astArenas, stId)
         if st.kind == ast.STMT_EXPR {
             if st.expr != null {
                 let ex: *ast.ExprNode = st.expr
@@ -5410,7 +5413,7 @@ lv.isMut = false
         if st.kind == ast.STMT_BLOCK && cg.currentFunc != null {
             let fc: *codegen_types.FunctionContext = cg.currentFunc
             fc.pushScope()
-            generateTailBlockStmt(cg, st, true, retType, retSibeOpt)
+            generateTailBlockStmt(cg, stId, true, retType, retSibeOpt)
             fc.popScope()
             return
         }
@@ -5418,7 +5421,7 @@ lv.isMut = false
             generateTailIfStmt(cg, st, retType, retSibeOpt)
             return
         }
-        generateStatement(cg, st)
+        generateStatement(cg, stId)
     }
 
     func generateTailIfStmt(cg: *codegen_types.CodeGen, st: *ast.StmtNode, retType: string, retSibeOpt: ?*types.Type) {
@@ -5440,7 +5443,7 @@ lv.isMut = false
 
         fc.currentBB = elseBB
         fc.blocks.push(elseBB as *u8)
-        if st.elseBody != null {
+        if !ast.isNoStmt(st.elseBody) {
             fc.pushScope()
             generateTailStmt(cg, st.elseBody, retType, retSibeOpt)
             fc.popScope()
@@ -6300,8 +6303,8 @@ gv.llvmType = llvmTy
 
         topGlobalsIR := arena_list.newArenaList(cg.arena, 16)
         let sti: usize = 0
-        while sti < targetProg.stmts.len() {
-            st := targetProg.stmts.get(sti) as *ast.StmtNode
+        while sti < ast.stmtIdListLen(targetProg.stmts) {
+            st := ast.getStmtFromArenas(cg.astArenas, ast.getStmtId(targetProg.stmts, sti))
             if st.kind == ast.STMT_LET {
                 line := codegen_ops.emitTopLevelLetStmt(cg, pkg, st)
                 if bytes.strLen(line) > 0 { topGlobalsIR.push(__str_to_ptr(line)) }
@@ -6500,8 +6503,8 @@ out.appendStr(cg.tgt.triple)
             pkg := if bytes.strLen(prog.packageName) == 0 : entryPkg ? prog.packageName
             cg.packageName = pkg
             let sti: usize = 0
-            while sti < prog.stmts.len() {
-                st := prog.stmts.get(sti) as *ast.StmtNode
+            while sti < ast.stmtIdListLen(prog.stmts) {
+                st := ast.getStmtFromArenas(cg.astArenas, ast.getStmtId(prog.stmts, sti))
                 if st.kind == ast.STMT_LET {
                     line := codegen_ops.emitTopLevelLetStmt(cg, pkg, st)
                     if bytes.strLen(line) > 0 { topGlobalsIR.push(__str_to_ptr(line)) }

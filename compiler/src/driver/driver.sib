@@ -602,8 +602,8 @@ func visitUnit(
             j = j + 1
         }
         j = 0
-        while j < depUnit.prog.stmts.len() {
-            st := depUnit.prog.stmts.get(j) as *ast.StmtNode
+        while j < ast.stmtIdListLen(depUnit.prog.stmts) {
+            st := ast.getStmt(depUnit.prog.astArena, ast.getStmtId(depUnit.prog.stmts, j))
             if st.kind == ast.STMT_LET && !st.isMut {
                 info.consts.set(st.name, st as *u8)
                 ntPtr := depUnit.analyzer.nodeTypes.get(st as *u8)
