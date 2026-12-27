@@ -437,7 +437,7 @@ pub {
 
         limit := maxFileReadBytes()
         fsize := __sys_fsize(fd)
-        if fsize > 0 && usize(fsize) >= limit {
+        if fsize > 0 && u64(fsize) >= u64(limit) {
             __sys_close(fd)
             return IoBytesResult{ok: false, errCode: ERR_NOMEM, data: emptyIoBytes()}
         }

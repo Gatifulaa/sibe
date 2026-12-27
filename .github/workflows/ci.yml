@@ -585,6 +585,35 @@ jobs:
           rm -f "stdlib_sig_check.ll"
           EOF
 
+      - name: Run OOM test under ulimit -v (Linux)
+        if: matrix.target == 'i686-unknown-linux-gnu' || matrix.target == 'x86_64-unknown-linux-gnu'
+        shell: bash
+        run: |
+          cat > bootstrap/oom_probe.sib << 'OOMPROBE'
+          import std/io
+          import std/os
+          func main() {
+              p := "/tmp/sibe_oom_test.bin"
+              rb := io.readBytes(p)
+              if rb.ok || rb.errCode != io.ERR_NOMEM {
+                  println("oom-probe FAIL readBytes: ok={} err={}", rb.ok, rb.errCode)
+                  os.exit(1)
+              }
+              rf := io.readFile(p)
+              if rf.ok || rf.errCode != io.ERR_NOMEM {
+                  println("oom-probe FAIL readFile: ok={} err={}", rf.ok, rf.errCode)
+                  os.exit(1)
+              }
+              println("oom-probe: OK (readBytes err={}, readFile err={})", rb.errCode, rf.errCode)
+          }
+          OOMPROBE
+          "${RUNNER_TEMP}/run-target.sh" << 'EOF'
+          "./stage3/sibe" build bootstrap/oom_probe.sib --verify-ir --no-cache -o bootstrap/oom_probe
+          truncate -s 83886080 /tmp/sibe_oom_test.bin
+          (ulimit -v 65536; ./bootstrap/oom_probe)
+          rm -f /tmp/sibe_oom_test.bin bootstrap/oom_probe bootstrap/oom_probe.sib
+          EOF
+
       - name: Cleanup Linux i386 container
         if: always() && matrix.target == 'i686-unknown-linux-gnu'
         shell: bash

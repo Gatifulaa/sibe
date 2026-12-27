@@ -2022,7 +2022,7 @@ impl Analyzer {
         else if name == "__str_len" { ret = a.usizeType() }
         else if name == "__argc" { ret = a.i32Type() }
         else if name == "__argv" { ret = types.wrapOptional(a.arena, a.strType()) }
-        else if name == "__sys_open" || name == "__sys_read" || name == "__sys_write_fd" || name == "__sys_fsize" || name == "__sys_dir_open" {
+        else if name == "__sys_open" || name == "__sys_read" || name == "__sys_write_fd" || name == "__sys_dir_open" {
             ret = a.isizeType()
         }
         else if name == "__sys_close" || name == "__sys_exec" || name == "__sys_exec_io" || name == "__sys_setenv" || name == "__sys_chdir" ||
@@ -2034,7 +2034,7 @@ impl Analyzer {
         else if name == "__log_set_level" || name == "__log_write" {
             ret = a.voidType()
         }
-        else if name == "__clock_ms" || name == "__clock_ns" || name == "__net_socket" || name == "__net_accept" {
+        else if name == "__clock_ms" || name == "__clock_ns" || name == "__net_socket" || name == "__net_accept" || name == "__sys_fsize" {
             ret = types.makePrimType(a.arena, types.KIND_INT, "i64", 64, true, false, false)
         }
         else if name == "__net_read" || name == "__net_write" {
