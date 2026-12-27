@@ -1355,13 +1355,13 @@ pub {
 
     func execChildDirect(a: *mem.Arena, exePath: string, extraArgs: *list.StrList, startIdx: usize) i32 {
         n := if extraArgs.len() > startIdx : extraArgs.len() - startIdx ? usize(0)
-        raw := arena_list.arenaAllocZeroed(a, (n + 2) * sizeof(usize))
-        ptrs := raw as *usize
-        ptrs[0] = (__str_to_ptr(exePath)) as usize
+        raw := arena_list.arenaAllocZeroed(a, (n + 2) * sizeof(u64))
+        ptrs := raw as *u64
+        ptrs[0] = u64((__str_to_ptr(exePath)) as usize)
         let i: usize = 0
         while i < n {
             arg := extraArgs.get(startIdx + i)
-            ptrs[i + 1] = (__str_to_ptr(arg)) as usize
+            ptrs[i + 1] = u64((__str_to_ptr(arg)) as usize)
             i = i + 1
         }
         ptrs[n + 1] = 0

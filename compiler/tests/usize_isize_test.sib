@@ -1,0 +1,65 @@
+import {
+    std/bytes
+    std/mem
+    std/atomic
+    std/random
+}
+
+struct SizePair {
+    pub u: usize,
+    pub s: isize
+}
+
+@test
+func test_usize_isize_match_pointer_width() {
+    ptrSz := sizeof(*u8)
+    assertEq(sizeof(usize), ptrSz)
+    assertEq(sizeof(isize), ptrSz)
+
+    // Verify zext for usize and sext for isize when widening to u64/i64
+    let uMax32: usize = usize(4294967295)
+    assertEq(u64(uMax32), u64(4294967295))
+
+    let sNeg: isize = isize(-1)
+    assertEq(i64(sNeg), i64(-1))
+
+    let p: SizePair = SizePair { u: usize(42), s: isize(-7) }
+    assertEq(p.u, usize(42))
+    assertEq(p.s, isize(-7))
+    assertEq(sizeof(SizePair), ptrSz * 2)
+
+    // Generic containers with usize-sized len/cap
+    let xs: List<i32> = []
+    xs.push(10)
+    xs.push(20)
+    assertEq(xs.len(), usize(2))
+
+    let m: Map<i32> = []
+    m.set("k", 99)
+    assertEq(m.len(), usize(1))
+    mv := m.get("k")
+    assert(mv != null, "Map<i32>.get hit")
+    if mv != null {
+        assertEq(mv, 99)
+    }
+
+    // Atomics and OS entropy must work natively on both 32-bit and 64-bit targets
+    let atm: atomic.AtomicI64 = atomic.atomicI64(10)
+    assertEq(atm.add(5), i64(10))
+    assertEq(atm.load(), i64(15))
+
+    sb := random.secureBytes(32)
+    if sb == error { panic("secureBytes(32) failed on native target") }
+    assertEq(sb.len(), usize(32))
+
+    // 2^32 boundary check
+    let big64: u64 = u64(4294967296)
+    if ptrSz == usize(4) {
+        // On 32-bit targets, max usize is 2^32 - 1 (4294967295)
+        let uMax: usize = usize(0) - usize(1)
+        assertEq(u64(uMax), u64(4294967295))
+    } else {
+        let uBig: usize = usize(big64)
+        assertEq(u64(uBig), big64)
+    }
+}

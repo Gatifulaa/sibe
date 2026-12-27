@@ -580,6 +580,9 @@ jobs:
           "./stage3/sibe${{ matrix.ext }}" build examples/01_hello.sib -O0 --verify-ir --no-cache -o "hello_o0${{ matrix.ext }}"
           "./hello_o0${{ matrix.ext }}"
           rm -f "hello_o0${{ matrix.ext }}"
+          "./stage3/sibe${{ matrix.ext }}" build examples/06_stdlib_showcase.sib --emit-ll --verify-ir --no-cache -o "stdlib_sig_check.ll"
+          sh tools/check_ir_sigs.sh "stdlib_sig_check.ll"
+          rm -f "stdlib_sig_check.ll"
           EOF
 
       - name: Cleanup Linux i386 container

@@ -340,4 +340,9 @@ pub {
         if name == "f64" { return makePrimType(a, KIND_FLOAT, "f64", 64, false, false, false) }
         null
     }
+
+    func makeSizeType(a: *mem.Arena, signed: bool, ptrBits: i32) *Type {
+        nm := if signed : "isize" ? "usize"
+        makePrimType(a, KIND_INT, nm, ptrBits, signed, true, false)
+    }
 }
