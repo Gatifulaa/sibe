@@ -709,23 +709,23 @@ pub {
         if n > MAX_EXEC_ARGS {
             return ExecResult{exitCode: -1, stdout: "", stderr: "too many arguments"}
         }
-        raw := __alloc((n + 2) * sizeof(usize))
+        raw := __alloc((n + 2) * sizeof(u64))
         if __ptr_to_usize(raw) == 0 {
             return ExecResult{exitCode: -1, stdout: "", stderr: "out of memory"}
         }
-        ptrs := __cast_ptr_usize(raw)
-        ptrs[0] = __ptr_to_usize(__str_to_ptr(resolved))
+        ptrs := raw as *u64
+        ptrs[0] = u64(__ptr_to_usize(__str_to_ptr(resolved)))
         let i: usize = 0
         while i < n {
-            ptrs[i + 1] = __ptr_to_usize(__str_to_ptr(args.get(i)))
+            ptrs[i + 1] = u64(__ptr_to_usize(__str_to_ptr(args.get(i))))
             i = i + 1
         }
         ptrs[n + 1] = 0
-        let outPtr: usize = 0
-        let errPtr: usize = 0
+        let outPtr: u64 = 0
+        let errPtr: u64 = 0
         rc := __sys_exec_io(resolved, ptrs, null, __str_to_ptr(input), __str_len(input), &outPtr, &errPtr)
-        outStr := if outPtr != 0 : __ptr_to_str(__usize_to_ptr(outPtr)) ? ""
-        errStr := if errPtr != 0 : __ptr_to_str(__usize_to_ptr(errPtr)) ? ""
+        outStr := if outPtr != 0 : __ptr_to_str(__usize_to_ptr(usize(outPtr))) ? ""
+        errStr := if errPtr != 0 : __ptr_to_str(__usize_to_ptr(usize(errPtr))) ? ""
         ExecResult{exitCode: rc, stdout: outStr, stderr: errStr}
     }
 
