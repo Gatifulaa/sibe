@@ -1099,7 +1099,7 @@ pub impl CodeGen {
         entPtr := entries.get(fullName)
         if entPtr == null { return }
         ent := entPtr as *StructEntry
-        visited.set(fullName, "1" as *u8)
+        visited.set(fullName, __str_to_ptr("1"))
         if ent.st != null {
             let st: *ast.StructDecl = ent.st
             let i: usize = 0

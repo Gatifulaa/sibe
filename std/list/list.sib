@@ -183,7 +183,7 @@ pub impl StrList {
             nc := growListCap(l.cap, elemSz, "StrList.push")
             nr := allocListBuf(nc, elemSz, "StrList.push")
             if l.len > 0 {
-                __memcpy(nr, l.items as *u8, l.len * elemSz)
+                unsafe { __memcpy(nr, l.items as *u8, l.len * elemSz) }
             }
             unsafe { l.items = nr as *string }
             l.cap = nc
@@ -258,7 +258,7 @@ pub impl StrList {
     func clone(l: *StrList) StrList {
         let out: StrList = strListWithCap(if l.cap < 8 : usize(8) ? l.cap)
         if l.len > 0 {
-            __memcpy(out.items as *u8, l.items as *u8, l.len * sizeof(string))
+            unsafe { __memcpy(out.items as *u8, l.items as *u8, l.len * sizeof(string)) }
             out.len = l.len
         }
         out

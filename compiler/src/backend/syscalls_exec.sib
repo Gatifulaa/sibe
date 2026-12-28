@@ -157,15 +157,15 @@ pub {
 
     func pushWinDecl(a: *mem.Arena, raw: *arena_list.ArenaList, isWinX86: bool, decl: string) {
         if !isWinX86 {
-            raw.push(decl as *u8)
+            raw.push(__str_to_ptr(decl))
             return
         }
         if bytes.strStartsWith(decl, "declare ") {
             rest := arena_list.arenaSlice(a, decl, 8, bytes.strLen(decl))
-            raw.push(arena_list.arenaConcat(a, "declare x86_stdcallcc ", rest) as *u8)
+            raw.push(__str_to_ptr(arena_list.arenaConcat(a, "declare x86_stdcallcc ", rest)))
             return
         }
-        raw.push(decl as *u8)
+        raw.push(__str_to_ptr(decl))
     }
 
     func emitSysExec(arena: *mem.Arena, tgt: target.Target, opaque: bool, p: string, pp: string, ppp: string, p32: string, p64: string) string {

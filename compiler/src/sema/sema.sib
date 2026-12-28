@@ -243,12 +243,12 @@ impl Analyzer {
 
     func addDiag(a: *Analyzer, line: usize, col: usize, code: string, cat: string, msg: string, spanMsg: string, help: string) {
         formatted := diag.formatStyledError(a.arena, a.filename, code, cat, line, col, a.source, msg, spanMsg, help)
-        a.errors.push(formatted as *u8)
+        a.errors.push(__str_to_ptr(formatted))
     }
 
     func addDiagMulti(a: *Analyzer, line: usize, col: usize, code: string, msg: string, spans: *arena_list.ArenaList, help: string) {
         formatted := diag.formatDiagMulti(a.arena, "error", a.filename, code, line, col, a.source, msg, spans, help)
-        a.errors.push(formatted as *u8)
+        a.errors.push(__str_to_ptr(formatted))
     }
 
     func spanLenOfTokenAt(a: *Analyzer, line: usize, col: usize) usize {
@@ -413,7 +413,7 @@ impl Analyzer {
 
     func addWarn(a: *Analyzer, line: usize, col: usize, code: string, cat: string, msg: string, spanMsg: string, help: string) {
         formatted := diag.formatStyledWarning(a.arena, a.filename, code, cat, line, col, a.source, msg, spanMsg, help)
-        a.warnings.push(formatted as *u8)
+        a.warnings.push(__str_to_ptr(formatted))
     }
 
     func flushOwnErrors(a: *Analyzer) {
@@ -1512,8 +1512,20 @@ impl Analyzer {
         } else if expr.kind == ast.EXPR_INDEX {
             res = a.analyzeIndexExpr(expr)
         } else if expr.kind == ast.EXPR_CAST {
-            _ := a.analyzeExpr(expr.left, true)
-            res = if !ast.isNoType(expr.ty) : a.resolveAstTypeInPkg(expr.ty, a.pkgName) ? a.unknownType()
+            srcTy := a.analyzeExpr(expr.left, true)
+            dstTy := if !ast.isNoType(expr.ty) : a.resolveAstTypeInPkg(expr.ty, a.pkgName) ? a.unknownType()
+            if srcTy.kind == types.KIND_STRING && dstTy.kind == types.KIND_POINTER {
+                a.addDiag(expr.line, expr.col, "E0212", "type", "cannot cast 'string' directly to a pointer", "string is not a raw pointer", "use a safe byte buffer; C APIs require explicit conversion inside an unsafe block")
+            } else if srcTy.kind == types.KIND_POINTER && dstTy.kind == types.KIND_STRING {
+                a.addDiag(expr.line, expr.col, "E0212", "type", "cannot cast a pointer directly to 'string'", "string is not constructed from a raw pointer", "use a safe byte buffer or wrap a NUL-terminated C pointer inside an unsafe block")
+            } else if srcTy.kind == types.KIND_POINTER && dstTy.kind == types.KIND_POINTER && a.unsafeDepth == 0 {
+                let sElStr: bool = srcTy.elem != null && (srcTy.elem as *types.Type).kind == types.KIND_STRING
+                let dElStr: bool = dstTy.elem != null && (dstTy.elem as *types.Type).kind == types.KIND_STRING
+                if sElStr || dElStr {
+                    a.addDiag(expr.line, expr.col, "E0625", "unsafe", "cannot cast a pointer involving 'string' outside an 'unsafe' block", "reinterpreting '*string' pointers can violate string invariants", "unsafe { /* pointer cast */ }")
+                }
+            }
+            res = dstTy
         } else if expr.kind == ast.EXPR_SIZEOF {
             if !ast.isNoType(expr.ty) && a.resolveAstTypeOpt(expr.ty, a.pkgName) == null {
                 a.addDiag(expr.line, expr.col, "E0201", "type", "unknown type in sizeof", "unknown type", "")

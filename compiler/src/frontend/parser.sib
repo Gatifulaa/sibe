@@ -470,7 +470,7 @@ impl Parser {
                 }
                 path := p.parseImportPath()
                 if bytes.strLen(path) > 0 {
-                    imp.aliases.push(path as *u8)
+                    imp.aliases.push(__str_to_ptr(path))
                 }
                 if p.pos == beforePos {
                     p.advance()
@@ -1391,7 +1391,7 @@ impl Parser {
                         while !p.atKind(lexer.TOK_RPAREN) && !p.atKind(lexer.TOK_EOF) {
                             if p.atKind(lexer.TOK_IDENT) {
                                 bt := p.advance()
-                                arm.binds.push(bt.lexeme as *u8)
+                                arm.binds.push(__str_to_ptr(bt.lexeme))
                             } else {
                                 p.addErr(p.cur(), "expected binding identifier in tuple pattern")
                                 p.advance()
@@ -1408,10 +1408,10 @@ impl Parser {
                                     p.advance()
                                     if p.atKind(lexer.TOK_IDENT) {
                                         bt := p.advance()
-                                        arm.fieldBinds.push(bt.lexeme as *u8)
+                                        arm.fieldBinds.push(__str_to_ptr(bt.lexeme))
                                     }
                                 } else {
-                                    arm.fieldBinds.push(ft.lexeme as *u8)
+                                    arm.fieldBinds.push(__str_to_ptr(ft.lexeme))
                                 }
                             } else {
                                 p.addErr(p.cur(), "expected field name in struct pattern")

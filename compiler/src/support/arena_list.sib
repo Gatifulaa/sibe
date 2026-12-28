@@ -198,7 +198,7 @@ pub impl ArenaStrList {
             nc := if l.cap == 0 : usize(8) ? (if l.cap > maxArenaElems() / 2 : maxArenaElems() ? l.cap * 2)
             nr := arenaAllocZeroed(l.arena, nc * sizeof(string))
             if l.len > 0 {
-                __memcpy(nr, l.items as *u8, l.len * sizeof(string))
+                unsafe { __memcpy(nr, l.items as *u8, l.len * sizeof(string)) }
             }
             unsafe { l.items = nr as *string }
             l.cap = nc

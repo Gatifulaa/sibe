@@ -1,10 +1,26 @@
 import {
     std/bytes
+    std/list
+    std/map
     std/mem
     frontend/parser
     sema/sema
     codegen/codegen
+    codegen/codegen_types
     backend/target
+    support/arena_list
+}
+
+func assertErrCode(src: string, name: string, code: string) {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    prog := parser.parseProgram(a, src, name)
+    assertEq(prog.errors.len(), usize(0))
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assert(an.errors.len() >= 1, name)
+    assert(bytes.strContains(__ptr_to_str(an.errors.get(0)), code), name)
+    a.destroy()
 }
 
 @test
@@ -17,8 +33,39 @@ func test_string_literal_embedded_nul_ir_and_no_collision() {
     an := sema.newAnalyzer(a, "Main")
     sema.analyzeProgram(an, prog)
     assertEq(an.errors.len(), usize(0))
-    ir := codegen.emitLLVMIR(a, "Main", prog, target.hostTarget(), an.nodeTypes, an.formatPlans, an.panicPlans, an.astArenas)
+    cg := codegen_types.newCodeGenForTarget(a, "Main", target.parseSpec(a, ""), true)
+    let progs: *arena_list.ArenaList = arena_list.newArenaList(a, 2)
+    progs.push(prog as *u8)
+    ir := codegen.generateAll(cg, progs, prog)
     assert(bytes.strContains(ir, "[4 x i8] c\"a\\00b\\00\""), "IR must preserve embedded NUL in a\\0b")
     assert(bytes.strContains(ir, "[4 x i8] c\"a\\00c\\00\""), "IR must preserve embedded NUL in a\\0c without collision")
     a.destroy()
+}
+
+@test
+func test_s3_prep_containers_by_value() {
+    let sl: list.StrList = list.newStrList()
+    sl.push("alpha")
+    sl.push("beta")
+    assertEq(sl.len(), usize(2))
+    assertEq(sl.get(0), "alpha")
+    assertEq(sl.get(1), "beta")
+    assertEq(sl.join(","), "alpha,beta")
+
+    let sm: map.StrMap = map.newStrMap()
+    sm.setStr("k1", "v1")
+    sm.setStr("k2", "v2")
+    assertEq(sm.len(), usize(2))
+    v1 := sm.getStr("k1")
+    assert(v1 != null && v1 == "v1", "StrMap.getStr must return v1")
+    v2 := sm.getStr("k2")
+    assert(v2 != null && v2 == "v2", "StrMap.getStr must return v2")
+}
+
+@test
+func test_s3_prep_rejects_string_casts_and_unsafe_ptr_casts() {
+    assertErrCode("func f(s: string) *u8 { s as *u8 }\n", "str_as_ptr.sib", "E0212")
+    assertErrCode("func f(p: *u8) string { p as string }\n", "ptr_as_str.sib", "E0212")
+    assertErrCode("func f() *u8 { let s: string = \"hi\"; &s as *u8 }\n", "addr_str_as_ptr.sib", "E0625")
+    assertErrCode("func f(p: *u8) *string { p as *string }\n", "ptr_as_str_ptr.sib", "E0625")
 }
