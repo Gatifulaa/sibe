@@ -118,17 +118,17 @@ func cleanSlashPath(a: *mem.Arena, s: string) string {
                     // skip
                 } else if seg == ".." {
                     if segs.len() > 0 {
-                        top := segs.get(segs.len() - 1) as string
+                        top := __ptr_to_str(segs.get(segs.len() - 1))
                         if top != ".." {
                             segs.pop()
                         } else {
-                            segs.push(".." as *u8)
+                            segs.push(__str_to_ptr(".."))
                         }
                     } else {
-                        segs.push(".." as *u8)
+                        segs.push(__str_to_ptr(".."))
                     }
                 } else {
-                    segs.push(seg as *u8)
+                    segs.push(__str_to_ptr(seg))
                 }
             }
             start = i + 1
@@ -142,7 +142,7 @@ func cleanSlashPath(a: *mem.Arena, s: string) string {
     let si: usize = 0
     while si < segs.len() {
         if si > 0 { b.push('/') }
-        b.appendStr(segs.get(si) as string)
+        b.appendStr(__ptr_to_str(segs.get(si)))
         si = si + 1
     }
     b.toString()
@@ -163,7 +163,7 @@ func hashPartsHex(a: *mem.Arena, parts: *arena_list.ArenaList) string {
     let h2: u64 = 11400714819323198485
     let pi: usize = 0
     while pi < parts.len() {
-        p := parts.get(pi) as string
+        p := __ptr_to_str(parts.get(pi))
         sp := __str_to_ptr(p)
         let i: usize = 0
         while sp[i] != '\0' {
@@ -228,11 +228,11 @@ func importQualifier(a: *mem.Arena, impPath: string, depDir: string, fromDep: bo
         c1 := arena_list.arenaDupStr(a, os.joinPath(depDir, "sibe.gtt"))
         c2 := arena_list.arenaDupStr(a, os.joinPath(os.dirName(depDir), "sibe.gtt"))
         cands := arena_list.newArenaList(a, 2)
-        cands.push(c1 as *u8)
-        cands.push(c2 as *u8)
+        cands.push(__str_to_ptr(c1))
+        cands.push(__str_to_ptr(c2))
         let ci: usize = 0
         while ci < cands.len() {
-            cand := cands.get(ci) as string
+            cand := __ptr_to_str(cands.get(ci))
             if io.fileExists(cand) {
                 m := gtt.loadManifest(a, cand)
                 if m.ok && bytes.strLen(m.pkg.name) > 0 && bytes.strIndexOfByte(m.pkg.name, '-') < 0 {
@@ -267,7 +267,7 @@ func collectImportPaths(a: *mem.Arena, prog: *ast.Program) *arena_list.ArenaList
 func mergeImplMethodLists(dstMap: *arena_map.ArenaStrMap, srcMap: *arena_map.ArenaStrMap) {
     let i: usize = 0
     while i < srcMap.keys.len() {
-        key := __ptr_to_str(srcMap.keys.get(i))
+        key := srcMap.keys.get(i)
         srcVal := srcMap.get(key)
         if srcVal != null {
             srcList := srcVal as *arena_list.ArenaList
@@ -291,7 +291,7 @@ func mergeImplMethodLists(dstMap: *arena_map.ArenaStrMap, srcMap: *arena_map.Are
 func copyStrMap(dst: *arena_map.ArenaStrMap, src: *arena_map.ArenaStrMap) {
     let i: usize = 0
     while i < src.keys.len() {
-        k := __ptr_to_str(src.keys.get(i))
+        k := src.keys.get(i)
         dst.set(k, src.get(k))
         i = i + 1
     }
@@ -401,21 +401,21 @@ func resolveImportSource(a: *mem.Arena, impPath: string, fromDir: string, depRoo
                 cands := arena_list.newArenaList(a, 6)
                 if bytes.strLen(restSeg) == 0 {
                     base := os.baseName(rootDir)
-                    cands.push(arena_list.arenaDupStr(a, os.joinPath(os.joinPath(rootDir, "src"), "lib.sib")) as *u8)
-                    cands.push(arena_list.arenaDupStr(a, os.joinPath(rootDir, "lib.sib")) as *u8)
-                    cands.push(arena_list.arenaDupStr(a, os.joinPath(os.joinPath(rootDir, "src"), arena_list.arenaConcat(a, base, ".sib"))) as *u8)
-                    cands.push(arena_list.arenaDupStr(a, os.joinPath(rootDir, arena_list.arenaConcat(a, base, ".sib"))) as *u8)
-                    cands.push(arena_list.arenaDupStr(a, os.joinPath(rootDir, arena_list.arenaConcat(a, firstSeg, ".sib"))) as *u8)
+                    cands.push(__str_to_ptr(arena_list.arenaDupStr(a, os.joinPath(os.joinPath(rootDir, "src"), "lib.sib"))))
+                    cands.push(__str_to_ptr(arena_list.arenaDupStr(a, os.joinPath(rootDir, "lib.sib"))))
+                    cands.push(__str_to_ptr(arena_list.arenaDupStr(a, os.joinPath(os.joinPath(rootDir, "src"), arena_list.arenaConcat(a, base, ".sib")))))
+                    cands.push(__str_to_ptr(arena_list.arenaDupStr(a, os.joinPath(rootDir, arena_list.arenaConcat(a, base, ".sib")))))
+                    cands.push(__str_to_ptr(arena_list.arenaDupStr(a, os.joinPath(rootDir, arena_list.arenaConcat(a, firstSeg, ".sib")))))
                 } else {
                     subBase := os.baseName(restSeg)
-                    cands.push(arena_list.arenaDupStr(a, os.joinPath(os.joinPath(rootDir, "src"), arena_list.arenaConcat(a, restSeg, ".sib"))) as *u8)
-                    cands.push(arena_list.arenaDupStr(a, os.joinPath(os.joinPath(os.joinPath(rootDir, "src"), restSeg), arena_list.arenaConcat(a, subBase, ".sib"))) as *u8)
-                    cands.push(arena_list.arenaDupStr(a, os.joinPath(rootDir, arena_list.arenaConcat(a, restSeg, ".sib"))) as *u8)
-                    cands.push(arena_list.arenaDupStr(a, os.joinPath(os.joinPath(rootDir, restSeg), arena_list.arenaConcat(a, subBase, ".sib"))) as *u8)
+                    cands.push(__str_to_ptr(arena_list.arenaDupStr(a, os.joinPath(os.joinPath(rootDir, "src"), arena_list.arenaConcat(a, restSeg, ".sib")))))
+                    cands.push(__str_to_ptr(arena_list.arenaDupStr(a, os.joinPath(os.joinPath(os.joinPath(rootDir, "src"), restSeg), arena_list.arenaConcat(a, subBase, ".sib")))))
+                    cands.push(__str_to_ptr(arena_list.arenaDupStr(a, os.joinPath(rootDir, arena_list.arenaConcat(a, restSeg, ".sib")))))
+                    cands.push(__str_to_ptr(arena_list.arenaDupStr(a, os.joinPath(os.joinPath(rootDir, restSeg), arena_list.arenaConcat(a, subBase, ".sib")))))
                 }
                 let ci: usize = 0
                 while ci < cands.len() {
-                    cand := cands.get(ci) as string
+                    cand := __ptr_to_str(cands.get(ci))
                     res := tryReadCandidate(a, cand)
                     if res.ok || bytes.strLen(res.err) > 0 {
                         return res
@@ -429,27 +429,27 @@ func resolveImportSource(a: *mem.Arena, impPath: string, fromDir: string, depRoo
     base := os.baseName(cleaned)
     roots := arena_list.newArenaList(a, 12)
     if bytes.strLen(fromDir) > 0 {
-        roots.push(fromDir as *u8)
+        roots.push(__str_to_ptr(fromDir))
     }
     let ei: usize = 0
     while ei < extraRoots.len() {
-        er := extraRoots.get(ei) as string
+        er := __ptr_to_str(extraRoots.get(ei))
         if bytes.strLen(er) > 0 {
-            roots.push(er as *u8)
+            roots.push(__str_to_ptr(er))
         }
         ei = ei + 1
     }
     wd := os.workDir()
     if wd != null {
-        roots.push(arena_list.arenaDupStr(a, wd) as *u8)
-        roots.push(arena_list.arenaDupStr(a, os.joinPath(os.dirName(wd), "sibe")) as *u8)
+        roots.push(__str_to_ptr(arena_list.arenaDupStr(a, wd)))
+        roots.push(__str_to_ptr(arena_list.arenaDupStr(a, os.joinPath(os.dirName(wd), "sibe"))))
     }
     stdEnv := os.getenv("SIBE_STD")
     if stdEnv != null {
         st := arena_list.arenaTrim(a, stdEnv)
         if bytes.strLen(st) > 0 {
-            roots.push(st as *u8)
-            roots.push(arena_list.arenaDupStr(a, os.dirName(st)) as *u8)
+            roots.push(__str_to_ptr(st))
+            roots.push(__str_to_ptr(arena_list.arenaDupStr(a, os.dirName(st))))
         }
     }
     cliArgs := os.args()
@@ -465,11 +465,11 @@ func resolveImportSource(a: *mem.Arena, impPath: string, fromDir: string, depRoo
             }
             ed := arena_list.arenaDupStr(a, os.dirName(resolvedExe))
             if bytes.strLen(ed) > 0 && ed != "." {
-                roots.push(ed as *u8)
+                roots.push(__str_to_ptr(ed))
                 ep := arena_list.arenaDupStr(a, os.dirName(ed))
                 if bytes.strLen(ep) > 0 {
-                    roots.push(ep as *u8)
-                    roots.push(arena_list.arenaDupStr(a, os.dirName(ep)) as *u8)
+                    roots.push(__str_to_ptr(ep))
+                    roots.push(__str_to_ptr(arena_list.arenaDupStr(a, os.dirName(ep))))
                 }
             }
         }
@@ -477,7 +477,7 @@ func resolveImportSource(a: *mem.Arena, impPath: string, fromDir: string, depRoo
 
     let ri: usize = 0
     while ri < roots.len() {
-        r := roots.get(ri) as string
+        r := __ptr_to_str(roots.get(ri))
         c1 := arena_list.arenaDupStr(a, os.joinPath(r, arena_list.arenaConcat(a, cleaned, ".sib")))
         res1 := tryReadCandidate(a, c1)
         if res1.ok || bytes.strLen(res1.err) > 0 {
@@ -659,7 +659,7 @@ func visitUnit(
     unit.hash = hashPartsHex(a, depHashes)
     state.set(importKey, __str_to_ptr("2"))
     byKey.set(importKey, unit as *u8)
-    order.push(unit as *u8)
+    order.push(__str_to_ptr(unit))
     unit
 }
 
@@ -772,7 +772,7 @@ func collectTestTargets(a: *mem.Arena, units: *arena_list.ArenaList, filter: str
                         tt.name = fn.name
                         tt.mangledName = mangled
                         tt.displayName = display
-                        out.push(tt as *u8)
+                        out.push(__str_to_ptr(tt))
                     }
                 }
                 fi = fi + 1
@@ -831,7 +831,7 @@ pub {
         state := arena_map.newArenaStrMap(a, 32)
         byKey := arena_map.newArenaStrMap(a, 32)
         roots := arena_list.newArenaList(a, 12)
-        roots.push(arena_list.arenaDupStr(a, os.dirName(absEntry)) as *u8)
+        roots.push(__str_to_ptr(arena_list.arenaDupStr(a, os.dirName(absEntry))))
         let i: usize = 0
         while i < cfg.extraRoots.len() {
             roots.push(cfg.extraRoots.get(i))
@@ -847,16 +847,16 @@ pub {
 
         if cfg.testMode && cfg.testFiles.len() > 0 {
             usedPkgs := arena_map.newArenaStrMap(a, 32)
-            usedPkgs.set("Main", "1" as *u8)
+            usedPkgs.set("Main", __str_to_ptr("1"))
             let ui0: usize = 0
             while ui0 < res.order.len() {
                 u0 := res.order.get(ui0) as *LoadedPkg
-                usedPkgs.set(u0.pkgName, "1" as *u8)
+                usedPkgs.set(u0.pkgName, __str_to_ptr("1"))
                 ui0 = ui0 + 1
             }
             let tfi: usize = 0
             while tfi < cfg.testFiles.len() {
-                tf := cfg.testFiles.get(tfi) as string
+                tf := __ptr_to_str(cfg.testFiles.get(tfi))
                 absTf := makeAbsKey(a, tf)
                 if !state.has(absTf) {
                     trr := io.readFile(absTf)
@@ -877,7 +877,7 @@ pub {
                         candPkg = sb.toString()
                         suffixIdx = suffixIdx + 1
                     }
-                    usedPkgs.set(candPkg, "1" as *u8)
+                    usedPkgs.set(candPkg, __str_to_ptr("1"))
                     let tfErr: string = ""
                     tOpt := visitUnit(a, absTf, tf, os.dirName(absTf), tSrc, candPkg, cfg.depRoots, roots, state, byKey, res.order, &tfErr)
                     if tOpt == null {
@@ -942,7 +942,7 @@ pub {
         let ui: usize = 0
         while ui < graph.order.len() {
             u := graph.order.get(ui) as *LoadedPkg
-            programs.push(u.prog as *u8)
+            programs.push(__str_to_ptr(u.prog))
             ui = ui + 1
         }
 
@@ -976,20 +976,20 @@ pub {
             let hasLlvmSpec: bool = false
             let li: usize = 0
             while li < cfg.linkLibs.len() {
-                ls := cfg.linkLibs.get(li) as string
+                ls := __ptr_to_str(cfg.linkLibs.get(li))
                 ll := target.toLowerAscii(a, arena_list.arenaTrim(a, ls))
                 if ll == "llvm" || ll == "llvm-c" || ll == "llvm:static" || ll == "llvm-static" {
                     hasLlvmSpec = true
                 }
-                libs.push(ls as *u8)
+                libs.push(__str_to_ptr(ls))
                 li = li + 1
             }
             if hasLlvmFfiUse && !hasLlvmSpec {
-                libs.push("llvm:static" as *u8)
+                libs.push(__str_to_ptr("llvm:static"))
             }
             let si: usize = 0
             while si < libs.len() {
-                ls := libs.get(si) as string
+                ls := __ptr_to_str(libs.get(si))
                 ll := target.toLowerAscii(a, arena_list.arenaTrim(a, ls))
                 if ll == "llvm:static" || ll == "llvm-static" {
                     if libTgt.os == "windows" {
@@ -1067,7 +1067,7 @@ pub {
         if useLto {
             ltoParts := arena_list.newArenaList(a, graph.order.len() * 2 + 8)
             ltoParts.push(__str_to_ptr(compilerTag))
-            ltoParts.push("lto_v1" as *u8)
+            ltoParts.push(__str_to_ptr("lto_v1"))
             ltoParts.push(__str_to_ptr(tgtTriple))
             ltoParts.push(__str_to_ptr(manifestSig))
             ltoParts.push(__str_to_ptr(formatOptTag(a, opts, tc.llvmMajorVersion, hasMain, true)))
@@ -1079,7 +1079,7 @@ pub {
                 ui = ui + 1
             }
             if cfg.testMode {
-                ltoParts.push("test1" as *u8)
+                ltoParts.push(__str_to_ptr("test1"))
                 if bytes.strLen(cfg.testFilter) > 0 {
                     ltoParts.push(__str_to_ptr(cfg.testFilter))
                 }
@@ -1096,7 +1096,7 @@ pub {
             if ltoMiss {
                 irMods := arena_list.newArenaList(a, graph.order.len() + 2)
                 rtIr := syscalls.newSyscallGen(a, target.parseSpec(a, cfg.targetSpec), opaque).emitRuntimeModule()
-                irMods.push(rtIr as *u8)
+                irMods.push(__str_to_ptr(rtIr))
                 ui = 0
                 while ui < graph.order.len() {
                     u := graph.order.get(ui) as *LoadedPkg
@@ -1113,7 +1113,7 @@ pub {
                     if bytes.strLen(arena_list.arenaTrim(a, pkgIr)) == 0 {
                         return arena_list.arenaConcat(a, "code generation produced empty LLVM IR for ", u.pkgName)
                     }
-                    irMods.push(pkgIr as *u8)
+                    irMods.push(__str_to_ptr(pkgIr))
                     ui = ui + 1
                 }
                 emitTgt := target.parseSpec(a, cfg.targetSpec)
@@ -1131,12 +1131,12 @@ pub {
             } else {
                 cachedUnits = graph.order.len()
             }
-            objPaths.push(ltoObjPath as *u8)
+            objPaths.push(__str_to_ptr(ltoObjPath))
         } else {
             // 1. Shared runtime object
             rtParts := arena_list.newArenaList(a, 5)
             rtParts.push(__str_to_ptr(compilerTag))
-            rtParts.push("sibe_rt" as *u8)
+            rtParts.push(__str_to_ptr("sibe_rt"))
             rtParts.push(__str_to_ptr(tgtTriple))
             rtParts.push(__str_to_ptr(formatOptTag(a, opts, tc.llvmMajorVersion, false, false)))
             rtKey := hashPartsHex(a, rtParts)
@@ -1165,7 +1165,7 @@ pub {
                 }
                 rtRebuilt = true
             }
-            objPaths.push(rtObjPath as *u8)
+            objPaths.push(__str_to_ptr(rtObjPath))
 
             // 2. Per-package object files
             ui = 0
@@ -1180,7 +1180,7 @@ pub {
                 pkParts.push(__str_to_ptr(tgtTriple))
                 pkParts.push(__str_to_ptr(formatOptTag(a, opts, tc.llvmMajorVersion, isEntry, true)))
                 if cfg.testMode {
-                    pkParts.push("test1" as *u8)
+                    pkParts.push(__str_to_ptr("test1"))
                     if isEntry {
                         if bytes.strLen(cfg.testFilter) > 0 {
                             pkParts.push(__str_to_ptr(cfg.testFilter))
@@ -1233,7 +1233,7 @@ pub {
                 } else {
                     cachedUnits = cachedUnits + 1
                 }
-                objPaths.push(pkObjPath as *u8)
+                objPaths.push(__str_to_ptr(pkObjPath))
                 ui = ui + 1
             }
         }

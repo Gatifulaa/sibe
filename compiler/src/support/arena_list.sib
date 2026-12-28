@@ -15,6 +15,13 @@ pub {
         cap: usize
     }
 
+    struct ArenaStrList {
+        arena: *mem.Arena,
+        items: *string,
+        len: usize,
+        cap: usize
+    }
+
     func arenaAllocZeroed(a: *mem.Arena, sz: usize) *u8 {
         p := a.allocZeroed(sz)
         if p == null : panic("arena out of memory ({} bytes)", sz)
@@ -143,6 +150,60 @@ pub impl ArenaList {
             l.cap = nc
         }
         l.items[l.len] = item as usize
+        l.len = l.len + 1
+    }
+}
+
+pub {
+    func newArenaStrList(a: *mem.Arena, initCap: usize) *ArenaStrList {
+        c := if initCap < 8 : usize(8) ? initCap
+        if c > maxArenaElems() : panic("ArenaStrList: capacity overflow")
+        raw := arenaAllocZeroed(a, c * sizeof(string))
+        hdr := arenaAllocZeroed(a, sizeof(ArenaStrList)) as *ArenaStrList
+        hdr.arena = a
+        unsafe { hdr.items = raw as *string }
+        hdr.len = 0
+        hdr.cap = c
+        hdr
+    }
+}
+
+pub impl ArenaStrList {
+    func len(l: *ArenaStrList) usize {
+        l.len
+    }
+
+    func clear(l: *ArenaStrList) {
+        l.len = 0
+    }
+
+    func pop(l: *ArenaStrList) {
+        if l.len > 0 {
+            l.len = l.len - 1
+        }
+    }
+
+    func get(l: *ArenaStrList, idx: usize) string {
+        if idx >= l.len : panic("ArenaStrList.get: index {} out of bounds (len={})", idx, l.len)
+        l.items[idx]
+    }
+
+    func set(l: *ArenaStrList, idx: usize, item: string) {
+        if idx >= l.len : panic("ArenaStrList.set: index {} out of bounds (len={})", idx, l.len)
+        l.items[idx] = item
+    }
+
+    func push(l: *ArenaStrList, item: string) {
+        if l.len >= l.cap {
+            nc := if l.cap == 0 : usize(8) ? (if l.cap > maxArenaElems() / 2 : maxArenaElems() ? l.cap * 2)
+            nr := arenaAllocZeroed(l.arena, nc * sizeof(string))
+            if l.len > 0 {
+                unsafe { __memcpy(nr, l.items as *u8, l.len * sizeof(string)) }
+            }
+            unsafe { l.items = nr as *string }
+            l.cap = nc
+        }
+        l.items[l.len] = item
         l.len = l.len + 1
     }
 }

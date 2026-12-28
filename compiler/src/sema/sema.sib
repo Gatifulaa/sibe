@@ -243,12 +243,12 @@ impl Analyzer {
 
     func addDiag(a: *Analyzer, line: usize, col: usize, code: string, cat: string, msg: string, spanMsg: string, help: string) {
         formatted := diag.formatStyledError(a.arena, a.filename, code, cat, line, col, a.source, msg, spanMsg, help)
-        a.errors.push(formatted as *u8)
+        a.errors.push(__str_to_ptr(formatted))
     }
 
     func addDiagMulti(a: *Analyzer, line: usize, col: usize, code: string, msg: string, spans: *arena_list.ArenaList, help: string) {
         formatted := diag.formatDiagMulti(a.arena, "error", a.filename, code, line, col, a.source, msg, spans, help)
-        a.errors.push(formatted as *u8)
+        a.errors.push(__str_to_ptr(formatted))
     }
 
     func spanLenOfTokenAt(a: *Analyzer, line: usize, col: usize) usize {
@@ -395,7 +395,7 @@ impl Analyzer {
             let sc: *null_own.Scope = scOpt
             let ki: usize = 0
             while ki < sc.symbols.keys.len() {
-                cand := __ptr_to_str(sc.symbols.keys.get(ki))
+                cand := sc.symbols.keys.get(ki)
                 if cand != target && bytes.strLen(cand) >= 2 {
                     d := a.editDistLe2(target, cand)
                     if d < bestDist {
@@ -413,7 +413,7 @@ impl Analyzer {
 
     func addWarn(a: *Analyzer, line: usize, col: usize, code: string, cat: string, msg: string, spanMsg: string, help: string) {
         formatted := diag.formatStyledWarning(a.arena, a.filename, code, cat, line, col, a.source, msg, spanMsg, help)
-        a.warnings.push(formatted as *u8)
+        a.warnings.push(__str_to_ptr(formatted))
     }
 
     func flushOwnErrors(a: *Analyzer) {
@@ -1512,8 +1512,20 @@ impl Analyzer {
         } else if expr.kind == ast.EXPR_INDEX {
             res = a.analyzeIndexExpr(expr)
         } else if expr.kind == ast.EXPR_CAST {
-            _ := a.analyzeExpr(expr.left, true)
-            res = if !ast.isNoType(expr.ty) : a.resolveAstTypeInPkg(expr.ty, a.pkgName) ? a.unknownType()
+            srcTy := a.analyzeExpr(expr.left, true)
+            dstTy := if !ast.isNoType(expr.ty) : a.resolveAstTypeInPkg(expr.ty, a.pkgName) ? a.unknownType()
+            if srcTy.kind == types.KIND_STRING && dstTy.kind == types.KIND_POINTER {
+                a.addDiag(expr.line, expr.col, "E0212", "type", "cannot cast 'string' directly to a pointer", "string is not a raw pointer", "note: use a safe byte buffer; C APIs require explicit conversion inside an 'unsafe' block")
+            } else if srcTy.kind == types.KIND_POINTER && dstTy.kind == types.KIND_STRING {
+                a.addDiag(expr.line, expr.col, "E0212", "type", "cannot cast a pointer directly to 'string'", "string is not constructed from a raw pointer", "note: use a safe byte buffer or wrap a NUL-terminated C pointer inside an 'unsafe' block")
+            } else if srcTy.kind == types.KIND_POINTER && dstTy.kind == types.KIND_POINTER && a.unsafeDepth == 0 {
+                let sElStr: bool = srcTy.elem != null && (srcTy.elem as *types.Type).kind == types.KIND_STRING
+                let dElStr: bool = dstTy.elem != null && (dstTy.elem as *types.Type).kind == types.KIND_STRING
+                if sElStr || dElStr {
+                    a.addDiag(expr.line, expr.col, "E0625", "unsafe", "cannot cast a pointer involving 'string' outside an 'unsafe' block", "reinterpreting '*string' pointers can violate string invariants", "note: wrap the pointer cast in an 'unsafe { ... }' block only when the target layout and lifetime are guaranteed")
+                }
+            }
+            res = dstTy
         } else if expr.kind == ast.EXPR_SIZEOF {
             if !ast.isNoType(expr.ty) && a.resolveAstTypeOpt(expr.ty, a.pkgName) == null {
                 a.addDiag(expr.line, expr.col, "E0201", "type", "unknown type in sizeof", "unknown type", "")
@@ -1831,6 +1843,21 @@ impl Analyzer {
 
         if !types.areTypesCompatible(lt, rt) && !types.areTypesCompatible(rt, lt) {
             a.addDiag(ie.line, ie.col, "E0205", "type", "incompatible binary operand types", "type mismatch", "")
+            return a.unknownType()
+        }
+
+        let isArith: bool = ie.op == "+" || ie.op == "-" || ie.op == "*" || ie.op == "/" || ie.op == "%"
+        let isBitOrShift: bool = ie.op == "&" || ie.op == "|" || ie.op == "^" || ie.op == "<<" || ie.op == ">>"
+        if isArith && lt.kind != types.KIND_UNKNOWN && lt.kind != types.KIND_INT && lt.kind != types.KIND_FLOAT {
+            let msg: string = arena_list.arenaConcat(a.arena, "cannot apply '", arena_list.arenaConcat(a.arena, ie.op, arena_list.arenaConcat(a.arena, "' to '", arena_list.arenaConcat(a.arena, types.typeString(a.arena, lt), "' values"))))
+            // TODO(post-S3): revisit whether '+' should concatenate strings directly.
+            let note: string = if lt.kind == types.KIND_STRING && ie.op == "+" : "note: use format(\"{}{}\", a, b) to concatenate strings" ? "note: arithmetic operators require numeric operands"
+            a.addDiag(ie.line, ie.col, "E0205", "type", msg, "unsupported operand type", note)
+            return a.unknownType()
+        }
+        if isBitOrShift && lt.kind != types.KIND_UNKNOWN && lt.kind != types.KIND_INT {
+            let msg: string = arena_list.arenaConcat(a.arena, "cannot apply '", arena_list.arenaConcat(a.arena, ie.op, arena_list.arenaConcat(a.arena, "' to '", arena_list.arenaConcat(a.arena, types.typeString(a.arena, lt), "' values"))))
+            a.addDiag(ie.line, ie.col, "E0205", "type", msg, "unsupported operand type", "note: bitwise and shift operators require integer operands")
             return a.unknownType()
         }
 
@@ -2601,6 +2628,12 @@ impl Analyzer {
                     }
                     return a.usizeType()
                 }
+                if mNm == "copy" {
+                    if ast.exprIdListLen(args) != 0 {
+                        a.addDiag(fnE.line, fnE.col, "E0501", "call", "string.copy takes no arguments", "wrong argument count", "s.copy()")
+                    }
+                    return a.strType()
+                }
                 if mNm == "byteAt" {
                     if ast.exprIdListLen(args) != 1 {
                         a.addDiag(fnE.line, fnE.col, "E0501", "call", "string.byteAt takes 1 index argument", "wrong argument count", "s.byteAt(0)")
@@ -2638,6 +2671,7 @@ impl Analyzer {
                     if mNm == "get" { return elemT }
                     if mNm == "getOpt" { return types.wrapOptional(a.arena, elemT) }
                     if mNm == "remove" { return elemT }
+                    if mNm == "copy" { return recvT }
                 } else {
                     if mNm == "set" { return a.voidType() }
                     if mNm == "get" { return types.wrapOptional(a.arena, elemT) }
@@ -3236,6 +3270,212 @@ impl Analyzer {
         out
     }
 
+    // Option A (conservative): decide whether a method call returning a non-Copy value
+    // borrows from its receiver by analyzing the method body's return/tail expressions.
+    func exprBorrowsFromParam(a: *Analyzer, eid: ast.ExprId, selfName: string, methodName: string, methodPkg: string, tainted: *arena_map.ArenaStrMap, depth: i32) bool {
+        if depth > 12 || ast.isNoExpr(eid) { return true }
+        e := ast.getExprFromArenas(a.astArenas, eid)
+        if e.kind == ast.EXPR_INT || e.kind == ast.EXPR_FLOAT || e.kind == ast.EXPR_BOOL ||
+           e.kind == ast.EXPR_CHAR || e.kind == ast.EXPR_STRING || e.kind == ast.EXPR_NULL {
+            return false
+        }
+        if e.kind == ast.EXPR_IDENT {
+            if e.text == selfName { return true }
+            return tainted.has(e.text)
+        }
+        if e.kind == ast.EXPR_FIELD || e.kind == ast.EXPR_UNARY {
+            if e.kind == ast.EXPR_UNARY && !ast.isNoExpr(e.right) {
+                return a.exprBorrowsFromParam(e.right, selfName, methodName, methodPkg, tainted, depth + 1)
+            }
+            return a.exprBorrowsFromParam(e.left, selfName, methodName, methodPkg, tainted, depth + 1)
+        }
+        if e.kind == ast.EXPR_INDEX || e.kind == ast.EXPR_CAST {
+            return a.exprBorrowsFromParam(e.left, selfName, methodName, methodPkg, tainted, depth + 1)
+        }
+        if e.kind == ast.EXPR_STRUCT_LIT {
+            if e.items != null {
+                items := e.items as *arena_list.ArenaList
+                let i: usize = 0
+                while i < items.len() {
+                    fi := items.get(i) as *ast.FieldInitNode
+                    if a.exprBorrowsFromParam(fi.val, selfName, methodName, methodPkg, tainted, depth + 1) {
+                        return true
+                    }
+                    i = i + 1
+                }
+            }
+            return false
+        }
+        if e.kind == ast.EXPR_ARRAY {
+            if e.exprItems != null {
+                items := e.exprItems as *ast.ExprIdList
+                let i: usize = 0
+                while i < ast.exprIdListLen(items) {
+                    if a.exprBorrowsFromParam(ast.getExprId(items, i), selfName, methodName, methodPkg, tainted, depth + 1) {
+                        return true
+                    }
+                    i = i + 1
+                }
+            }
+            return false
+        }
+        if e.kind == ast.EXPR_IF {
+            if !ast.isNoExpr(e.left) && a.exprBorrowsFromParam(e.left, selfName, methodName, methodPkg, tainted, depth + 1) { return true }
+            if !ast.isNoExpr(e.right) && a.exprBorrowsFromParam(e.right, selfName, methodName, methodPkg, tainted, depth + 1) { return true }
+            return false
+        }
+        if e.kind == ast.EXPR_CALL && !ast.isNoExpr(e.left) {
+            cal := ast.getExprFromArenas(a.astArenas, e.left)
+            if cal.kind == ast.EXPR_FIELD && cal.text == "copy" {
+                return false
+            }
+            if cal.kind == ast.EXPR_IDENT {
+                if cal.text == methodName { return true }
+                let fnOpt: ?*u8 = a.funcDecls.get(mangleName(a.arena, methodPkg, cal.text))
+                if fnOpt == null && methodPkg != a.pkgName {
+                    piOpt := a.importedPkgs.get(methodPkg)
+                    if piOpt != null {
+                        pi := piOpt as *null_own.PackageInfo
+                        fnOpt = pi.funcs.get(cal.text)
+                    }
+                }
+                if fnOpt == null {
+                    if cal.text == "__alloc" || cal.text == "__str_concat_len" { return false }
+                    return true
+                }
+                let fnd: *ast.FuncDecl = fnOpt as *ast.FuncDecl
+                if fnd.isExtern { return true }
+                // Non-Copy-free helpers called with Copy-only args cannot carry a borrow from self.
+                if !types.isCopyType(a.resolveAstTypeInPkg(fnd.retTy, methodPkg)) {
+                    // Check each parameter type: if a parameter is Copy, its argument cannot transfer a borrow.
+                    if e.exprItems != null {
+                        args := e.exprItems as *ast.ExprIdList
+                        let i: usize = 0
+                        while i < ast.exprIdListLen(args) {
+                            let paramIsCopy: bool = false
+                            if i < fnd.params.len() {
+                                let pd: *ast.ParamDecl = fnd.params.get(i) as *ast.ParamDecl
+                                let pTy: *types.Type = a.resolveAstTypeInPkg(pd.ty, methodPkg)
+                                if types.isCopyType(pTy) { paramIsCopy = true }
+                            }
+                            if !paramIsCopy && a.exprBorrowsFromParam(ast.getExprId(args, i), selfName, methodName, methodPkg, tainted, depth + 1) {
+                                return true
+                            }
+                            i = i + 1
+                        }
+                    }
+                    return false
+                }
+            }
+            if cal.kind == ast.EXPR_FIELD {
+                if cal.text == methodName { return true }
+                if a.exprBorrowsFromParam(cal.left, selfName, methodName, methodPkg, tainted, depth + 1) {
+                    return true
+                }
+            }
+            if e.exprItems != null {
+                args := e.exprItems as *ast.ExprIdList
+                let i: usize = 0
+                while i < ast.exprIdListLen(args) {
+                    if a.exprBorrowsFromParam(ast.getExprId(args, i), selfName, methodName, methodPkg, tainted, depth + 1) {
+                        return true
+                    }
+                    i = i + 1
+                }
+            }
+            return false
+        }
+        true
+    }
+
+    func stmtBorrowsFromParam(a: *Analyzer, sid: ast.StmtId, selfName: string, methodName: string, methodPkg: string, tainted: *arena_map.ArenaStrMap, isTail: bool, depth: i32) bool {
+        if depth > 12 || ast.isNoStmt(sid) { return false }
+        st := ast.getStmtFromArenas(a.astArenas, sid)
+        if st.kind == ast.STMT_RETURN {
+            if ast.isNoExpr(st.expr) { return false }
+            return a.exprBorrowsFromParam(st.expr, selfName, methodName, methodPkg, tainted, depth + 1)
+        }
+        if st.kind == ast.STMT_LET {
+            if !ast.isNoExpr(st.expr) && a.exprBorrowsFromParam(st.expr, selfName, methodName, methodPkg, tainted, depth + 1) {
+                tainted.set(st.name, __str_to_ptr("1"))
+            }
+            return false
+        }
+        if st.kind == ast.STMT_ASSIGN {
+            if !ast.isNoExpr(st.target) && !ast.isNoExpr(st.expr) {
+                lhs := ast.getExprFromArenas(a.astArenas, st.target)
+                if lhs.kind == ast.EXPR_IDENT && a.exprBorrowsFromParam(st.expr, selfName, methodName, methodPkg, tainted, depth + 1) {
+                    tainted.set(lhs.text, __str_to_ptr("1"))
+                }
+            }
+            return false
+        }
+        if st.kind == ast.STMT_BLOCK {
+            if st.stmts == null { return false }
+            items := st.stmts as *ast.StmtIdList
+            let n: usize = ast.stmtIdListLen(items)
+            let i: usize = 0
+            while i < n {
+                last := isTail && (i + 1 == n)
+                if a.stmtBorrowsFromParam(ast.getStmtId(items, i), selfName, methodName, methodPkg, tainted, last, depth + 1) {
+                    return true
+                }
+                i = i + 1
+            }
+            return false
+        }
+        if st.kind == ast.STMT_IF {
+            if a.stmtBorrowsFromParam(st.body, selfName, methodName, methodPkg, tainted, isTail, depth + 1) { return true }
+            if a.stmtBorrowsFromParam(st.elseBody, selfName, methodName, methodPkg, tainted, isTail, depth + 1) { return true }
+            return false
+        }
+        if st.kind == ast.STMT_WHILE {
+            return a.stmtBorrowsFromParam(st.body, selfName, methodName, methodPkg, tainted, false, depth + 1)
+        }
+        if st.kind == ast.STMT_EXPR && isTail {
+            if ast.isNoExpr(st.expr) { return false }
+            let ex: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, st.expr)
+            if ex.kind == ast.EXPR_MATCH && ex.items != null {
+                arms := ex.items as *arena_list.ArenaList
+                let ai: usize = 0
+                while ai < arms.len() {
+                    arm := arms.get(ai) as *ast.MatchArmNode
+                    if !ast.isNoStmt(arm.body) && a.stmtBorrowsFromParam(arm.body, selfName, methodName, methodPkg, tainted, true, depth + 1) {
+                        return true
+                    }
+                    ai = ai + 1
+                }
+                return false
+            }
+            return a.exprBorrowsFromParam(st.expr, selfName, methodName, methodPkg, tainted, depth + 1)
+        }
+        false
+    }
+
+    func methodCallReturnsBorrow(a: *Analyzer, cal: *ast.ExprNode, recvTypeOpt: ?*types.Type) bool {
+        if cal.text == "copy" { return false }
+        if recvTypeOpt == null { return true }
+        let rt: *types.Type = recvTypeOpt
+        if rt.kind == types.KIND_POINTER && rt.elem != null {
+            let el: *types.Type = rt.elem
+            rt = el
+        }
+        if rt.kind == types.KIND_GENERIC {
+            return cal.text != "copy"
+        }
+        if rt.kind != types.KIND_STRUCT && rt.kind != types.KIND_ENUM {
+            return true
+        }
+        mOpt := a.lookupMethod(rt, cal.text)
+        if mOpt == null { return true }
+        let fn: *ast.FuncDecl = mOpt as *ast.FuncDecl
+        if fn.isExtern || ast.isNoStmt(fn.body) || fn.params.len() == 0 { return true }
+        mPkg := if bytes.strLen(rt.pkg) == 0 : a.pkgName ? rt.pkg
+        p0 := fn.params.get(0) as *ast.ParamDecl
+        tainted := arena_map.newArenaStrMap(a.arena, 16)
+        a.stmtBorrowsFromParam(fn.body, p0.name, fn.name, mPkg, tainted, true, 0)
+    }
+
     func analyzeLetStmt(a: *Analyzer, stId: ast.StmtId) {
         st := ast.getStmtFromArenas(a.astArenas, stId)
         a.warnSemi(st.hasSemi, st.semiLine, st.semiCol)
@@ -3380,14 +3620,18 @@ impl Analyzer {
             if exB.kind == ast.EXPR_CALL && !ast.isNoExpr(exB.left) {
                 let cal: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, exB.left)
                 if cal.kind == ast.EXPR_FIELD && !ast.isNoExpr(cal.left) {
-                    // Signature-based borrow tracking: any method returning a non-Copy value
-                    // borrows from its receiver regardless of method name (first(), get(), slice(), etc.).
+                    // Option A (conservative): analyze method body return/tail expressions.
+                    // Returns that derive from self, contain borrowed fields, recurse, or call unknown/extern
+                    // functions remain borrowed; freshly constructed owned values (e.g. clone(), copy()) do not.
                     if !types.isCopyType(finalT) {
                         let recv: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, cal.left)
                         if recv.kind == ast.EXPR_IDENT {
                             srcOpt := a.scope.resolve(recv.text)
                             if srcOpt != null {
-                                a.own.addBorrowedFrom(sym, srcOpt as *null_own.Symbol)
+                                let srcSym: *null_own.Symbol = srcOpt as *null_own.Symbol
+                                if a.methodCallReturnsBorrow(cal, srcSym.resolvedType) {
+                                    a.own.addBorrowedFrom(sym, srcSym)
+                                }
                             }
                         }
                     }

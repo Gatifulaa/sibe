@@ -630,6 +630,10 @@ pub {
             return generatePanicExpr(cg, e)
         }
         if e.kind == ast.EXPR_STRING {
+            if e.strBytes != null {
+                let rp: *u8 = e.strBytes
+                return cg.emitStringGlobalLitBytes(rp, e.strLen, e.text)
+            }
             return cg.emitStringGlobalLit(e.text)
         }
         if e.kind == ast.EXPR_IDENT {
@@ -3021,6 +3025,46 @@ vb.appendStr("__")
                         ca.push(sv as *u8)
                         return emitCheckedI64ToSize(cg, codegen_ops.emitTypedCall(cg, "@__sibe_strlen", ca, "i64", codegen_ops.tyI64(cg.arena)), false)
                     }
+                    if fnE.text == "copy" {
+                        cg.sc.needStrLen = true
+                        cg.sc.needAlloc = true
+                        cg.sc.needMemcpy = true
+                        i8p := cg.i8PtrType()
+                        slen := cg.newTemp()
+                        lb := arena_list.newArenaBuf(cg.arena, 64)
+                        lb.appendStr(slen)
+                        lb.appendStr(" = call i64 @__sibe_strlen(")
+                        lb.appendStr(i8p)
+                        lb.push(' ')
+                        lb.appendStr(sv.reg)
+                        lb.push(')')
+                        cg.pushInstr(cg.curBB(), lb.toString())
+                        allocSz := cg.newTemp()
+                        cg.emitTypedOp(cg.curBB(), allocSz, "add", "i64", slen, "1")
+                        np := cg.newTemp()
+                        ab := arena_list.newArenaBuf(cg.arena, 64)
+                        ab.appendStr(np)
+                        ab.appendStr(" = call ")
+                        ab.appendStr(i8p)
+                        ab.appendStr(" @__sibe_alloc(i64 ")
+                        ab.appendStr(allocSz)
+                        ab.push(')')
+                        cg.pushInstr(cg.curBB(), ab.toString())
+                        mb := arena_list.newArenaBuf(cg.arena, 96)
+                        mb.appendStr("call void @__sibe_memcpy(")
+                        mb.appendStr(i8p)
+                        mb.push(' ')
+                        mb.appendStr(np)
+                        mb.appendStr(", ")
+                        mb.appendStr(i8p)
+                        mb.push(' ')
+                        mb.appendStr(sv.reg)
+                        mb.appendStr(", i64 ")
+                        mb.appendStr(allocSz)
+                        mb.push(')')
+                        cg.pushInstr(cg.curBB(), mb.toString())
+                        return codegen_types.newIRVal(cg.arena, np, i8p, codegen_ops.tyString(cg.arena))
+                    }
                     if fnE.text == "byteAt" {
                         cg.sc.needStrLen = true
                         tI64 := types.makePrimType(cg.arena, types.KIND_INT, "i64", 64, true, false, false)
@@ -4929,6 +4973,159 @@ lv.sibeType = fSibe
             return emitCheckedI64ToSize(cg, codegen_types.newIRVal(cg.arena, lv, "i64", codegen_ops.tyI64(cg.arena)), false)
         }
 
+        if mName == "copy" {
+            cg.sc.needAlloc = true
+            cg.sc.needMemcpy = true
+            if elemT.kind == types.KIND_STRING {
+                cg.sc.needStrLen = true
+            }
+            curLen := cg.newTemp()
+            cg.emitLoad(cg.curBB(), curLen, lenPtrFld, "i64")
+            curCap := cg.newTemp()
+            cg.emitLoad(cg.curBB(), curCap, capPtrFld, "i64")
+            curData := cg.newTemp()
+            cg.emitLoad(cg.curBB(), curData, dataPtrFld, "ptr")
+
+            // Allocate new backing buffer matching curCap (minimum 8 when non-empty/zero).
+            isSmall := cg.newTemp()
+            cg.emitTypedICmp(cg.curBB(), isSmall, "ult", "i64", curCap, "8")
+            newCap := cg.newTemp()
+            ncb := arena_list.newArenaBuf(cg.arena, 64)
+            ncb.appendStr(newCap)
+            ncb.appendStr(" = select i1 ")
+            ncb.appendStr(isSmall)
+            ncb.appendStr(", i64 8, i64 ")
+            ncb.appendStr(curCap)
+            cg.pushInstr(cg.curBB(), ncb.toString())
+
+            szStr := arena_list.newArenaBuf(cg.arena, 16)
+            szStr.appendI64(elemSz)
+            allocBytes := cg.newTemp()
+            cg.emitTypedOp(cg.curBB(), allocBytes, "mul", "i64", newCap, szStr.toString())
+            newData := cg.newTemp()
+            ab := arena_list.newArenaBuf(cg.arena, 64)
+            ab.appendStr(newData)
+            ab.appendStr(" = call ptr @__sibe_alloc(i64 ")
+            ab.appendStr(allocBytes)
+            ab.push(')')
+            cg.pushInstr(cg.curBB(), ab.toString())
+
+            hasElems := cg.newTemp()
+            cg.emitTypedICmp(cg.curBB(), hasElems, "ugt", "i64", curLen, "0")
+            copyBB := cg.newBasicBlock("list.copy.body")
+            doneBB := cg.newBasicBlock("list.copy.done")
+            cg.emitCondBr(cg.curBB(), hasElems, copyBB.name, doneBB.name)
+            fc.currentBB = copyBB
+            fc.blocks.push(copyBB as *u8)
+            copyBytes := cg.newTemp()
+            cg.emitTypedOp(cg.curBB(), copyBytes, "mul", "i64", curLen, szStr.toString())
+            mb := arena_list.newArenaBuf(cg.arena, 96)
+            mb.appendStr("call void @__sibe_memcpy(ptr ")
+            mb.appendStr(newData)
+            mb.appendStr(", ptr ")
+            mb.appendStr(curData)
+            mb.appendStr(", i64 ")
+            mb.appendStr(copyBytes)
+            mb.push(')')
+            cg.pushInstr(copyBB, mb.toString())
+
+            // Deep copy string elements so mutating/freeing either list stays independent.
+            if elemT.kind == types.KIND_STRING {
+                iP := cg.newTemp()
+                cg.emitAllocaInEntry(iP, "i64")
+                cg.emitStore(copyBB, "0", iP, "i64")
+                lpHdr := cg.newBasicBlock("list.copy.str.hdr")
+                lpBody := cg.newBasicBlock("list.copy.str.body")
+                cg.emitBr(copyBB, lpHdr.name)
+                fc.currentBB = lpHdr
+                fc.blocks.push(lpHdr as *u8)
+                iv := cg.newTemp()
+                cg.emitLoad(lpHdr, iv, iP, "i64")
+                more := cg.newTemp()
+                cg.emitTypedICmp(lpHdr, more, "ult", "i64", iv, curLen)
+                cg.emitCondBr(lpHdr, more, lpBody.name, doneBB.name)
+                fc.currentBB = lpBody
+                fc.blocks.push(lpBody as *u8)
+                sp := cg.newTemp()
+                spb := arena_list.newArenaBuf(cg.arena, 64)
+                spb.appendStr(sp)
+                spb.appendStr(" = getelementptr ptr, ptr ")
+                spb.appendStr(newData)
+                spb.appendStr(", i64 ")
+                spb.appendStr(iv)
+                cg.pushInstr(lpBody, spb.toString())
+                oldS := cg.newTemp()
+                cg.emitLoad(lpBody, oldS, sp, "ptr")
+                sl := cg.newTemp()
+                slb := arena_list.newArenaBuf(cg.arena, 64)
+                slb.appendStr(sl)
+                slb.appendStr(" = call i64 @__sibe_strlen(ptr ")
+                slb.appendStr(oldS)
+                slb.push(')')
+                cg.pushInstr(lpBody, slb.toString())
+                sa := cg.newTemp()
+                cg.emitTypedOp(lpBody, sa, "add", "i64", sl, "1")
+                dupS := cg.newTemp()
+                db := arena_list.newArenaBuf(cg.arena, 64)
+                db.appendStr(dupS)
+                db.appendStr(" = call ptr @__sibe_alloc(i64 ")
+                db.appendStr(sa)
+                db.push(')')
+                cg.pushInstr(lpBody, db.toString())
+                dmb := arena_list.newArenaBuf(cg.arena, 96)
+                dmb.appendStr("call void @__sibe_memcpy(ptr ")
+                dmb.appendStr(dupS)
+                dmb.appendStr(", ptr ")
+                dmb.appendStr(oldS)
+                dmb.appendStr(", i64 ")
+                dmb.appendStr(sa)
+                dmb.push(')')
+                cg.pushInstr(lpBody, dmb.toString())
+                cg.emitStore(lpBody, dupS, sp, "ptr")
+                inext := cg.newTemp()
+                cg.emitTypedOp(lpBody, inext, "add", "i64", iv, "1")
+                cg.emitStore(lpBody, inext, iP, "i64")
+                cg.emitBr(lpBody, lpHdr.name)
+            } else {
+                cg.emitBr(copyBB, doneBB.name)
+            }
+
+            fc.currentBB = doneBB
+            fc.blocks.push(doneBB as *u8)
+            s1 := cg.newTemp()
+            sb1 := arena_list.newArenaBuf(cg.arena, 96)
+            sb1.appendStr(s1)
+            sb1.appendStr(" = insertvalue ")
+            sb1.appendStr(cLLVM)
+            sb1.appendStr(" zeroinitializer, ptr ")
+            sb1.appendStr(newData)
+            sb1.appendStr(", 0")
+            cg.pushInstr(doneBB, sb1.toString())
+            s2 := cg.newTemp()
+            sb2 := arena_list.newArenaBuf(cg.arena, 96)
+            sb2.appendStr(s2)
+            sb2.appendStr(" = insertvalue ")
+            sb2.appendStr(cLLVM)
+            sb2.push(' ')
+            sb2.appendStr(s1)
+            sb2.appendStr(", i64 ")
+            sb2.appendStr(curLen)
+            sb2.appendStr(", 1")
+            cg.pushInstr(doneBB, sb2.toString())
+            s3 := cg.newTemp()
+            sb3 := arena_list.newArenaBuf(cg.arena, 96)
+            sb3.appendStr(s3)
+            sb3.appendStr(" = insertvalue ")
+            sb3.appendStr(cLLVM)
+            sb3.push(' ')
+            sb3.appendStr(s2)
+            sb3.appendStr(", i64 ")
+            sb3.appendStr(newCap)
+            sb3.appendStr(", 2")
+            cg.pushInstr(doneBB, sb3.toString())
+            return codegen_types.newIRVal(cg.arena, s3, cLLVM, cType)
+        }
+
         if mName == "push" {
             val := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), elemT), elemT)
             curLen := cg.newTemp()
@@ -6549,13 +6746,13 @@ out.appendStr(retLLVM)
 
         let iki: usize = 0
         while iki < directImports.keys.len() {
-            impName := __ptr_to_str(directImports.keys.get(iki))
+            impName := directImports.keys.get(iki)
             piPtr := directImports.get(impName)
             if piPtr != null {
                 pkgInfo := piPtr as *null_own.PackageInfo
                 let k: usize = 0
                 while k < pkgInfo.funcs.keys.len() {
-                    fnm := __ptr_to_str(pkgInfo.funcs.keys.get(k))
+                    fnm := pkgInfo.funcs.keys.get(k)
                     fnPtr := pkgInfo.funcs.get(fnm)
                     if fnPtr != null {
                         fn := fnPtr as *ast.FuncDecl
@@ -6570,7 +6767,7 @@ out.appendStr(retLLVM)
                 }
                 k = 0
                 while k < pkgInfo.impls.keys.len() {
-                    tn := __ptr_to_str(pkgInfo.impls.keys.get(k))
+                    tn := pkgInfo.impls.keys.get(k)
                     mlPtr := pkgInfo.impls.get(tn)
                     if mlPtr != null {
                         ml := mlPtr as *arena_list.ArenaList
@@ -6586,7 +6783,7 @@ out.appendStr(retLLVM)
                 }
                 k = 0
                 while k < pkgInfo.consts.keys.len() {
-                    cname := __ptr_to_str(pkgInfo.consts.keys.get(k))
+                    cname := pkgInfo.consts.keys.get(k)
                     lsPtr := pkgInfo.consts.get(cname)
                     if lsPtr != null {
                         cref := lsPtr as *null_own.ConstRef
@@ -6716,7 +6913,7 @@ out.appendStr(cg.tgt.triple)
             keys := arena_list.newArenaList(cg.arena, cg.externalDecls.keys.len())
             let i: usize = 0
             while i < cg.externalDecls.keys.len() {
-                keys.push(cg.externalDecls.keys.get(i))
+                keys.push(__str_to_ptr(cg.externalDecls.keys.get(i)))
                 i = i + 1
             }
             codegen_types.sortStringList(keys)
@@ -6744,7 +6941,12 @@ out.appendStr(cg.tgt.triple)
                     out.appendStr(" = private unnamed_addr constant [")
                     out.appendU64(u64(g.length))
                     out.appendStr(" x i8] c\"")
-                    out.appendStr(codegen_types.escapeLLVMString(cg.arena, g.value))
+                    if g.rawBytes != null {
+                        let rp: *u8 = g.rawBytes
+                        out.appendStr(codegen_types.escapeLLVMBytes(cg.arena, rp, g.rawLen))
+                    } else {
+                        out.appendStr(codegen_types.escapeLLVMString(cg.arena, g.value))
+                    }
                     out.appendLine("\\00\", align 1")
                 }
                 i = i + 1
@@ -6908,7 +7110,7 @@ out.appendStr(cg.tgt.triple)
             keys := arena_list.newArenaList(cg.arena, cg.externalDecls.keys.len())
             let i: usize = 0
             while i < cg.externalDecls.keys.len() {
-                keys.push(cg.externalDecls.keys.get(i))
+                keys.push(__str_to_ptr(cg.externalDecls.keys.get(i)))
                 i = i + 1
             }
             codegen_types.sortStringList(keys)
@@ -6931,7 +7133,12 @@ out.appendStr(cg.tgt.triple)
                     out.appendStr(" = private unnamed_addr constant [")
                     out.appendU64(u64(g.length))
                     out.appendStr(" x i8] c\"")
-                    out.appendStr(codegen_types.escapeLLVMString(cg.arena, g.value))
+                    if g.rawBytes != null {
+                        let rp: *u8 = g.rawBytes
+                        out.appendStr(codegen_types.escapeLLVMBytes(cg.arena, rp, g.rawLen))
+                    } else {
+                        out.appendStr(codegen_types.escapeLLVMString(cg.arena, g.value))
+                    }
                     out.appendLine("\\00\", align 1")
                 }
                 i = i + 1

@@ -344,8 +344,8 @@ func applyResolvedToConfig(a: *mem.Arena, cfg: *driver.BuildConfig, rt: *resolve
         i = i + 1
     }
     if bytes.strLen(rt.projectDir) > 0 {
-        cfg.extraRoots.push(arena_list.arenaDupStr(a, rt.projectDir) as *u8)
-        cfg.extraRoots.push(arena_list.arenaDupStr(a, os.joinPath(rt.projectDir, "src")) as *u8)
+        cfg.extraRoots.push(__str_to_ptr(arena_list.arenaDupStr(a, rt.projectDir)))
+        cfg.extraRoots.push(__str_to_ptr(arena_list.arenaDupStr(a, os.joinPath(rt.projectDir, "src"))))
     }
 
     if bytes.strLen(rt.manifestPath) > 0 && io.fileExists(rt.manifestPath) {
@@ -369,15 +369,15 @@ func applyResolvedToConfig(a: *mem.Arena, cfg: *driver.BuildConfig, rt: *resolve
                 lowSpec := target.toLowerAscii(a, dep.spec)
                 if lowName == "llvm" || lowName == "llvm-c" {
                     if lowSpec == "static" {
-                        cfg.linkLibs.push("llvm:static" as *u8)
+                        cfg.linkLibs.push(__str_to_ptr("llvm:static"))
                     } else {
-                        cfg.linkLibs.push("LLVM-C" as *u8)
+                        cfg.linkLibs.push(__str_to_ptr("LLVM-C"))
                     }
                 } else if bytes.strEndsWith(lowSpec, ".lib") || bytes.strEndsWith(lowSpec, ".a") ||
                           bytes.strEndsWith(lowSpec, ".so") || bytes.strEndsWith(lowSpec, ".dylib") || bytes.strEndsWith(lowSpec, ".dll") {
-                    cfg.linkLibs.push(dep.spec as *u8)
+                    cfg.linkLibs.push(__str_to_ptr(dep.spec))
                 } else {
-                    cfg.linkLibs.push(dep.name as *u8)
+                    cfg.linkLibs.push(__str_to_ptr(dep.name))
                 }
             }
             di = di + 1
@@ -560,7 +560,7 @@ func cmdBuildOrRun(ws: *mem.Arena, cmd: string, args: *list.StrList) i32 {
         cfg.strip = strip
         cfg.forceRebuild = forceRebuild
         if staticLlvm {
-            cfg.linkLibs.push("llvm:static" as *u8)
+            cfg.linkLibs.push(__str_to_ptr("llvm:static"))
         }
         let li: usize = 0
         while li < linkInputs.len() {
@@ -658,7 +658,7 @@ func walkTestFilesRec(a: *mem.Arena, dir: string, inTestsFolder: bool, out: *are
                 }
             } else if bytes.strEndsWith(name, ".sib") || bytes.strEndsWith(name, ".SIB") {
                 if inTestsFolder || isStandaloneTestName(name) {
-                    out.push(full as *u8)
+                    out.push(__str_to_ptr(full))
                 }
             }
         }
@@ -829,7 +829,7 @@ func cmdTest(ws: *mem.Arena, args: *list.StrList) i32 {
             if foundFiles.len() > 0 {
                 handledFallback = true
                 cfg := driver.newBuildConfig(sa)
-                cfg.inputFile = foundFiles.get(0) as string
+                cfg.inputFile = __ptr_to_str(foundFiles.get(0))
                 cfg.outputFile = outputFile
                 cfg.targetSpec = targetSpec
                 cfg.nativeCpu = nativeCpu
@@ -860,7 +860,7 @@ func cmdTest(ws: *mem.Arena, args: *list.StrList) i32 {
                                 dr := arena_list.arenaAllocZeroed(sa, sizeof(resolve.DepRoot)) as *resolve.DepRoot
                                 dr.name = dep.name
                                 dr.dir = arena_list.arenaDupStr(sa, os.cleanPath(os.joinPath(mDir, dep.spec)))
-                                rtMock.depRoots.push(dr as *u8)
+                                rtMock.depRoots.push(__str_to_ptr(dr))
                             }
                             di = di + 1
                         }

@@ -86,6 +86,8 @@ pub {
     struct Token {
         pub kind: i32,
         pub lexeme: string,
+        pub strBytes: ?*u8,
+        pub strLen: usize,
         pub start: usize,
         pub end: usize,
         pub line: usize,
@@ -164,6 +166,20 @@ func pushLexError(a: *mem.Arena, errs: *arena_list.ArenaList, filename: string, 
     e.col = col
     e.msg = msg
     errs.push(e as *u8)
+}
+
+func pushStringToken(a: *mem.Arena, toks: *arena_list.ArenaList, lex: string, rawPtr: *u8, rawLen: usize, start: usize, end: usize, line: usize, col: usize, doc: string) {
+    t := arena_list.arenaAllocZeroed(a, sizeof(Token)) as *Token
+    t.kind = TOK_STRING
+    t.lexeme = lex
+    t.strBytes = rawPtr
+    t.strLen = rawLen
+    t.start = start
+    t.end = end
+    t.line = line
+    t.col = col
+    t.doc = doc
+    toks.push(t as *u8)
 }
 
 func pushToken(a: *mem.Arena, toks: *arena_list.ArenaList, kind: i32, lex: string, start: usize, end: usize, line: usize, col: usize, doc: string) {
@@ -402,7 +418,16 @@ pub {
                 if !closed {
                     pushLexError(a, errs, filename, line, col, "unterminated string literal")
                 }
-                pushToken(a, toks, TOK_STRING, sbuf.toString(), start, pos, line, col, curDoc)
+                let rawLen: usize = sbuf.len()
+                let rawCopyOpt: ?*u8 = a.alloc(rawLen + 1)
+                let rawCopy: *u8 = if rawCopyOpt != null : rawCopyOpt ? sbuf.dataPtr()
+                if rawCopyOpt != null {
+                    if rawLen > 0 {
+                        __memcpy(rawCopy, sbuf.dataPtr(), rawLen)
+                    }
+                    rawCopy[rawLen] = 0
+                }
+                pushStringToken(a, toks, sbuf.toString(), rawCopy, rawLen, start, pos, line, col, curDoc)
                 continue
             }
 

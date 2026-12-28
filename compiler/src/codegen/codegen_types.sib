@@ -72,6 +72,8 @@ pub {
     struct StringGlobal {
         pub name: string,
         pub value: string,
+        pub rawBytes: ?*u8,
+        pub rawLen: usize,
         pub length: usize
     }
 
@@ -248,6 +250,23 @@ pub {
 
     func hexDigit(d: u8) u8 {
         if d < 10 : '0' + d ? 'A' + (d - 10)
+    }
+
+    func escapeLLVMBytes(a: *mem.Arena, p: *u8, slen: usize) string {
+        b := arena_list.newArenaBuf(a, slen + 8)
+        let i: usize = 0
+        while i < slen {
+            c := p[i]
+            if c >= 32 && c <= 126 && c != '"' && c != '\\' {
+                b.push(c)
+            } else {
+                b.push('\\')
+                b.push(hexDigit((c >> 4) & 15))
+                b.push(hexDigit(c & 15))
+            }
+            i = i + 1
+        }
+        b.toString()
     }
 
     func escapeLLVMString(a: *mem.Arena, s: string) string {
@@ -1080,7 +1099,7 @@ pub impl CodeGen {
         entPtr := entries.get(fullName)
         if entPtr == null { return }
         ent := entPtr as *StructEntry
-        visited.set(fullName, "1" as *u8)
+        visited.set(fullName, __str_to_ptr("1"))
         if ent.st != null {
             let st: *ast.StructDecl = ent.st
             let i: usize = 0
@@ -1188,7 +1207,7 @@ pub impl CodeGen {
         pkgNames := arena_list.newArenaList(cg.arena, 16)
         let ki: usize = 0
         while ki < cg.importedPkgs.keys.len() {
-            pkgNames.push(cg.importedPkgs.keys.get(ki))
+            pkgNames.push(__str_to_ptr(cg.importedPkgs.keys.get(ki)))
             ki = ki + 1
         }
         sortStringList(pkgNames)
@@ -1201,7 +1220,7 @@ pub impl CodeGen {
                 sNames := arena_list.newArenaList(cg.arena, 16)
                 let si: usize = 0
                 while si < pkgInfo.structs.keys.len() {
-                    sNames.push(pkgInfo.structs.keys.get(si))
+                    sNames.push(__str_to_ptr(pkgInfo.structs.keys.get(si)))
                     si = si + 1
                 }
                 sortStringList(sNames)
@@ -1222,7 +1241,7 @@ pub impl CodeGen {
                 eNames := arena_list.newArenaList(cg.arena, 16)
                 let ei: usize = 0
                 while ei < pkgInfo.enums.keys.len() {
-                    eNames.push(pkgInfo.enums.keys.get(ei))
+                    eNames.push(__str_to_ptr(pkgInfo.enums.keys.get(ei)))
                     ei = ei + 1
                 }
                 sortStringList(eNames)
@@ -1557,7 +1576,8 @@ pub impl CodeGen {
     }
 
     func internString(cg: *CodeGen, val: string) *StringGlobal {
-        ex := cg.stringGlobals.get(val)
+        escKey := escapeLLVMString(cg.arena, val)
+        ex := cg.stringGlobals.get(escKey)
         if ex != null { return ex as *StringGlobal }
         nb := arena_list.newArenaBuf(cg.arena, 16)
         nb.appendStr("@.str.")
@@ -1567,9 +1587,64 @@ pub impl CodeGen {
         sg.name = nb.toString()
         sg.value = val
         sg.length = bytes.strLen(val) + 1
-        cg.stringGlobals.set(val, sg as *u8)
-        cg.stringOrder.push(__str_to_ptr(val))
+        cg.stringGlobals.set(escKey, sg as *u8)
+        cg.stringOrder.push(__str_to_ptr(escKey))
         sg
+    }
+
+    func internStringBytes(cg: *CodeGen, rawPtr: *u8, rawLen: usize, fallbackVal: string) *StringGlobal {
+        let hasNul: bool = false
+        let i: usize = 0
+        while i < rawLen {
+            if rawPtr[i] == 0 {
+                hasNul = true
+                break
+            }
+            i = i + 1
+        }
+        if !hasNul {
+            return cg.internString(fallbackVal)
+        }
+        // Always key by the injective LLVM-escaped byte sequence (no magic prefix that a literal could imitate).
+        escKey := escapeLLVMBytes(cg.arena, rawPtr, rawLen)
+        ex := cg.stringGlobals.get(escKey)
+        if ex != null { return ex as *StringGlobal }
+        nb := arena_list.newArenaBuf(cg.arena, 16)
+        nb.appendStr("@.str.")
+        nb.appendI64(cg.nextStringID)
+        cg.nextStringID = cg.nextStringID + 1
+        sg := arena_list.arenaAllocZeroed(cg.arena, sizeof(StringGlobal)) as *StringGlobal
+        sg.name = nb.toString()
+        sg.value = fallbackVal
+        sg.rawBytes = rawPtr
+        sg.rawLen = rawLen
+        sg.length = rawLen + 1
+        cg.stringGlobals.set(escKey, sg as *u8)
+        cg.stringOrder.push(__str_to_ptr(escKey))
+        sg
+    }
+
+    func emitStringGlobalLitBytes(cg: *CodeGen, rawPtr: *u8, rawLen: usize, fallbackVal: string) *IRValue {
+        g := cg.internStringBytes(rawPtr, rawLen, fallbackVal)
+        reg := cg.newTemp()
+        ab := arena_list.newArenaBuf(cg.arena, 24)
+        ab.push('[')
+        ab.appendU64(u64(g.length))
+        ab.appendStr(" x i8]")
+        arrTy := ab.toString()
+        arrPtrTy := cg.ptrType(arrTy)
+        b := arena_list.newArenaBuf(cg.arena, 96)
+        b.appendStr(reg)
+        b.appendStr(" = getelementptr inbounds ")
+        b.appendStr(arrTy)
+        b.appendStr(", ")
+        b.appendStr(arrPtrTy)
+        b.push(' ')
+        b.appendStr(g.name)
+        b.appendStr(", i32 0, i32 0")
+        cg.pushInstr(cg.curBB(), b.toString())
+        strTy := types.makePrimType(cg.arena, types.KIND_STRING, "string", 64, false, false, false)
+        newIRVal(cg.arena, reg, cg.i8PtrType(), strTy)
     }
 
     func emitStringGlobalLit(cg: *CodeGen, val: string) *IRValue {

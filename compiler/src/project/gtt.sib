@@ -71,7 +71,7 @@ pub {
         authors := arena_list.newArenaList(a, 4)
         at := arena_list.arenaTrim(a, author)
         if bytes.strLen(at) > 0 {
-            authors.push(arena_list.arenaDupStr(a, at) as *u8)
+            authors.push(__str_to_ptr(arena_list.arenaDupStr(a, at)))
         }
         m.ok = true
         m.err = ""
@@ -233,7 +233,7 @@ func parseAuthorsInto(a: *mem.Arena, list: *arena_list.ArenaList, val: string) {
         }
         seg := arena_list.arenaTrim(a, arena_list.arenaSlice(a, val, pos, end))
         if bytes.strLen(seg) > 0 {
-            list.push(seg as *u8)
+            list.push(__str_to_ptr(seg))
         }
         pos = end + 1
         if end >= n { break }

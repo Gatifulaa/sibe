@@ -55,11 +55,20 @@ jobs:
           git worktree add --detach intermediate-src "${INTERMEDIATE_SHA}"
           (
             cd intermediate-src/compiler
-            ../../bootstrap/sibe build . --verify-ir --no-cache -o ../../bootstrap/sibe-intermediate
+            export SIBE_STD="$(cd ../std && pwd)"
+            free -h || true
+            df -h . || true
+            if [ -x /usr/bin/time ]; then
+              /usr/bin/time -v ../../bootstrap/sibe build . --verify-ir --no-cache -o ../../bootstrap/sibe-intermediate
+            else
+              ../../bootstrap/sibe build . --verify-ir --no-cache -o ../../bootstrap/sibe-intermediate
+            fi
+            free -h || true
+            df -h . || true
           )
           (
             cd compiler
-            ../bootstrap/sibe-intermediate build . --target x86_64-apple-darwin --emit-obj --verify-ir -o ../stage1-macos-x86_64.o
+            SIBE_STD="${GITHUB_WORKSPACE}/std" ../bootstrap/sibe-intermediate build . --target x86_64-apple-darwin --emit-obj --verify-ir -o ../stage1-macos-x86_64.o
           )
           git worktree remove --force intermediate-src
           file stage1-macos-x86_64.o
@@ -364,12 +373,13 @@ jobs:
               export LLVM_HOME='C:\Program Files\LLVM'
               export PATH="/c/Program Files/LLVM/bin:${PATH}"
               cd intermediate-src/compiler
+              export SIBE_STD="$(cygpath -w "$(cd ../std && pwd)")"
               ../../bootstrap-x64/sibe-x64.exe build . --verify-ir --no-cache -o ../../bootstrap-x64/sibe-host-fixed.exe
             )
             git worktree remove --force intermediate-src
             (
               cd compiler
-              ../bootstrap-x64/sibe-host-fixed.exe build . --target i686-pc-windows-msvc --verify-ir --no-cache -o ../stage1/sibe.exe
+              SIBE_STD="${GITHUB_WORKSPACE}/std" ../bootstrap-x64/sibe-host-fixed.exe build . --target i686-pc-windows-msvc --verify-ir --no-cache -o ../stage1/sibe.exe
             )
             rm -rf bootstrap-x64
             file "stage1/sibe.exe"
@@ -402,7 +412,20 @@ jobs:
           test -d intermediate-src/compiler
           (
             cd intermediate-src/compiler
-            "../../bootstrap/sibe${{ matrix.ext }}" build . --verify-ir --no-cache -o "../../intermediate/sibe${{ matrix.ext }}"
+            if command -v cygpath >/dev/null 2>&1; then
+              export SIBE_STD="$(cygpath -w "$(cd ../std && pwd)")"
+            else
+              export SIBE_STD="$(cd ../std && pwd)"
+            fi
+            command -v free >/dev/null 2>&1 && free -h || true
+            df -h . || true
+            if [ -x /usr/bin/time ]; then
+              /usr/bin/time -v "../../bootstrap/sibe${{ matrix.ext }}" build . --verify-ir --no-cache -o "../../intermediate/sibe${{ matrix.ext }}"
+            else
+              "../../bootstrap/sibe${{ matrix.ext }}" build . --verify-ir --no-cache -o "../../intermediate/sibe${{ matrix.ext }}"
+            fi
+            command -v free >/dev/null 2>&1 && free -h || true
+            df -h . || true
           )
           (
             cd compiler
@@ -567,6 +590,18 @@ jobs:
           cd compiler
           "../stage3/sibe${{ matrix.ext }}" test . --verify-ir
           EOF
+
+      - name: Measure peak RSS with /usr/bin/time -v (linux-x86_64)
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        shell: bash
+        run: |
+          if [ -x /usr/bin/time ]; then
+            cd compiler
+            /usr/bin/time -v ../stage3/sibe build . --verify-ir --no-cache -o /tmp/sibe-rss-probe 2>&1 | grep -E "Elapsed|Maximum resident|User time|System time" || true
+            rm -f /tmp/sibe-rss-probe
+          else
+            echo "/usr/bin/time not installed on runner"
+          fi
 
       - name: Check and smoke-run examples (Stage 3)
         shell: bash
