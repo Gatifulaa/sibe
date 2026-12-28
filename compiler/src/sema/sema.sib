@@ -1846,6 +1846,21 @@ impl Analyzer {
             return a.unknownType()
         }
 
+        let isArith: bool = ie.op == "+" || ie.op == "-" || ie.op == "*" || ie.op == "/" || ie.op == "%"
+        let isBitOrShift: bool = ie.op == "&" || ie.op == "|" || ie.op == "^" || ie.op == "<<" || ie.op == ">>"
+        if isArith && lt.kind != types.KIND_UNKNOWN && lt.kind != types.KIND_INT && lt.kind != types.KIND_FLOAT {
+            let msg: string = arena_list.arenaConcat(a.arena, "cannot apply '", arena_list.arenaConcat(a.arena, ie.op, arena_list.arenaConcat(a.arena, "' to '", arena_list.arenaConcat(a.arena, types.typeString(a.arena, lt), "' values"))))
+            // TODO(post-S3): revisit whether '+' should concatenate strings directly.
+            let note: string = if lt.kind == types.KIND_STRING && ie.op == "+" : "note: use format(\"{}{}\", a, b) to concatenate strings" ? "note: arithmetic operators require numeric operands"
+            a.addDiag(ie.line, ie.col, "E0205", "type", msg, "unsupported operand type", note)
+            return a.unknownType()
+        }
+        if isBitOrShift && lt.kind != types.KIND_UNKNOWN && lt.kind != types.KIND_INT {
+            let msg: string = arena_list.arenaConcat(a.arena, "cannot apply '", arena_list.arenaConcat(a.arena, ie.op, arena_list.arenaConcat(a.arena, "' to '", arena_list.arenaConcat(a.arena, types.typeString(a.arena, lt), "' values"))))
+            a.addDiag(ie.line, ie.col, "E0205", "type", msg, "unsupported operand type", "note: bitwise and shift operators require integer operands")
+            return a.unknownType()
+        }
+
         if (ie.op == "<<" || ie.op == ">>") && lt.kind == types.KIND_INT && lt.bits > 0 {
             let sNeg: bool = false
             let sOk: bool = false

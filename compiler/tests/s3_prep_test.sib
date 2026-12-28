@@ -106,3 +106,14 @@ func test_s3_prep_rejects_string_casts_and_unsafe_ptr_casts() {
     assertErrCodeAndNote("func f() *u8 { let s: string = \"hi\"; &s as *u8 }\n", "addr_str_as_ptr.sib", "E0625")
     assertErrCodeAndNote("func f(p: *u8) *string { p as *string }\n", "ptr_as_str_ptr.sib", "E0625")
 }
+
+@test
+func test_rejects_unsupported_binary_ops_in_sema() {
+    assertErrCodeAndNote("func main() { s := \"a\" + \"b\"\n_ := s }\n", "str_plus.sib", "E0205")
+    assertErrCodeAndNote("func main() { s := \"a\" - \"b\"\n_ := s }\n", "str_minus.sib", "E0205")
+    assertErrCodeAndNote("func main() { b := true + false\n_ := b }\n", "bool_plus.sib", "E0205")
+    assertErrCodeAndNote("struct P { x: i32 }\nfunc main() { a := P{ x: 1 }\nb := P{ x: 2 }\nc := a + b\n_ := c }\n", "struct_plus.sib", "E0205")
+    assertErrCodeAndNote("func main() { let xs: List<i32> = []\nlet ys: List<i32> = []\nzs := xs + ys\n_ := zs }\n", "list_plus.sib", "E0205")
+    assertErrCodeAndNote("func f(a: *u8, b: *u8) *u8 { a + b }\n", "ptr_plus.sib", "E0205")
+    assertErrCodeAndNote("func main() { s := \"a\" << \"b\"\n_ := s }\n", "str_shl.sib", "E0205")
+}
