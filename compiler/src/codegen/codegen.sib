@@ -630,6 +630,10 @@ pub {
             return generatePanicExpr(cg, e)
         }
         if e.kind == ast.EXPR_STRING {
+            if e.strBytes != null {
+                let rp: *u8 = e.strBytes
+                return cg.emitStringGlobalLitBytes(rp, e.strLen, e.text)
+            }
             return cg.emitStringGlobalLit(e.text)
         }
         if e.kind == ast.EXPR_IDENT {
@@ -6744,7 +6748,12 @@ out.appendStr(cg.tgt.triple)
                     out.appendStr(" = private unnamed_addr constant [")
                     out.appendU64(u64(g.length))
                     out.appendStr(" x i8] c\"")
-                    out.appendStr(codegen_types.escapeLLVMString(cg.arena, g.value))
+                    if g.rawBytes != null {
+                        let rp: *u8 = g.rawBytes
+                        out.appendStr(codegen_types.escapeLLVMBytes(cg.arena, rp, g.rawLen))
+                    } else {
+                        out.appendStr(codegen_types.escapeLLVMString(cg.arena, g.value))
+                    }
                     out.appendLine("\\00\", align 1")
                 }
                 i = i + 1
@@ -6931,7 +6940,12 @@ out.appendStr(cg.tgt.triple)
                     out.appendStr(" = private unnamed_addr constant [")
                     out.appendU64(u64(g.length))
                     out.appendStr(" x i8] c\"")
-                    out.appendStr(codegen_types.escapeLLVMString(cg.arena, g.value))
+                    if g.rawBytes != null {
+                        let rp: *u8 = g.rawBytes
+                        out.appendStr(codegen_types.escapeLLVMBytes(cg.arena, rp, g.rawLen))
+                    } else {
+                        out.appendStr(codegen_types.escapeLLVMString(cg.arena, g.value))
+                    }
                     out.appendLine("\\00\", align 1")
                 }
                 i = i + 1

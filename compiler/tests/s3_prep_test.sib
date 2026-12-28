@@ -1,0 +1,24 @@
+import {
+    std/bytes
+    std/mem
+    frontend/parser
+    sema/sema
+    codegen/codegen
+    backend/target
+}
+
+@test
+func test_string_literal_embedded_nul_ir_and_no_collision() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    src := "func main() {\n    let x: string = \"a\\0b\"\n    let y: string = \"a\\0c\"\n    println(\"{} {}\", x, y)\n}\n"
+    prog := parser.parseProgram(a, src, "nul_lit.sib")
+    assertEq(prog.errors.len(), usize(0))
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assertEq(an.errors.len(), usize(0))
+    ir := codegen.emitLLVMIR(a, "Main", prog, target.hostTarget(), an.nodeTypes, an.formatPlans, an.panicPlans, an.astArenas)
+    assert(bytes.strContains(ir, "[4 x i8] c\"a\\00b\\00\""), "IR must preserve embedded NUL in a\\0b")
+    assert(bytes.strContains(ir, "[4 x i8] c\"a\\00c\\00\""), "IR must preserve embedded NUL in a\\0c without collision")
+    a.destroy()
+}

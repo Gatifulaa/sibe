@@ -1507,6 +1507,10 @@ impl Parser {
             ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
             ex.kind = ast.EXPR_IDENT
             ex.text = tok.lexeme
+            if k == lexer.TOK_STRING {
+                ex.strBytes = tok.strBytes
+                ex.strLen = tok.strLen
+            }
             ex.line = tok.line
             ex.col = tok.col
             return ast.pushExpr(p.prog.astArena, ex)
@@ -1523,6 +1527,10 @@ impl Parser {
             else if k == lexer.TOK_TRUE || k == lexer.TOK_FALSE { ex.kind = ast.EXPR_BOOL }
             else { ex.kind = ast.EXPR_NULL }
             ex.text = tok.lexeme
+            if k == lexer.TOK_STRING {
+                ex.strBytes = tok.strBytes
+                ex.strLen = tok.strLen
+            }
             ex.line = tok.line
             ex.col = tok.col
             return ast.pushExpr(p.prog.astArena, ex)

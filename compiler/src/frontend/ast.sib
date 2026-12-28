@@ -62,6 +62,8 @@ pub {
     struct ExprNode {
         pub kind: i32,
         pub text: string,
+        pub strBytes: ?*u8,
+        pub strLen: usize,
         pub op: string,
         pub argName: string,
         pub line: usize,
