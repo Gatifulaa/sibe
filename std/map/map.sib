@@ -280,6 +280,8 @@ pub impl StrMap {
         true
     }
 
+    // NOTE (free blocker): shallow copy of string keys and values (copies slots only).
+    // Must perform a deep copy of owned strings before automatic free is enabled.
     func clone(m: *StrMap) StrMap {
         let out: StrMap = strMapWithCap(if m.cap < 16 : usize(16) ? m.cap)
         let i: usize = 0

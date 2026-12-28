@@ -1,0 +1,77 @@
+import {
+    std/bytes
+    std/list
+    std/map
+    std/mem
+    frontend/parser
+    sema/sema
+}
+
+func assertE0622(src: string, name: string) {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    prog := parser.parseProgram(a, src, name)
+    assertEq(prog.errors.len(), usize(0))
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assert(an.errors.len() >= 1, name)
+    if an.errors.len() >= 1 {
+        msg := __ptr_to_str(an.errors.get(0))
+        assert(bytes.strContains(msg, "E0622"), name)
+    }
+    a.destroy()
+}
+
+@test
+func test_clone_and_copy_allow_mutating_original() {
+    // 1. StrList
+    let sl: list.StrList = list.newStrList()
+    sl.push("a")
+    let slCopy: list.StrList = sl.clone()
+    sl.push("b")
+    assertEq(sl.len(), usize(2))
+    assertEq(slCopy.len(), usize(1))
+
+    // 2. StrMap
+    let sm: map.StrMap = map.newStrMap()
+    sm.setStr("k1", "v1")
+    let smCopy: map.StrMap = sm.clone()
+    sm.remove("k1")
+    assertEq(sm.len(), usize(0))
+    assertEq(smCopy.len(), usize(1))
+
+    // 3. List<string> (deep copy on strings)
+    let xs: List<string> = []
+    xs.push("x")
+    let xsCopy: List<string> = xs.copy()
+    xs.push("y")
+    assertEq(xs.len(), usize(2))
+    assertEq(xsCopy.len(), usize(1))
+    assertEq(xsCopy.get(0), "x")
+
+    // 4. string
+    let s: string = "hello"
+    let sCopy: string = s.copy()
+    s = "world"
+    assertEq(s, "world")
+    assertEq(sCopy, "hello")
+}
+
+@test
+func test_option_a_conservative_borrow_cases() {
+    // Struct literal containing a field derived from self stays borrowed.
+    assertE0622(
+        "struct Item { v: i32 }\nstruct Holder { p: *Item }\nimpl Item { func borrowSelf(self: *Item) Holder { Holder{ p: self } } }\nfunc main() { let it: Item = Item{ v: 1 }\nh := it.borrowSelf()\nit = Item{ v: 2 }\n_ := h }\n",
+        "borrowed_field.sib"
+    )
+    // Recursive method conservatively stays borrowed.
+    assertE0622(
+        "struct Node { v: i32 }\nimpl Node { func rec(self: *Node, n: i32) Node { if n == 0 { return Node{ v: 0 } }\nself.rec(n - 1) } }\nfunc main() { let nd: Node = Node{ v: 1 }\nr := nd.rec(2)\nnd = Node{ v: 2 }\n_ := r }\n",
+        "recursive_method.sib"
+    )
+    // Multiple returns / if where one branch borrows from self stays borrowed.
+    assertE0622(
+        "struct Boxed { v: i32 }\nstruct Ref { p: ?*Boxed }\nimpl Boxed { func maybe(self: *Boxed, flag: bool) Ref { if flag { return Ref{ p: null } }\nreturn Ref{ p: self } } }\nfunc main() { let b: Boxed = Boxed{ v: 1 }\nr := b.maybe(false)\nb = Boxed{ v: 2 }\n_ := r }\n",
+        "if_returns.sib"
+    )
+}

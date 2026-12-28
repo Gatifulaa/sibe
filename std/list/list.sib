@@ -255,6 +255,8 @@ pub impl StrList {
         val
     }
 
+    // NOTE (free blocker): shallow copy of string values (copies {ptr, len, cap} slots only).
+    // Must perform a deep copy of owned strings before automatic free is enabled.
     func clone(l: *StrList) StrList {
         let out: StrList = strListWithCap(if l.cap < 8 : usize(8) ? l.cap)
         if l.len > 0 {
