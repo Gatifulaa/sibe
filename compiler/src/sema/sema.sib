@@ -1825,6 +1825,9 @@ impl Analyzer {
                 } else {
                     a.addDiag(ie.line, ie.col, "E0202", "type", "cannot compare incompatible types", "incompatible comparison", "")
                 }
+            } else if cmpL.kind == types.KIND_STRUCT || cmpL.kind == types.KIND_ENUM || cmpL.kind == types.KIND_GENERIC {
+                let msg: string = arena_list.arenaConcat(a.arena, "cannot apply '", arena_list.arenaConcat(a.arena, ie.op, arena_list.arenaConcat(a.arena, "' to '", arena_list.arenaConcat(a.arena, types.typeString(a.arena, cmpL), "' values"))))
+                a.addDiag(ie.line, ie.col, "E0205", "type", msg, "unsupported operand type", "note: equality operators are not supported for this type")
             }
             return a.boolType()
         }
@@ -1832,6 +1835,9 @@ impl Analyzer {
         if ie.op == "<" || ie.op == ">" || ie.op == "<=" || ie.op == ">=" {
             if !types.areTypesCompatible(lt, rt) && !types.areTypesCompatible(rt, lt) {
                 a.addDiag(ie.line, ie.col, "E0205", "type", "cannot order incompatible types", "type mismatch", "")
+            } else if lt.kind != types.KIND_UNKNOWN && lt.kind != types.KIND_INT && lt.kind != types.KIND_FLOAT && lt.kind != types.KIND_POINTER {
+                let msg: string = arena_list.arenaConcat(a.arena, "cannot apply '", arena_list.arenaConcat(a.arena, ie.op, arena_list.arenaConcat(a.arena, "' to '", arena_list.arenaConcat(a.arena, types.typeString(a.arena, lt), "' values"))))
+                a.addDiag(ie.line, ie.col, "E0205", "type", msg, "unsupported operand type", "note: ordering operators require numeric or pointer operands")
             }
             return a.boolType()
         }
