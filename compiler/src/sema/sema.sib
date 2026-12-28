@@ -395,7 +395,7 @@ impl Analyzer {
             let sc: *null_own.Scope = scOpt
             let ki: usize = 0
             while ki < sc.symbols.keys.len() {
-                cand := __ptr_to_str(sc.symbols.keys.get(ki))
+                cand := sc.symbols.keys.get(ki)
                 if cand != target && bytes.strLen(cand) >= 2 {
                     d := a.editDistLe2(target, cand)
                     if d < bestDist {

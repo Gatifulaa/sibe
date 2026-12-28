@@ -1207,7 +1207,7 @@ pub impl CodeGen {
         pkgNames := arena_list.newArenaList(cg.arena, 16)
         let ki: usize = 0
         while ki < cg.importedPkgs.keys.len() {
-            pkgNames.push(cg.importedPkgs.keys.get(ki))
+            pkgNames.push(__str_to_ptr(cg.importedPkgs.keys.get(ki)))
             ki = ki + 1
         }
         sortStringList(pkgNames)
@@ -1220,7 +1220,7 @@ pub impl CodeGen {
                 sNames := arena_list.newArenaList(cg.arena, 16)
                 let si: usize = 0
                 while si < pkgInfo.structs.keys.len() {
-                    sNames.push(pkgInfo.structs.keys.get(si))
+                    sNames.push(__str_to_ptr(pkgInfo.structs.keys.get(si)))
                     si = si + 1
                 }
                 sortStringList(sNames)
@@ -1241,7 +1241,7 @@ pub impl CodeGen {
                 eNames := arena_list.newArenaList(cg.arena, 16)
                 let ei: usize = 0
                 while ei < pkgInfo.enums.keys.len() {
-                    eNames.push(pkgInfo.enums.keys.get(ei))
+                    eNames.push(__str_to_ptr(pkgInfo.enums.keys.get(ei)))
                     ei = ei + 1
                 }
                 sortStringList(eNames)

@@ -207,7 +207,7 @@ pub {
 
         let i: usize = 0
         while i < a.entries.keys.len() {
-            k := __ptr_to_str(a.entries.keys.get(i))
+            k := a.entries.keys.get(i)
             eaOpt := a.entries.get(k)
             if eaOpt != null {
                 ea := eaOpt as *NullEntry
@@ -218,7 +218,7 @@ pub {
         }
         let j: usize = 0
         while j < b.entries.keys.len() {
-            k := __ptr_to_str(b.entries.keys.get(j))
+            k := b.entries.keys.get(j)
             if !a.entries.has(k) {
                 ebOpt := b.entries.get(k)
                 if ebOpt != null {
@@ -321,7 +321,7 @@ pub impl NullEnv {
         c := newNullEnv(e.arena)
         let i: usize = 0
         while i < e.entries.keys.len() {
-            k := __ptr_to_str(e.entries.keys.get(i))
+            k := e.entries.keys.get(i)
             vOpt := e.entries.get(k)
             if vOpt != null {
                 old := vOpt as *NullEntry
@@ -355,7 +355,7 @@ pub impl NullEnv {
     func invalidateSymbol(e: *NullEnv, sym: *Symbol) {
         let i: usize = 0
         while i < e.entries.keys.len() {
-            k := __ptr_to_str(e.entries.keys.get(i))
+            k := e.entries.keys.get(i)
             vOpt := e.entries.get(k)
             if vOpt != null {
                 ent := vOpt as *NullEntry
@@ -373,7 +373,7 @@ pub impl NullEnv {
         brkPfx := arena_list.arenaConcat(e.arena, prefix, "[")
         let i: usize = 0
         while i < e.entries.keys.len() {
-            k := __ptr_to_str(e.entries.keys.get(i))
+            k := e.entries.keys.get(i)
             if k == prefix || bytes.strStartsWith(k, dotPfx) || bytes.strStartsWith(k, brkPfx) {
                 vOpt := e.entries.get(k)
                 if vOpt != null {

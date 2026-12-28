@@ -158,52 +158,69 @@ pub impl PtrList {
 
 pub {
     struct StrList {
-        inner: PtrList
+        items: *string,
+        len: usize,
+        cap: usize
     }
 
     func strListWithCap(cap: usize) StrList {
-        StrList{inner: ptrListWithCap(cap)}
+        elemSz := sizeof(string)
+        c := if cap < 8 : usize(8) ? cap
+        raw := allocListBuf(c, elemSz, "list.strListWithCap")
+        unsafe let typed: *string = raw as *string
+        StrList{items: typed, len: 0, cap: c}
     }
 
     func newStrList() StrList {
-        StrList{inner: newPtrList()}
+        strListWithCap(8)
     }
 }
 
 pub impl StrList {
     func push(l: *StrList, s: string) {
-        l.inner.push(__str_to_ptr(s))
+        if l.len >= l.cap {
+            elemSz := sizeof(string)
+            nc := growListCap(l.cap, elemSz, "StrList.push")
+            nr := allocListBuf(nc, elemSz, "StrList.push")
+            if l.len > 0 {
+                __memcpy(nr, l.items as *u8, l.len * elemSz)
+            }
+            unsafe { l.items = nr as *string }
+            l.cap = nc
+        }
+        l.items[l.len] = s
+        l.len = l.len + 1
     }
 
     func get(l: *StrList, idx: usize) string {
-        __ptr_to_str(l.inner.get(idx))
+        if idx >= l.len : panic("StrList.get: index {} out of bounds (len={})", idx, l.len)
+        l.items[idx]
     }
 
     func set(l: *StrList, idx: usize, s: string) {
-        l.inner.set(idx, __str_to_ptr(s))
+        if idx >= l.len : panic("StrList.set: index {} out of bounds (len={})", idx, l.len)
+        l.items[idx] = s
     }
 
     func pop(l: *StrList) ?string {
-        p := l.inner.pop()
-        if p == null {
+        if l.len == 0 {
             return null
         }
-        __ptr_to_str(p)
+        l.len = l.len - 1
+        l.items[l.len]
     }
 
     func last(l: *StrList) ?string {
-        p := l.inner.last()
-        if p == null {
+        if l.len == 0 {
             return null
         }
-        __ptr_to_str(p)
+        l.items[l.len - 1]
     }
 
     func indexOf(l: *StrList, s: string) isize {
         let i: usize = 0
-        n := l.inner.len()
-        while i < n {
-            if l.get(i) == s {
+        while i < l.len {
+            if l.items[i] == s {
                 return isize(i)
             }
             i = i + 1
@@ -216,31 +233,51 @@ pub impl StrList {
     }
 
     func insert(l: *StrList, idx: usize, s: string) {
-        l.inner.insert(idx, __str_to_ptr(s))
+        if idx > l.len : panic("StrList.insert: index {} out of bounds (len={})", idx, l.len)
+        l.push("")
+        let i: usize = l.len - 1
+        while i > idx {
+            l.items[i] = l.items[i - 1]
+            i = i - 1
+        }
+        l.items[idx] = s
     }
 
     func removeAt(l: *StrList, idx: usize) string {
-        __ptr_to_str(l.inner.removeAt(idx))
+        if idx >= l.len : panic("StrList.removeAt: index {} out of bounds (len={})", idx, l.len)
+        val := l.items[idx]
+        let i: usize = idx
+        while i + 1 < l.len {
+            l.items[i] = l.items[i + 1]
+            i = i + 1
+        }
+        l.len = l.len - 1
+        val
     }
 
     func clone(l: *StrList) StrList {
-        StrList{inner: l.inner.clone()}
+        let out: StrList = strListWithCap(if l.cap < 8 : usize(8) ? l.cap)
+        if l.len > 0 {
+            __memcpy(out.items as *u8, l.items as *u8, l.len * sizeof(string))
+            out.len = l.len
+        }
+        out
     }
 
     func len(l: *StrList) usize {
-        l.inner.len()
+        l.len
     }
 
     func isEmpty(l: *StrList) bool {
-        l.inner.isEmpty()
+        l.len == 0
     }
 
     func clear(l: *StrList) {
-        l.inner.clear()
+        l.len = 0
     }
 
     func join(l: *StrList, sep: string) string {
-        n := l.inner.len()
+        n := l.len
         if n == 0 {
             return ""
         }
@@ -249,7 +286,7 @@ pub impl StrList {
         let i: usize = 0
         maxCap := maxListElems(1)
         while i < n {
-            itemLen := __str_len(l.get(i))
+            itemLen := __str_len(l.items[i])
             if itemLen >= maxCap || total > maxCap - itemLen : panic("StrList.join: total length overflow")
             total = total + itemLen
             if i > 0 {
@@ -269,7 +306,7 @@ pub impl StrList {
                 __memcpy(__ptr_add(out, off), sepPtr, sepLen)
                 off = off + sepLen
             }
-            item := l.get(i)
+            item := l.items[i]
             itemLen := __str_len(item)
             if itemLen > 0 {
                 __memcpy(__ptr_add(out, off), __str_to_ptr(item), itemLen)

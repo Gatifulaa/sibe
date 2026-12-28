@@ -267,7 +267,7 @@ func collectImportPaths(a: *mem.Arena, prog: *ast.Program) *arena_list.ArenaList
 func mergeImplMethodLists(dstMap: *arena_map.ArenaStrMap, srcMap: *arena_map.ArenaStrMap) {
     let i: usize = 0
     while i < srcMap.keys.len() {
-        key := __ptr_to_str(srcMap.keys.get(i))
+        key := srcMap.keys.get(i)
         srcVal := srcMap.get(key)
         if srcVal != null {
             srcList := srcVal as *arena_list.ArenaList
@@ -291,7 +291,7 @@ func mergeImplMethodLists(dstMap: *arena_map.ArenaStrMap, srcMap: *arena_map.Are
 func copyStrMap(dst: *arena_map.ArenaStrMap, src: *arena_map.ArenaStrMap) {
     let i: usize = 0
     while i < src.keys.len() {
-        k := __ptr_to_str(src.keys.get(i))
+        k := src.keys.get(i)
         dst.set(k, src.get(k))
         i = i + 1
     }

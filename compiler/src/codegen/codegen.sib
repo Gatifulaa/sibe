@@ -6553,13 +6553,13 @@ out.appendStr(retLLVM)
 
         let iki: usize = 0
         while iki < directImports.keys.len() {
-            impName := __ptr_to_str(directImports.keys.get(iki))
+            impName := directImports.keys.get(iki)
             piPtr := directImports.get(impName)
             if piPtr != null {
                 pkgInfo := piPtr as *null_own.PackageInfo
                 let k: usize = 0
                 while k < pkgInfo.funcs.keys.len() {
-                    fnm := __ptr_to_str(pkgInfo.funcs.keys.get(k))
+                    fnm := pkgInfo.funcs.keys.get(k)
                     fnPtr := pkgInfo.funcs.get(fnm)
                     if fnPtr != null {
                         fn := fnPtr as *ast.FuncDecl
@@ -6574,7 +6574,7 @@ out.appendStr(retLLVM)
                 }
                 k = 0
                 while k < pkgInfo.impls.keys.len() {
-                    tn := __ptr_to_str(pkgInfo.impls.keys.get(k))
+                    tn := pkgInfo.impls.keys.get(k)
                     mlPtr := pkgInfo.impls.get(tn)
                     if mlPtr != null {
                         ml := mlPtr as *arena_list.ArenaList
@@ -6590,7 +6590,7 @@ out.appendStr(retLLVM)
                 }
                 k = 0
                 while k < pkgInfo.consts.keys.len() {
-                    cname := __ptr_to_str(pkgInfo.consts.keys.get(k))
+                    cname := pkgInfo.consts.keys.get(k)
                     lsPtr := pkgInfo.consts.get(cname)
                     if lsPtr != null {
                         cref := lsPtr as *null_own.ConstRef
@@ -6720,7 +6720,7 @@ out.appendStr(cg.tgt.triple)
             keys := arena_list.newArenaList(cg.arena, cg.externalDecls.keys.len())
             let i: usize = 0
             while i < cg.externalDecls.keys.len() {
-                keys.push(cg.externalDecls.keys.get(i))
+                keys.push(__str_to_ptr(cg.externalDecls.keys.get(i)))
                 i = i + 1
             }
             codegen_types.sortStringList(keys)
@@ -6917,7 +6917,7 @@ out.appendStr(cg.tgt.triple)
             keys := arena_list.newArenaList(cg.arena, cg.externalDecls.keys.len())
             let i: usize = 0
             while i < cg.externalDecls.keys.len() {
-                keys.push(cg.externalDecls.keys.get(i))
+                keys.push(__str_to_ptr(cg.externalDecls.keys.get(i)))
                 i = i + 1
             }
             codegen_types.sortStringList(keys)

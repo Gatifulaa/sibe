@@ -21,9 +21,10 @@ func allocMapBytes(sz: usize, ctx: string) *u8 {
 pub {
     struct StrMap {
         states: *u8,
-        keys: *u64,
+        keys: *string,
         hashes: *u64,
         vals: *u64,
+        strVals: *string,
         len: usize,
         used: usize,
         tombstones: usize,
@@ -46,14 +47,18 @@ pub {
             states[i] = STATE_EMPTY
             i = i + 1
         }
-        keys := __cast_ptr_u64(allocMapBytes(c * 8, "map.strMapWithCap"))
+        keysRaw := allocMapBytes(c * sizeof(string), "map.strMapWithCap")
+        unsafe let keys: *string = keysRaw as *string
         hashes := __cast_ptr_u64(allocMapBytes(c * 8, "map.strMapWithCap"))
         vals := __cast_ptr_u64(allocMapBytes(c * 8, "map.strMapWithCap"))
+        strValsRaw := allocMapBytes(c * sizeof(string), "map.strMapWithCap")
+        unsafe let strVals: *string = strValsRaw as *string
         StrMap{
             states: states,
             keys: keys,
             hashes: hashes,
             vals: vals,
+            strVals: strVals,
             len: 0,
             used: 0,
             tombstones: 0,
@@ -74,8 +79,7 @@ impl StrMap {
         let i: usize = 0
         while i < m.cap {
             if m.states[i] == STATE_OCCUPIED {
-                k := __ptr_to_str(__usize_to_ptr(usize(m.keys[i])))
-                next.insertRaw(k, m.hashes[i], m.vals[i])
+                next.insertRawFull(m.keys[i], m.hashes[i], m.vals[i], m.strVals[i])
             }
             i = i + 1
         }
@@ -83,13 +87,14 @@ impl StrMap {
         m.keys = next.keys
         m.hashes = next.hashes
         m.vals = next.vals
+        m.strVals = next.strVals
         m.len = next.len
         m.used = next.used
         m.tombstones = next.tombstones
         m.cap = next.cap
     }
 
-    func insertRaw(m: *StrMap, key: string, h: u64, val: u64) {
+    func insertRawFull(m: *StrMap, key: string, h: u64, val: u64, sVal: string) {
         if m.cap == 0 {
             panic("StrMap.insertRaw: zero capacity map")
         }
@@ -106,9 +111,10 @@ impl StrMap {
                     m.tombstones = m.tombstones - 1
                 }
                 m.states[target] = STATE_OCCUPIED
-                m.keys[target] = u64(__ptr_to_usize(__str_to_ptr(key)))
+                m.keys[target] = key
                 m.hashes[target] = h
                 m.vals[target] = val
+                m.strVals[target] = sVal
                 m.len = m.len + 1
                 m.used = m.used + 1
                 return
@@ -116,9 +122,9 @@ impl StrMap {
             if st == STATE_TOMBSTONE && firstTomb < 0 {
                 firstTomb = isize(idx)
             } else if st == STATE_OCCUPIED && m.hashes[idx] == h {
-                existing := __ptr_to_str(__usize_to_ptr(usize(m.keys[idx])))
-                if existing == key {
+                if m.keys[idx] == key {
                     m.vals[idx] = val
+                    m.strVals[idx] = sVal
                     return
                 }
             }
@@ -129,14 +135,19 @@ impl StrMap {
             target := usize(firstTomb)
             m.tombstones = m.tombstones - 1
             m.states[target] = STATE_OCCUPIED
-            m.keys[target] = u64(__ptr_to_usize(__str_to_ptr(key)))
+            m.keys[target] = key
             m.hashes[target] = h
             m.vals[target] = val
+            m.strVals[target] = sVal
             m.len = m.len + 1
             m.used = m.used + 1
             return
         }
         panic("StrMap.insertRaw: probing exhausted without finding empty or tombstone slot")
+    }
+
+    func insertRaw(m: *StrMap, key: string, h: u64, val: u64) {
+        m.insertRawFull(key, h, val, "")
     }
 
     func findSlot(m: *StrMap, key: string) isize {
@@ -153,8 +164,7 @@ impl StrMap {
                 return -1
             }
             if st == STATE_OCCUPIED && m.hashes[idx] == h {
-                existing := __ptr_to_str(__usize_to_ptr(usize(m.keys[idx])))
-                if existing == key {
+                if m.keys[idx] == key {
                     return isize(idx)
                 }
             }
@@ -188,7 +198,19 @@ pub impl StrMap {
     }
 
     func setStr(m: *StrMap, key: string, val: string) {
-        m.setPtr(key, __str_to_ptr(val))
+        if m.cap == 0 {
+            m.rehash(32)
+        } else {
+            maxActive := (m.cap / 10) * 7
+            if m.used + 1 > maxActive {
+                limit := maxMapCap()
+                if m.cap > limit / 2 : panic("StrMap.setStr: capacity overflow")
+                m.rehash(m.cap * 2)
+            } else if m.used + m.tombstones + 1 > maxActive {
+                m.rehash(m.cap)
+            }
+        }
+        m.insertRawFull(key, hash.fnv1a64(key), 0, val)
     }
 
     func has(m: *StrMap, key: string) bool {
@@ -216,11 +238,11 @@ pub impl StrMap {
     }
 
     func getStr(m: *StrMap, key: string) ?string {
-        p := m.getPtr(key)
-        if p == null {
+        slot := m.findSlot(key)
+        if slot < 0 {
             return null
         }
-        __ptr_to_str(p)
+        m.strVals[usize(slot)]
     }
 
     func keysList(m: *StrMap) list.StrList {
@@ -228,7 +250,7 @@ pub impl StrMap {
         let i: usize = 0
         while i < m.cap {
             if m.states[i] == STATE_OCCUPIED {
-                out.push(__ptr_to_str(__usize_to_ptr(usize(m.keys[i]))))
+                out.push(m.keys[i])
             }
             i = i + 1
         }
@@ -263,8 +285,7 @@ pub impl StrMap {
         let i: usize = 0
         while i < m.cap {
             if m.states[i] == STATE_OCCUPIED {
-                k := __ptr_to_str(__usize_to_ptr(usize(m.keys[i])))
-                out.insertRaw(k, m.hashes[i], m.vals[i])
+                out.insertRawFull(m.keys[i], m.hashes[i], m.vals[i], m.strVals[i])
             }
             i = i + 1
         }
