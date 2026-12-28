@@ -11,7 +11,7 @@ import {
     support/arena_list
 }
 
-func assertErrCode(src: string, name: string, code: string) {
+func assertErrCodeAndNote(src: string, name: string, code: string) {
     let raw: mem.Arena = mem.createScratchArena()
     let a: *mem.Arena = &raw
     prog := parser.parseProgram(a, src, name)
@@ -19,15 +19,24 @@ func assertErrCode(src: string, name: string, code: string) {
     an := sema.newAnalyzer(a, "Main")
     sema.analyzeProgram(an, prog)
     assert(an.errors.len() >= 1, name)
-    assert(bytes.strContains(__ptr_to_str(an.errors.get(0)), code), name)
+    msg := __ptr_to_str(an.errors.get(0))
+    assert(bytes.strContains(msg, code), name)
+    assert(bytes.strContains(msg, "note:"), "diagnostic must use note: instead of non-compilable try:")
+    assert(!bytes.strContains(msg, "try:"), "diagnostic must not emit non-compilable try:")
     a.destroy()
+}
+
+func assertStrMapVal(m: *map.StrMap, k: string, expected: string) {
+    v := m.getStr(k)
+    assert(v != null && v == expected, "StrMap.getStr mismatch")
 }
 
 @test
 func test_string_literal_embedded_nul_ir_and_no_collision() {
     let raw: mem.Arena = mem.createScratchArena()
     let a: *mem.Arena = &raw
-    src := "func main() {\n    let x: string = \"a\\0b\"\n    let y: string = \"a\\0c\"\n    println(\"{} {}\", x, y)\n}\n"
+    // Include a normal literal imitating the old "\x01esc:" prefix alongside "a\0b" and "a\0c".
+    src := "func main() {\n    let x: string = \"a\\0b\"\n    let y: string = \"a\\0c\"\n    let z: string = \"\\x01esc:a\\00b\"\n    println(\"{} {} {}\", x, y, z)\n}\n"
     prog := parser.parseProgram(a, src, "nul_lit.sib")
     assertEq(prog.errors.len(), usize(0))
     an := sema.newAnalyzer(a, "Main")
@@ -37,35 +46,63 @@ func test_string_literal_embedded_nul_ir_and_no_collision() {
     let progs: *arena_list.ArenaList = arena_list.newArenaList(a, 2)
     progs.push(prog as *u8)
     ir := codegen.generateAll(cg, progs, prog)
-    assert(bytes.strContains(ir, "[4 x i8] c\"a\\00b\\00\""), "IR must preserve embedded NUL in a\\0b")
-    assert(bytes.strContains(ir, "[4 x i8] c\"a\\00c\\00\""), "IR must preserve embedded NUL in a\\0c without collision")
+    assert(bytes.strContains(ir, "@.str.0 = private unnamed_addr constant [4 x i8] c\"a\\00b\\00\""), "IR must preserve embedded NUL in a\\0b")
+    assert(bytes.strContains(ir, "@.str.1 = private unnamed_addr constant [4 x i8] c\"a\\00c\\00\""), "IR must preserve embedded NUL in a\\0c without collision")
+    assert(bytes.strContains(ir, "@.str.2 = private unnamed_addr constant [10 x i8] c\"\\01esc:a\\000b\\00\""), "IR must keep literal imitating old prefix distinct from a\\0b")
     a.destroy()
 }
 
 @test
 func test_s3_prep_containers_by_value() {
+    // StrList: growth, clone independence, removeAt, join.
     let sl: list.StrList = list.newStrList()
-    sl.push("alpha")
-    sl.push("beta")
-    assertEq(sl.len(), usize(2))
-    assertEq(sl.get(0), "alpha")
-    assertEq(sl.get(1), "beta")
-    assertEq(sl.join(","), "alpha,beta")
+    let i: usize = 0
+    while i < 40 {
+        sl.push(format("item_{}", i))
+        i = i + 1
+    }
+    assertEq(sl.len(), usize(40))
+    assertEq(sl.get(0), "item_0")
+    assertEq(sl.get(39), "item_39")
 
+    let slCopy: list.StrList = sl.clone()
+    assertEq(slCopy.len(), usize(40))
+    removed := sl.removeAt(0)
+    assertEq(removed, "item_0")
+    assertEq(sl.len(), usize(39))
+    assertEq(sl.get(0), "item_1")
+    // Modifying original after clone must not disturb the cloned buffer.
+    assertEq(slCopy.get(0), "item_0")
+    assertEq(slCopy.len(), usize(40))
+
+    let j: list.StrList = list.newStrList()
+    j.push("alpha")
+    j.push("beta")
+    j.push("gamma")
+    assertEq(j.join(","), "alpha,beta,gamma")
+
+    // StrMap: growth/rehash, clone independence, remove, overwrite.
     let sm: map.StrMap = map.newStrMap()
-    sm.setStr("k1", "v1")
-    sm.setStr("k2", "v2")
-    assertEq(sm.len(), usize(2))
-    v1 := sm.getStr("k1")
-    assert(v1 != null && v1 == "v1", "StrMap.getStr must return v1")
-    v2 := sm.getStr("k2")
-    assert(v2 != null && v2 == "v2", "StrMap.getStr must return v2")
+    i = 0
+    while i < 40 {
+        sm.setStr(format("k_{}", i), format("v_{}", i))
+        i = i + 1
+    }
+    assertEq(sm.len(), usize(40))
+    let smCopy: map.StrMap = sm.clone()
+    assert(smCopy.has("k_0"), "StrMap clone must contain k_0 after rehash")
+    assert(smCopy.has("k_39"), "StrMap clone must contain k_39 after rehash")
+    assert(smCopy.remove("k_0"), "StrMap.remove must return true for existing key")
+    assertEq(smCopy.len(), usize(39))
+    assert(smCopy.getStr("k_0") == null, "removed key must be absent in copy")
+    assert(sm.getStr("k_0") != null, "original StrMap must retain k_0 after removal from copy")
+    assertEq(sm.len(), usize(40))
 }
 
 @test
 func test_s3_prep_rejects_string_casts_and_unsafe_ptr_casts() {
-    assertErrCode("func f(s: string) *u8 { s as *u8 }\n", "str_as_ptr.sib", "E0212")
-    assertErrCode("func f(p: *u8) string { p as string }\n", "ptr_as_str.sib", "E0212")
-    assertErrCode("func f() *u8 { let s: string = \"hi\"; &s as *u8 }\n", "addr_str_as_ptr.sib", "E0625")
-    assertErrCode("func f(p: *u8) *string { p as *string }\n", "ptr_as_str_ptr.sib", "E0625")
+    assertErrCodeAndNote("func f(s: string) *u8 { s as *u8 }\n", "str_as_ptr.sib", "E0212")
+    assertErrCodeAndNote("func f(p: *u8) string { p as string }\n", "ptr_as_str.sib", "E0212")
+    assertErrCodeAndNote("func f() *u8 { let s: string = \"hi\"; &s as *u8 }\n", "addr_str_as_ptr.sib", "E0625")
+    assertErrCodeAndNote("func f(p: *u8) *string { p as *string }\n", "ptr_as_str_ptr.sib", "E0625")
 }

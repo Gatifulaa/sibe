@@ -568,6 +568,18 @@ jobs:
           "../stage3/sibe${{ matrix.ext }}" test . --verify-ir
           EOF
 
+      - name: Measure peak RSS with /usr/bin/time -v (linux-x86_64)
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        shell: bash
+        run: |
+          if [ -x /usr/bin/time ]; then
+            cd compiler
+            /usr/bin/time -v ../stage3/sibe build . --verify-ir --no-cache -o /tmp/sibe-rss-probe 2>&1 | grep -E "Elapsed|Maximum resident|User time|System time" || true
+            rm -f /tmp/sibe-rss-probe
+          else
+            echo "/usr/bin/time not installed on runner"
+          fi
+
       - name: Check and smoke-run examples (Stage 3)
         shell: bash
         run: |

@@ -1576,7 +1576,8 @@ pub impl CodeGen {
     }
 
     func internString(cg: *CodeGen, val: string) *StringGlobal {
-        ex := cg.stringGlobals.get(val)
+        escKey := escapeLLVMString(cg.arena, val)
+        ex := cg.stringGlobals.get(escKey)
         if ex != null { return ex as *StringGlobal }
         nb := arena_list.newArenaBuf(cg.arena, 16)
         nb.appendStr("@.str.")
@@ -1586,8 +1587,8 @@ pub impl CodeGen {
         sg.name = nb.toString()
         sg.value = val
         sg.length = bytes.strLen(val) + 1
-        cg.stringGlobals.set(val, sg as *u8)
-        cg.stringOrder.push(__str_to_ptr(val))
+        cg.stringGlobals.set(escKey, sg as *u8)
+        cg.stringOrder.push(__str_to_ptr(escKey))
         sg
     }
 
@@ -1604,8 +1605,8 @@ pub impl CodeGen {
         if !hasNul {
             return cg.internString(fallbackVal)
         }
-        // Key NUL-containing literals by their escaped form so "a\0b" and "a\0c" never collide.
-        escKey := arena_list.arenaConcat(cg.arena, "\x01esc:", escapeLLVMBytes(cg.arena, rawPtr, rawLen))
+        // Always key by the injective LLVM-escaped byte sequence (no magic prefix that a literal could imitate).
+        escKey := escapeLLVMBytes(cg.arena, rawPtr, rawLen)
         ex := cg.stringGlobals.get(escKey)
         if ex != null { return ex as *StringGlobal }
         nb := arena_list.newArenaBuf(cg.arena, 16)
