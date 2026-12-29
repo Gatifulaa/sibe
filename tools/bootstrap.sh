@@ -12,20 +12,28 @@ fi
 ROOT="$(pwd)"
 BOOTSTRAP_ABS="$(cd "$(dirname "$BOOTSTRAP")" && pwd)/$(basename "$BOOTSTRAP")"
 WT="$ROOT/intermediate-src"
+INTERMEDIATE_OUT="${INTERMEDIATE_OUT:-$ROOT/sibe-intermediate}"
+STAGE1_OUT="${STAGE1_OUT:-$ROOT/sibe-stage1}"
+STAGE1_FLAGS="${STAGE1_FLAGS:-}"
 
-git worktree add --detach "$WT" "$INTERMEDIATE_SHA"
-cleanup() {
-  git worktree remove --force "$WT" >/dev/null 2>&1 || true
-}
-trap cleanup EXIT
+if [ "${SKIP_WORKTREE:-0}" != "1" ]; then
+  git worktree add --detach "$WT" "$INTERMEDIATE_SHA"
+  cleanup() {
+    git worktree remove --force "$WT" >/dev/null 2>&1 || true
+  }
+  trap cleanup EXIT
+fi
 
 (
   cd "$WT/compiler"
-  SIBE_STD="$WT/std" "$BOOTSTRAP_ABS" build . --verify-ir --no-cache -o "$ROOT/sibe-intermediate"
+  SIBE_STD="$WT/std" "$BOOTSTRAP_ABS" build . --verify-ir --no-cache -o "$INTERMEDIATE_OUT"
 )
 
 (
   cd "$ROOT/compiler"
-  SIBE_STD="$ROOT/std" "$ROOT/sibe-intermediate" build . --verify-ir --no-cache -o "$ROOT/sibe-stage1"
-  SIBE_STD="$ROOT/std" "$ROOT/sibe-stage1" check .
+  # shellcheck disable=SC2086
+  SIBE_STD="$ROOT/std" "$INTERMEDIATE_OUT" build . $STAGE1_FLAGS --verify-ir --no-cache -o "$STAGE1_OUT"
+  if [ "${SKIP_CHECK:-0}" != "1" ]; then
+    SIBE_STD="$ROOT/std" "$STAGE1_OUT" check .
+  fi
 )
