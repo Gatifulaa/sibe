@@ -19,29 +19,19 @@ While you work, run `sibe check .` and `sibe test . --verify-ir` inside `compile
 
 ## Sending changes
 
-Work on a `feat/` branch in your fork, one topic at a time. Changes move
-through three branches:
-
-1. `nightly` takes finished work and stays green.
-2. `rc/` branches are release candidates and take fixes only.
-3. `main` takes a candidate after two green weeks without changes. Any fix
-   resets that timer.
-
-A change is ready when CI passes on all eight targets in
-`.github/workflows/release.yml` in the same run. A canceled job does not count.
-Temporary exceptions (`windows-arm64`, `windows-x86`, and `macos-x86_64`) are
-documented in `.github/workflows/ci.yml`.
+1. `feat/` is for new features, fixes, and other work.
+2. `rc/` is for fixes to work from `feat/`. Merging one into `nightly` resets
+   the timer.
+3. `nightly` takes finished work and stays green.
+4. `main` takes `nightly` after two green weeks without changes.
 
 ## House rules
 
 - Add a test for what you change, including cases that should fail.
 - Keep `unsafe` blocks small and limited to the boundary that needs them.
-- In the standard library, keep each subject in one module, at most one level
-  deep (`std/name`).
 - Write clear, helpful error messages: say what happened, why, and how to fix
   it. Use `try:` only when the suggested line compiles as written; otherwise
   use `note:`.
-- Keep new documentation and diagnostics in English. Intentional UTF-8 and
-  accent test literals stay as they are.
+- Keep new documentation and diagnostics in English.
 
 If anything here is unclear, open an issue and ask.

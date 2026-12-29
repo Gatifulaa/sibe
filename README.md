@@ -1,3 +1,5 @@
+## Welcome to Sibe!
+
 <div align="center">
 
   <a href="https://sibe-lang.pages.dev/">
@@ -15,8 +17,6 @@ the `sibe` command-line tool, and the standard library.
 still change between releases.
 
 [Website]: https://sibe-lang.pages.dev/
-[Examples]: examples/
-[Standard library]: std/
 [Contributing]: CONTRIBUTING.md
 [Releases]: https://github.com/sibe-lang/sibe/releases
 
@@ -28,17 +28,13 @@ releases page do not include `whisker-ls`, so install it separately if you want
 editor support.
 
 After installing, run `sibe help` to see the available commands and browse
-[examples/][Examples] for sample programs.
-
-## Building from source
-
-See [CONTRIBUTING.md][Contributing].
+[examples/](examples/) for sample programs.
 
 ## Standard library
 
-The standard library is in [std/][Standard library] and includes `args`,
-`atomic`, `bytes`, `hash`, `http`, `io`, `json`, `list`, `logs`, `map`, `mem`,
-`net`, `os`, `random`, `thread`, `time`, and `tls` (with client-side HTTPS).
+The standard library is in [std/](std/) and includes `args`, `atomic`, `bytes`,
+`hash`, `http`, `io`, `json`, `list`, `logs`, `map`, `mem`, `net`, `os`,
+`random`, `thread`, `time`, and `tls` (with client-side HTTPS).
 
 ## Related projects
 
