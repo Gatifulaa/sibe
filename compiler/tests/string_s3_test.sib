@@ -1,0 +1,127 @@
+import {
+    std/bytes
+    std/io
+    std/json
+    std/http
+    std/list
+    std/mem
+    std/os
+    frontend/parser
+    sema/sema
+}
+
+func makeNulStr() string {
+    "x\0y"
+}
+
+func isPresent(s: ?string) bool {
+    s != null
+}
+
+func assertS3E0212(src: string, name: string) {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    prog := parser.parseProgram(a, src, name)
+    assertEq(prog.errors.len(), usize(0))
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assert(an.errors.len() >= 1, name)
+    if an.errors.len() >= 1 {
+        msg := __ptr_to_str(an.errors.get(0))
+        assert(bytes.strContains(msg, "E0212"), name)
+    }
+    a.destroy()
+}
+
+@test
+func test_string_s3_sema_rejects_bad_str_to_ptr_and_extern_c() {
+    assertS3E0212("func f(p: *u8) *u8 { __str_to_ptr(p) }\n", "bad_s2p_ptr.sib")
+    assertS3E0212("func f(n: i32) *u8 { __str_to_ptr(n) }\n", "bad_s2p_int.sib")
+    assertS3E0212("extern \"C\" { func bad(s: string) }\n", "bad_ext_param.sib")
+    assertS3E0212("extern \"C\" { func bad() string }\n", "bad_ext_ret.sib")
+}
+
+@test
+func test_string_s3_layout_nul_niche_and_std() {
+    // Layout size by target pointer width
+    let sz: usize = sizeof(string)
+    if sizeof(usize) == 8 {
+        assert(sz == 24, "expected sizeof(string) == 24 on 64-bit")
+    } else {
+        assert(sz == 12, "expected sizeof(string) == 12 on 32-bit")
+    }
+
+    // Embedded NUL literal, byteAt, return value
+    let s1: string = "a\0b"
+    let s2: string = "a\0c"
+    let s3: string = "a"
+    assert(s1.len() == 3 && s1.byteAt(0) == 97 && s1.byteAt(1) == 0 && s1.byteAt(2) == 98, "NUL literal bytes")
+    let r: string = makeNulStr()
+    assert(r.len() == 3 && r.byteAt(1) == 0 && r.byteAt(2) == 121, "NUL return bytes")
+
+    // List<string> deep copy preserves NUL
+    let ls: List<string> = []
+    ls.push(s1.copy())
+    ls.push(s2.copy())
+    ls.push(s3.copy())
+    let ls2: List<string> = ls.copy()
+    let g0: string = ls2.get(0)
+    let g1: string = ls2.get(1)
+    assert(g0.len() == 3 && g0.byteAt(2) == 98, "List<string> NUL item 0")
+    assert(g1.len() == 3 && g1.byteAt(2) == 99, "List<string> NUL item 1")
+
+    // Map<i64> with NUL keys (same prefix before NUL)
+    let m: Map<i64> = []
+    m.set(s1, 11)
+    m.set(s2, 22)
+    m.set(s3, 33)
+    assert(m.get(s1) == 11, "Map NUL key a\\0b")
+    assert(m.get(s2) == 22, "Map NUL key a\\0c")
+    assert(m.get(s3) == 33, "Map key a")
+    assert(s1 != s2 && s1 != s3 && s1 == "a\0b", "string == / != by length")
+
+    // format concat preserves NUL
+    let cat: string = format("{}-{}", s1, r)
+    assert(cat.len() == 7 && cat.byteAt(1) == 0 && cat.byteAt(3) == 45 && cat.byteAt(5) == 0 && cat.byteAt(6) == 121, "format preserves NUL")
+
+    // ?string niche: empty literal, empty Bytes, empty slice never become null
+    let emptyLit: string = ""
+    assert(isPresent(emptyLit), "empty literal must not be null")
+    let eb: bytes.Bytes = bytes.newBytes()
+    assert(isPresent(eb.toString()), "empty Bytes.toString() must not be null")
+    let es: string = bytes.strSlice("abc", 1, 1)
+    assert(isPresent(es), "empty strSlice must not be null")
+
+    // std/io round-trip
+    let tmpDir: string = os.tempDir()
+    let tmpFile: string = os.joinPath(tmpDir, "sibe_s3_io_test.txt")
+    assert(io.writeFile(tmpFile, "s3-io-ok"), "io.writeFile failed")
+    let rd: io.IoResult = io.readFile(tmpFile)
+    assert(rd.ok && rd.text == "s3-io-ok", "io.readFile content mismatch")
+
+    // std/json parse
+    let jp: json.JsonParseResult = json.parse("{\"ok\":true,\"name\":\"sibe\"}")
+    assert(jp.ok, "json.parse failed")
+    let nmOpt: ?*json.JsonValue = jp.value.get("name")
+    assert(nmOpt != null, "json.get name missing")
+    if nmOpt != null {
+        assert(nmOpt.asStr() == "sibe", "json string mismatch")
+    }
+
+    // std/http invalid URL error path (offline-safe)
+    let hr: http.HttpResult = http.get("ftp://invalid.local/test", 500)
+    assert(!hr.ok, "expected http.get to reject non-http scheme")
+
+    // std/os exec
+    let args: list.StrList = list.newStrList()
+    let cmd: string = if os.isWindows() : "cmd" ? "echo"
+    if os.isWindows() {
+        args.push("/c")
+        args.push("echo")
+        args.push("s3-exec-ok")
+    } else {
+        args.push("s3-exec-ok")
+    }
+    let er: os.ExecResult = os.exec(cmd, args)
+    assert(er.exitCode == 0 && bytes.strContains(er.stdout, "s3-exec-ok"), "os.exec mismatch")
+}

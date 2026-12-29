@@ -2755,7 +2755,8 @@ vb.appendStr("__")
                         return codegen_types.newIRVal(cg.arena, cg.errNarrowCode, "i32", codegen_ops.tyI32(cg.arena))
                     }
                     if fa.text == "msg" {
-                        return codegen_types.newIRVal(cg.arena, cg.errNarrowMsg, cg.i8PtrType(), codegen_ops.tyString(cg.arena))
+                        wrapped := codegen_ops.emitWrapCStrOpt(cg, cg.errNarrowMsg)
+                        return codegen_types.newIRVal(cg.arena, wrapped.reg, wrapped.llvmType, codegen_ops.tyString(cg.arena))
                     }
                 }
                 let isLocal: bool = false
@@ -2918,13 +2919,15 @@ vb.appendStr("__")
                     let pTy: string = cg.i8PtrType()
                     let errLLVM: string = arena_list.arenaConcat(cg.arena, arena_list.arenaConcat(cg.arena, "{ i32, ", pTy), " }")
                     let codeReg: string = "1"
-                    let msgVal: *codegen_types.IRValue = codegen_types.newIRVal(cg.arena, "null", pTy, codegen_ops.tyString(cg.arena))
+                    let msgPtr: string = "null"
                     if ast.exprIdListLen(rawArgs) == 1 {
-                        msgVal = codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), codegen_ops.tyString(cg.arena)), codegen_ops.tyString(cg.arena))
+                        msgVal := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), codegen_ops.tyString(cg.arena)), codegen_ops.tyString(cg.arena))
+                        msgPtr = codegen_ops.emitStrPtr(cg, msgVal)
                     } else if ast.exprIdListLen(rawArgs) >= 2 {
                         cv := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), codegen_ops.tyI32(cg.arena)), codegen_ops.tyI32(cg.arena))
                         codeReg = cv.reg
-                        msgVal = codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), codegen_ops.tyString(cg.arena)), codegen_ops.tyString(cg.arena))
+                        msgVal := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), codegen_ops.tyString(cg.arena)), codegen_ops.tyString(cg.arena))
+                        msgPtr = codegen_ops.emitStrPtr(cg, msgVal)
                     }
                     r1 := cg.newTemp()
                     b1 := arena_list.newArenaBuf(cg.arena, 96)
@@ -2945,7 +2948,7 @@ vb.appendStr("__")
                     b2.appendStr(", ")
                     b2.appendStr(pTy)
                     b2.appendStr(" ")
-                    b2.appendStr(msgVal.reg)
+                    b2.appendStr(msgPtr)
                     b2.appendStr(", 1")
                     cg.pushInstr(cg.curBB(), b2.toString())
                     return codegen_types.newIRVal(cg.arena, r2, errLLVM, types.makeErrorType(cg.arena))
