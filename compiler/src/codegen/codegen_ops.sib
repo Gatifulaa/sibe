@@ -51,11 +51,167 @@ pub {
         types.makePtrType(a, tyI64(a))
     }
 
+    func emitStrPtr(cg: *codegen_types.CodeGen, val: *codegen_types.IRValue) string {
+        res := cg.newTemp()
+        b := arena_list.newArenaBuf(cg.arena, 64)
+        b.appendStr(res)
+        b.appendStr(" = extractvalue ")
+        b.appendStr(val.llvmType)
+        b.push(' ')
+        b.appendStr(val.reg)
+        b.appendStr(", 0")
+        cg.pushInstr(cg.curBB(), b.toString())
+        res
+    }
+
+    func emitStrLen(cg: *codegen_types.CodeGen, val: *codegen_types.IRValue) string {
+        res := cg.newTemp()
+        b := arena_list.newArenaBuf(cg.arena, 64)
+        b.appendStr(res)
+        b.appendStr(" = extractvalue ")
+        b.appendStr(val.llvmType)
+        b.push(' ')
+        b.appendStr(val.reg)
+        b.appendStr(", 1")
+        cg.pushInstr(cg.curBB(), b.toString())
+        res
+    }
+
+    func emitStrLenI64(cg: *codegen_types.CodeGen, val: *codegen_types.IRValue) string {
+        lenReg := emitStrLen(cg, val)
+        szTy := cg.sizeLLVMType()
+        if szTy == "i64" { return lenReg }
+        res := cg.newTemp()
+        b := arena_list.newArenaBuf(cg.arena, 64)
+        b.appendStr(res)
+        b.appendStr(" = zext ")
+        b.appendStr(szTy)
+        b.push(' ')
+        b.appendStr(lenReg)
+        b.appendStr(" to i64")
+        cg.pushInstr(cg.curBB(), b.toString())
+        res
+    }
+
+    func emitMakeStr(cg: *codegen_types.CodeGen, ptrReg: string, lenReg: string, capReg: string) *codegen_types.IRValue {
+        strTy := tyString(cg.arena)
+        strLLVM := cg.llvmTypeFromSibe(strTy)
+        szTy := cg.sizeLLVMType()
+        i8p := cg.i8PtrType()
+        t1 := cg.newTemp()
+        b1 := arena_list.newArenaBuf(cg.arena, 96)
+        b1.appendStr(t1)
+        b1.appendStr(" = insertvalue ")
+        b1.appendStr(strLLVM)
+        b1.appendStr(" zeroinitializer, ")
+        b1.appendStr(i8p)
+        b1.push(' ')
+        b1.appendStr(ptrReg)
+        b1.appendStr(", 0")
+        cg.pushInstr(cg.curBB(), b1.toString())
+        t2 := cg.newTemp()
+        b2 := arena_list.newArenaBuf(cg.arena, 96)
+        b2.appendStr(t2)
+        b2.appendStr(" = insertvalue ")
+        b2.appendStr(strLLVM)
+        b2.push(' ')
+        b2.appendStr(t1)
+        b2.appendStr(", ")
+        b2.appendStr(szTy)
+        b2.push(' ')
+        b2.appendStr(lenReg)
+        b2.appendStr(", 1")
+        cg.pushInstr(cg.curBB(), b2.toString())
+        if capReg == "0" {
+            return codegen_types.newIRVal(cg.arena, t2, strLLVM, strTy)
+        }
+        t3 := cg.newTemp()
+        b3 := arena_list.newArenaBuf(cg.arena, 96)
+        b3.appendStr(t3)
+        b3.appendStr(" = insertvalue ")
+        b3.appendStr(strLLVM)
+        b3.push(' ')
+        b3.appendStr(t2)
+        b3.appendStr(", ")
+        b3.appendStr(szTy)
+        b3.push(' ')
+        b3.appendStr(capReg)
+        b3.appendStr(", 2")
+        cg.pushInstr(cg.curBB(), b3.toString())
+        codegen_types.newIRVal(cg.arena, t3, strLLVM, strTy)
+    }
+
+    func emitWrapCStrOpt(cg: *codegen_types.CodeGen, ptrReg: string) *codegen_types.IRValue {
+        optTy := types.wrapOptional(cg.arena, tyString(cg.arena))
+        optLLVM := cg.llvmTypeFromSibe(optTy)
+        cg.sc.needStrLen = true
+        i8p := cg.i8PtrType()
+        szTy := cg.sizeLLVMType()
+        isNull := cg.newTemp()
+        cg.emitTypedICmp(cg.curBB(), isNull, "eq", i8p, ptrReg, "null")
+        nullBB := cg.newBasicBlock("cstr.null")
+        okBB := cg.newBasicBlock("cstr.ok")
+        doneBB := cg.newBasicBlock("cstr.done")
+        let fc: *codegen_types.FunctionContext = cg.currentFunc as *codegen_types.FunctionContext
+        cg.emitCondBr(cg.curBB(), isNull, nullBB.name, okBB.name)
+        fc.currentBB = nullBB
+        fc.blocks.push(nullBB as *u8)
+        cg.emitBr(nullBB, doneBB.name)
+        fc.currentBB = okBB
+        fc.blocks.push(okBB as *u8)
+        l64 := cg.newTemp()
+        lb := arena_list.newArenaBuf(cg.arena, 64)
+        lb.appendStr(l64)
+        lb.appendStr(" = call i64 @__sibe_strlen(")
+        lb.appendStr(i8p)
+        lb.push(' ')
+        lb.appendStr(ptrReg)
+        lb.push(')')
+        cg.pushInstr(okBB, lb.toString())
+        let lenSz: string = l64
+        if szTy != "i64" {
+            tr := cg.newTemp()
+            tb := arena_list.newArenaBuf(cg.arena, 64)
+            tb.appendStr(tr)
+            tb.appendStr(" = trunc i64 ")
+            tb.appendStr(l64)
+            tb.appendStr(" to ")
+            tb.appendStr(szTy)
+            cg.pushInstr(okBB, tb.toString())
+            lenSz = tr
+        }
+        okVal := emitMakeStr(cg, ptrReg, lenSz, "0")
+        okEndBB := cg.curBB()
+        cg.emitBr(okEndBB, doneBB.name)
+        fc.currentBB = doneBB
+        fc.blocks.push(doneBB as *u8)
+        phi := cg.newTemp()
+        pb := arena_list.newArenaBuf(cg.arena, 96)
+        pb.appendStr(phi)
+        pb.appendStr(" = phi ")
+        pb.appendStr(optLLVM)
+        pb.appendStr(" [ zeroinitializer, %")
+        pb.appendStr(nullBB.name)
+        pb.appendStr(" ], [ ")
+        pb.appendStr(okVal.reg)
+        pb.appendStr(", %")
+        pb.appendStr(okEndBB.name)
+        pb.appendStr(" ]")
+        cg.pushInstr(doneBB, pb.toString())
+        codegen_types.newIRVal(cg.arena, phi, optLLVM, optTy)
+    }
+
     func toBool(cg: *codegen_types.CodeGen, val: *codegen_types.IRValue) *codegen_types.IRValue {
         if val.llvmType == "i1" { return val }
         if val.sibeType != null {
             let st: *types.Type = val.sibeType
-            if st.kind == types.KIND_STRING || st.kind == types.KIND_POINTER {
+            if st.kind == types.KIND_STRING {
+                lenReg := emitStrLen(cg, val)
+                res := cg.newTemp()
+                cg.emitTypedICmp(cg.curBB(), res, "ne", cg.sizeLLVMType(), lenReg, "0")
+                return codegen_types.newIRVal(cg.arena, res, "i1", tyBool(cg.arena))
+            }
+            if st.kind == types.KIND_POINTER {
                 res := cg.newTemp()
                 b := arena_list.newArenaBuf(cg.arena, 64)
                 b.appendStr(res)
@@ -227,6 +383,16 @@ pub {
     func emitIsNullCheck(cg: *codegen_types.CodeGen, val: *codegen_types.IRValue, isEq: bool) *codegen_types.IRValue {
         if val.sibeType != null {
             let st: *types.Type = val.sibeType
+            if st.kind == types.KIND_OPTIONAL && st.elem != null {
+                let el: *types.Type = st.elem
+                if el.kind == types.KIND_STRING {
+                    pReg := emitStrPtr(cg, val)
+                    res := cg.newTemp()
+                    pred := if isEq : "eq" ? "ne"
+                    cg.emitTypedICmp(cg.curBB(), res, pred, cg.i8PtrType(), pReg, "null")
+                    return codegen_types.newIRVal(cg.arena, res, "i1", tyBool(cg.arena))
+                }
+            }
             if st.kind == types.KIND_OPTIONAL && !codegen_types.isPointerBackedOptional(st) {
                 has := cg.newTemp()
                 b1 := arena_list.newArenaBuf(cg.arena, 64)
@@ -251,18 +417,27 @@ pub {
 
     func emitStringEquality(cg: *codegen_types.CodeGen, left: *codegen_types.IRValue, right: *codegen_types.IRValue, isEq: bool) *codegen_types.IRValue {
         i8p := cg.i8PtrType()
+        cg.sc.needStrLen = true
         cg.sc.needStrEq = true
+        lp := emitStrPtr(cg, left)
+        ll := emitStrLenI64(cg, left)
+        rp := emitStrPtr(cg, right)
+        rl := emitStrLenI64(cg, right)
         eq := cg.newTemp()
-        b := arena_list.newArenaBuf(cg.arena, 96)
+        b := arena_list.newArenaBuf(cg.arena, 128)
         b.appendStr(eq)
-        b.appendStr(" = call i1 @__sibe_str_eq(")
+        b.appendStr(" = call i1 @__sibe_str_eq_len(")
         b.appendStr(i8p)
         b.push(' ')
-        b.appendStr(left.reg)
+        b.appendStr(lp)
+        b.appendStr(", i64 ")
+        b.appendStr(ll)
         b.appendStr(", ")
         b.appendStr(i8p)
         b.push(' ')
-        b.appendStr(right.reg)
+        b.appendStr(rp)
+        b.appendStr(", i64 ")
+        b.appendStr(rl)
         b.push(')')
         cg.pushInstr(cg.curBB(), b.toString())
         if isEq { return codegen_types.newIRVal(cg.arena, eq, "i1", tyBool(cg.arena)) }
@@ -441,6 +616,7 @@ pub {
         if tlen == 0 { return }
         cg.sc.needWrite = true
         lit := cg.emitStringGlobalLit(text)
+        litPtr := emitStrPtr(cg, lit)
         ignored := cg.newTemp()
         b := arena_list.newArenaBuf(cg.arena, 96)
         b.appendStr(ignored)
@@ -449,7 +625,7 @@ pub {
         b.appendStr(", ")
         b.appendStr(cg.i8PtrType())
         b.push(' ')
-        b.appendStr(lit.reg)
+        b.appendStr(litPtr)
         b.appendStr(", i64 ")
         b.appendU64(u64(tlen))
         b.push(')')
@@ -461,14 +637,19 @@ pub {
         v := unwrapOptional(cg, vIn)
         let st: *types.Type = if v.sibeType != null : v.sibeType ? tyI32(cg.arena)
         if st.kind == types.KIND_STRING {
-            cg.sc.needWriteCStr = true
-            b := arena_list.newArenaBuf(cg.arena, 64)
-            b.appendStr("call void @__sibe_write_cstr(i32 ")
+            cg.sc.needFileIO = true
+            cg.sc.needWrite = true
+            sp := emitStrPtr(cg, v)
+            sl := emitStrLenI64(cg, v)
+            b := arena_list.newArenaBuf(cg.arena, 96)
+            b.appendStr("call i64 @__sibe_sys_write_fd(i64 ")
             b.appendStr(fd)
             b.appendStr(", ")
             b.appendStr(i8p)
             b.push(' ')
-            b.appendStr(v.reg)
+            b.appendStr(sp)
+            b.appendStr(", i64 ")
+            b.appendStr(sl)
             b.push(')')
             cg.pushInstr(cg.curBB(), b.toString())
             return
@@ -504,6 +685,8 @@ pub {
             cg.sc.needWrite = true
             trueLit := cg.emitStringGlobalLit("true")
             falseLit := cg.emitStringGlobalLit("false")
+            truePtr := emitStrPtr(cg, trueLit)
+            falsePtr := emitStrPtr(cg, falseLit)
             sel := cg.newTemp()
             sb := arena_list.newArenaBuf(cg.arena, 96)
             sb.appendStr(sel)
@@ -512,11 +695,11 @@ pub {
             sb.appendStr(", ")
             sb.appendStr(i8p)
             sb.push(' ')
-            sb.appendStr(trueLit.reg)
+            sb.appendStr(truePtr)
             sb.appendStr(", ")
             sb.appendStr(i8p)
             sb.push(' ')
-            sb.appendStr(falseLit.reg)
+            sb.appendStr(falsePtr)
             cg.pushInstr(cg.curBB(), sb.toString())
 
             slen := cg.newTemp()
@@ -1363,14 +1546,24 @@ pub {
                 ab.appendU64(u64(sg.length))
                 ab.appendStr(" x i8]")
                 arrTy := ab.toString()
-                ib := arena_list.newArenaBuf(cg.arena, 96)
-                ib.appendStr("getelementptr inbounds (")
+                szTy := cg.sizeLLVMType()
+                let contentLen: i64 = if sg.length > 0 : i64(sg.length) - 1 ? 0
+                ib := arena_list.newArenaBuf(cg.arena, 160)
+                ib.appendStr("{ ")
+                ib.appendStr(cg.i8PtrType())
+                ib.appendStr(" getelementptr inbounds (")
                 ib.appendStr(arrTy)
                 ib.appendStr(", ")
                 ib.appendStr(cg.ptrType(arrTy))
                 ib.push(' ')
                 ib.appendStr(sg.name)
-                ib.appendStr(", i32 0, i32 0)")
+                ib.appendStr(", i32 0, i32 0), ")
+                ib.appendStr(szTy)
+                ib.push(' ')
+                ib.appendI64(contentLen)
+                ib.appendStr(", ")
+                ib.appendStr(szTy)
+                ib.appendStr(" 0 }")
                 initVal = ib.toString()
             }
         }

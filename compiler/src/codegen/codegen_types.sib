@@ -676,7 +676,19 @@ pub impl CodeGen {
         if t.kind == types.KIND_FLOAT {
             return if t.bits == 32 : "float" ? "double"
         }
-        if t.kind == types.KIND_STRING || t.kind == types.KIND_NULL {
+        if t.kind == types.KIND_STRING {
+            b := arena_list.newArenaBuf(cg.arena, 24)
+            b.appendStr("{ ")
+            b.appendStr(cg.i8PtrType())
+            b.appendStr(", ")
+            szTy := cg.sizeLLVMType()
+            b.appendStr(szTy)
+            b.appendStr(", ")
+            b.appendStr(szTy)
+            b.appendStr(" }")
+            return b.toString()
+        }
+        if t.kind == types.KIND_NULL {
             return cg.i8PtrType()
         }
         if t.kind == types.KIND_FUNC {
@@ -767,7 +779,12 @@ pub impl CodeGen {
             *alignOut = al
             return sz
         }
-        if t.kind == types.KIND_STRING || t.kind == types.KIND_POINTER || t.kind == types.KIND_NULL {
+        if t.kind == types.KIND_STRING {
+            pb := i64(target.pointerBits(cg.tgt) / 8)
+            *alignOut = pb
+            return pb * 3
+        }
+        if t.kind == types.KIND_POINTER || t.kind == types.KIND_NULL {
             *alignOut = 8
             return 8
         }
@@ -790,6 +807,14 @@ pub impl CodeGen {
         }
         if t.kind == types.KIND_OPTIONAL {
             if isPointerBackedOptional(t) {
+                if t.elem != null {
+                    let el: *types.Type = t.elem
+                    if el.kind == types.KIND_STRING {
+                        pb := i64(target.pointerBits(cg.tgt) / 8)
+                        *alignOut = pb
+                        return pb * 3
+                    }
+                }
                 *alignOut = 8
                 return 8
             }
@@ -912,21 +937,25 @@ pub impl CodeGen {
         if llvmTy == "{}" || llvmTy == "i1" || llvmTy == "i8" { return 1 }
         if llvmTy == "i16" { return 2 }
         if llvmTy == "i32" || llvmTy == "float" { return 4 }
-        if llvmTy == "i64" || llvmTy == "double" || llvmTy == "ptr" { return 8 }
+        if llvmTy == "i64" || llvmTy == "double" { return 8 }
+        if llvmTy == "ptr" { return i64(target.pointerBits(cg.tgt) / 8) }
         if llvmTy == "i128" { return 16 }
-        if strEndsWith(llvmTy, "*") { return 8 }
+        if strEndsWith(llvmTy, "*") { return i64(target.pointerBits(cg.tgt) / 8) }
         tlen := bytes.strLen(llvmTy)
         if strStartsWith(llvmTy, "{ ") && strEndsWith(llvmTy, " }") && tlen > 4 {
             inner := arena_list.arenaSlice(cg.arena, llvmTy, 2, tlen - 2)
-            comma := bytes.strIndexOfFrom(inner, ", ", 0)
-            if comma >= 0 {
-                ci := comma as usize
-                t1 := arena_list.arenaSlice(cg.arena, inner, 0, ci)
-                t2 := arena_list.arenaSlice(cg.arena, inner, ci + 2, bytes.strLen(inner))
-                a1 := cg.typeAlignDepth(t1, depth + 1)
-                a2 := cg.typeAlignDepth(t2, depth + 1)
-                return if a2 > a1 : a2 ? a1
+            let maxA: i64 = 1
+            let pos: usize = 0
+            let ilen: usize = bytes.strLen(inner)
+            while pos < ilen {
+                nextC := bytes.strIndexOfFrom(inner, ", ", pos)
+                let part: string = if nextC >= 0 : arena_list.arenaSlice(cg.arena, inner, pos, nextC as usize) ? arena_list.arenaSlice(cg.arena, inner, pos, ilen)
+                let pa: i64 = cg.typeAlignDepth(part, depth + 1)
+                if pa > maxA { maxA = pa }
+                if nextC < 0 { break }
+                pos = (nextC as usize) + 2
             }
+            return maxA
         }
         if strStartsWith(llvmTy, "[") && strHasSub(llvmTy, " x ") {
             xp := bytes.strIndexOfFrom(llvmTy, " x ", 0)
@@ -1644,7 +1673,34 @@ pub impl CodeGen {
         b.appendStr(", i32 0, i32 0")
         cg.pushInstr(cg.curBB(), b.toString())
         strTy := types.makePrimType(cg.arena, types.KIND_STRING, "string", 64, false, false, false)
-        newIRVal(cg.arena, reg, cg.i8PtrType(), strTy)
+        szTy := cg.sizeLLVMType()
+        strLLVM := cg.llvmTypeFromSibe(strTy)
+        t1 := cg.newTemp()
+        b1 := arena_list.newArenaBuf(cg.arena, 96)
+        b1.appendStr(t1)
+        b1.appendStr(" = insertvalue ")
+        b1.appendStr(strLLVM)
+        b1.appendStr(" zeroinitializer, ")
+        b1.appendStr(cg.i8PtrType())
+        b1.push(' ')
+        b1.appendStr(reg)
+        b1.appendStr(", 0")
+        cg.pushInstr(cg.curBB(), b1.toString())
+        t2 := cg.newTemp()
+        let contentLen: i64 = if g.length > 0 : i64(g.length) - 1 ? 0
+        b2 := arena_list.newArenaBuf(cg.arena, 96)
+        b2.appendStr(t2)
+        b2.appendStr(" = insertvalue ")
+        b2.appendStr(strLLVM)
+        b2.push(' ')
+        b2.appendStr(t1)
+        b2.appendStr(", ")
+        b2.appendStr(szTy)
+        b2.push(' ')
+        b2.appendI64(contentLen)
+        b2.appendStr(", 1")
+        cg.pushInstr(cg.curBB(), b2.toString())
+        newIRVal(cg.arena, t2, strLLVM, strTy)
     }
 
     func emitStringGlobalLit(cg: *CodeGen, val: string) *IRValue {
@@ -1667,7 +1723,35 @@ pub impl CodeGen {
         b.appendStr(", i32 0, i32 0")
         cg.pushInstr(cg.curBB(), b.toString())
         strTy := types.makePrimType(cg.arena, types.KIND_STRING, "string", 64, false, false, false)
-        newIRVal(cg.arena, reg, cg.i8PtrType(), strTy)
+        szTy := cg.sizeLLVMType()
+        strLLVM := cg.llvmTypeFromSibe(strTy)
+        // Build { ptr, len, cap=0 } literal value (never freed; trailing NUL kept for C interop).
+        t1 := cg.newTemp()
+        b1 := arena_list.newArenaBuf(cg.arena, 96)
+        b1.appendStr(t1)
+        b1.appendStr(" = insertvalue ")
+        b1.appendStr(strLLVM)
+        b1.appendStr(" zeroinitializer, ")
+        b1.appendStr(cg.i8PtrType())
+        b1.push(' ')
+        b1.appendStr(reg)
+        b1.appendStr(", 0")
+        cg.pushInstr(cg.curBB(), b1.toString())
+        t2 := cg.newTemp()
+        let contentLen: i64 = if g.length > 0 : i64(g.length) - 1 ? 0
+        b2 := arena_list.newArenaBuf(cg.arena, 96)
+        b2.appendStr(t2)
+        b2.appendStr(" = insertvalue ")
+        b2.appendStr(strLLVM)
+        b2.push(' ')
+        b2.appendStr(t1)
+        b2.appendStr(", ")
+        b2.appendStr(szTy)
+        b2.push(' ')
+        b2.appendI64(contentLen)
+        b2.appendStr(", 1")
+        cg.pushInstr(cg.curBB(), b2.toString())
+        newIRVal(cg.arena, t2, strLLVM, strTy)
     }
 }
 
