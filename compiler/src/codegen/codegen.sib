@@ -1647,6 +1647,21 @@ pub {
             al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 6), ptrUSize) as *u8)
             return codegen_ops.emitTypedCall(cg, "@__sibe_sys_exec_io", al, "i32", tI32)
         }
+        if name == "__sys_exec_io_len" {
+            cg.sc.needExec = true
+            al := arena_list.newArenaList(cg.arena, 10)
+            sv := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tStr)
+            al.push(codegen_types.newIRVal(cg.arena, codegen_ops.emitStrPtr(cg, sv), i8p, ptrU8) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrUSize) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), types.wrapOptional(cg.arena, ptrUSize)), ptrUSize) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 3), ptrU8) as *u8)
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 4), tUSize), tU64) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 5), ptrUSize) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 6), ptrUSize) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 7), ptrUSize) as *u8)
+            al.push(generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 8), ptrUSize) as *u8)
+            return codegen_ops.emitTypedCall(cg, "@__sibe_sys_exec_io_len", al, "i32", tI32)
+        }
         if name == "__sys_getenv" {
             cg.sc.needEnv = true
             al := arena_list.newArenaList(cg.arena, 2)
