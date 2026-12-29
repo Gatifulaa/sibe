@@ -390,7 +390,7 @@ func emitParsedModuleViaFFI(a: *mem.Arena, tc: *Toolchain, ctx: *u8, mod: *u8, o
 
     let llvmTgtOpt: ?*u8 = null
     let tErrOpt: ?*u8 = null
-    trc := llvm_ffi.LLVMGetTargetFromTriple(tgt.triple, &llvmTgtOpt, &tErrOpt)
+    trc := llvm_ffi.LLVMGetTargetFromTriple(__str_to_ptr(tgt.triple), &llvmTgtOpt, &tErrOpt)
     if trc != 0 || llvmTgtOpt == null {
         let tmsg: string = arena_list.arenaConcat(a, "LLVM-C target lookup failed for ", tgt.triple)
         if tErrOpt != null {
@@ -426,7 +426,7 @@ func emitParsedModuleViaFFI(a: *mem.Arena, tc: *Toolchain, ctx: *u8, mod: *u8, o
     if cgOpt < 0 { cgOpt = 0 }
     if cgOpt > 3 { cgOpt = 3 }
     reloc := if tgt.os == "linux" : llvm_ffi.LLVM_RELOC_PIC ? llvm_ffi.LLVM_RELOC_DEFAULT
-    tmOpt := llvm_ffi.LLVMCreateTargetMachine(llvmTgt, tgt.triple, cpuStr, featStr, cgOpt, reloc, llvm_ffi.LLVM_CODE_MODEL_DEFAULT)
+    tmOpt := llvm_ffi.LLVMCreateTargetMachine(llvmTgt, __str_to_ptr(tgt.triple), __str_to_ptr(cpuStr), __str_to_ptr(featStr), cgOpt, reloc, llvm_ffi.LLVM_CODE_MODEL_DEFAULT)
     if tmOpt == null {
         llvm_ffi.LLVMDisposeModule(mod)
         llvm_ffi.LLVMContextDispose(ctx)
@@ -449,7 +449,7 @@ func emitParsedModuleViaFFI(a: *mem.Arena, tc: *Toolchain, ctx: *u8, mod: *u8, o
         passOptsOpt := llvm_ffi.LLVMCreatePassBuilderOptions()
         if passOptsOpt != null {
             let passOpts: *u8 = passOptsOpt
-            errRefOpt := llvm_ffi.LLVMRunPasses(mod, pipeline, tm, passOpts)
+            errRefOpt := llvm_ffi.LLVMRunPasses(mod, __str_to_ptr(pipeline), tm, passOpts)
             llvm_ffi.LLVMDisposePassBuilderOptions(passOpts)
             if errRefOpt != null {
                 let errRef: *u8 = errRefOpt
@@ -470,7 +470,7 @@ func emitParsedModuleViaFFI(a: *mem.Arena, tc: *Toolchain, ctx: *u8, mod: *u8, o
     }
 
     let emitErrOpt: ?*u8 = null
-    erc := llvm_ffi.LLVMTargetMachineEmitToFile(tm, mod, objPath, llvm_ffi.LLVM_OBJECT_FILE, &emitErrOpt)
+    erc := llvm_ffi.LLVMTargetMachineEmitToFile(tm, mod, __str_to_ptr(objPath), llvm_ffi.LLVM_OBJECT_FILE, &emitErrOpt)
     llvm_ffi.LLVMDisposeTargetMachine(tm)
     llvm_ffi.LLVMDisposeModule(mod)
     llvm_ffi.LLVMContextDispose(ctx)
@@ -506,7 +506,7 @@ func emitObjectViaFFI(a: *mem.Arena, tc: *Toolchain, irText: string, objPath: st
         return true
     }
 
-    mbOpt := llvm_ffi.LLVMCreateMemoryBufferWithMemoryRangeCopy(irText, irLen, "sibe_module")
+    mbOpt := llvm_ffi.LLVMCreateMemoryBufferWithMemoryRangeCopy(__str_to_ptr(irText), irLen, __str_to_ptr("sibe_module"))
     if mbOpt == null {
         llvm_ffi.LLVMContextDispose(ctx)
         return false
@@ -558,7 +558,7 @@ func emitLinkedModulesViaFFI(a: *mem.Arena, tc: *Toolchain, irTexts: *arena_list
             *errOut = "empty LLVM IR module during LTO"
             return true
         }
-        mbOpt := llvm_ffi.LLVMCreateMemoryBufferWithMemoryRangeCopy(irText, irLen, "sibe_lto_unit")
+        mbOpt := llvm_ffi.LLVMCreateMemoryBufferWithMemoryRangeCopy(__str_to_ptr(irText), irLen, __str_to_ptr("sibe_lto_unit"))
         if mbOpt == null {
             if mergedOpt != null {
                 let mp0: *u8 = mergedOpt

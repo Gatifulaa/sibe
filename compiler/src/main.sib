@@ -860,7 +860,7 @@ func cmdTest(ws: *mem.Arena, args: *list.StrList) i32 {
                                 dr := arena_list.arenaAllocZeroed(sa, sizeof(resolve.DepRoot)) as *resolve.DepRoot
                                 dr.name = dep.name
                                 dr.dir = arena_list.arenaDupStr(sa, os.cleanPath(os.joinPath(mDir, dep.spec)))
-                                rtMock.depRoots.push(__str_to_ptr(dr))
+                                rtMock.depRoots.push(dr as *u8)
                             }
                             di = di + 1
                         }

@@ -18,7 +18,7 @@ pub extern "C" {
     func LLVMContextCreate() ?*u8
     func LLVMContextDispose(c: *u8)
 
-    func LLVMCreateMemoryBufferWithMemoryRangeCopy(inputData: string, inputDataLength: usize, bufferName: string) ?*u8
+    func LLVMCreateMemoryBufferWithMemoryRangeCopy(inputData: *u8, inputDataLength: usize, bufferName: *u8) ?*u8
     func LLVMDisposeMemoryBuffer(memBuf: *u8)
 
     func LLVMParseIRInContext(contextRef: *u8, memBuf: *u8, outM: *?*u8, outMessage: *?*u8) i32
@@ -27,21 +27,21 @@ pub extern "C" {
 
     func LLVMVerifyModule(m: *u8, action: i32, outMessage: *?*u8) i32
 
-    func LLVMGetTargetFromTriple(triple: string, t: *?*u8, errorMessage: *?*u8) i32
+    func LLVMGetTargetFromTriple(triple: *u8, t: *?*u8, errorMessage: *?*u8) i32
     func LLVMGetHostCPUName() ?*u8
     func LLVMGetHostCPUFeatures() ?*u8
-    func LLVMCreateTargetMachine(t: *u8, triple: string, cpu: string, features: string, level: i32, reloc: i32, codeModel: i32) ?*u8
+    func LLVMCreateTargetMachine(t: *u8, triple: *u8, cpu: *u8, features: *u8, level: i32, reloc: i32, codeModel: i32) ?*u8
     func LLVMDisposeTargetMachine(tm: *u8)
 
     func LLVMCreatePassBuilderOptions() ?*u8
     func LLVMDisposePassBuilderOptions(options: *u8)
-    func LLVMRunPasses(m: *u8, passes: string, tm: *u8, options: *u8) ?*u8
+    func LLVMRunPasses(m: *u8, passes: *u8, tm: *u8, options: *u8) ?*u8
 
     func LLVMGetErrorMessage(err: *u8) ?*u8
     func LLVMDisposeErrorMessage(errMsg: *u8)
     func LLVMDisposeMessage(message: *u8)
 
-    func LLVMTargetMachineEmitToFile(t: *u8, m: *u8, filename: string, codegen: i32, errorMessage: *?*u8) i32
+    func LLVMTargetMachineEmitToFile(t: *u8, m: *u8, filename: *u8, codegen: i32, errorMessage: *?*u8) i32
 }
 
 pub {
