@@ -353,13 +353,15 @@ jobs:
             test "$HOST_HASH" = "206dd3cd3d4c8eea0e40744bca56352b06714f00d3f53dd8de17b0cdd3101cc0"
             cp "/c/Program Files/LLVM/bin/LLVM-C.dll" bootstrap-x64/
             WIN_PWD="$(cygpath -w "${PWD}")"
-            LLVM_HOME='C:\Program Files\LLVM' PATH="/c/Program Files/LLVM/bin:${PATH}" \
+            HOST_LLVM_HOME='C:\Program Files\LLVM'
+            LLVM_HOME="${HOST_LLVM_HOME}" PATH="/c/Program Files/LLVM/bin:${PATH}" \
               powershell -NoProfile -ExecutionPolicy Bypass -File tools/bootstrap.ps1 \
                 -Bootstrap "bootstrap-x64\sibe-x64.exe" \
                 -IntermediateSha "${INTERMEDIATE_SHA}" \
                 -IntermediateOut "${WIN_PWD}\bootstrap-x64\sibe-host-fixed.exe" \
                 -Stage1Out "${WIN_PWD}\stage1\sibe.exe" \
                 -Stage1Target "i686-pc-windows-msvc" \
+                -Stage1LlvmHome "${LLVM_HOME}" \
                 -SkipCheck
             rm -rf bootstrap-x64
             file "stage1/sibe.exe"

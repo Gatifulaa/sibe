@@ -4,6 +4,7 @@ param(
     [string]$IntermediateOut = "",
     [string]$Stage1Out = "",
     [string]$Stage1Target = "",
+    [string]$Stage1LlvmHome = "",
     [switch]$SkipCheck
 )
 
@@ -33,6 +34,10 @@ try {
     }
 
     $env:SIBE_STD = Join-Path $Root "std"
+    if (![string]::IsNullOrEmpty($Stage1LlvmHome)) {
+        $env:LLVM_HOME = $Stage1LlvmHome
+        $env:PATH = "$(Join-Path $Stage1LlvmHome 'bin');$env:PATH"
+    }
     Push-Location (Join-Path $Root "compiler")
     try {
         if ([string]::IsNullOrEmpty($Stage1Target)) {
