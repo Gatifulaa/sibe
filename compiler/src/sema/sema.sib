@@ -2048,7 +2048,7 @@ impl Analyzer {
         else if name == "__cast_ptr_u64" {
             ret = types.makePtrType(a.arena, types.makePrimType(a.arena, types.KIND_INT, "u64", 64, false, false, false))
         }
-        else if name == "__ptr_to_str" { ret = a.strType() }
+        else if name == "__ptr_to_str" || name == "__ptr_len_to_str" { ret = a.strType() }
         else if name == "__str_to_ptr" { ret = a.ptrU8Type() }
         else if name == "__ptr_add" { ret = a.ptrU8Type() }
         else if name == "__memcpy" || name == "__memzero" { ret = a.voidType() }
@@ -2108,7 +2108,16 @@ impl Analyzer {
         *matchedOut = true
         let i: usize = 0
         while i < ast.exprIdListLen(args) {
-            _ := a.analyzeExpr(ast.getExprId(args, i), true)
+            argId := ast.getExprId(args, i)
+            argTy := a.analyzeExpr(argId, true)
+            if name == "__str_to_ptr" && i == 0 && argTy.kind != types.KIND_UNKNOWN {
+                let isStr: bool = argTy.kind == types.KIND_STRING
+                let isOptStr: bool = argTy.kind == types.KIND_OPTIONAL && argTy.elem != null && (argTy.elem as *types.Type).kind == types.KIND_STRING
+                if !isStr && !isOptStr {
+                    argNode := ast.getExprFromArenas(a.astArenas, argId)
+                    a.addDiag(argNode.line, argNode.col, "E0212", "type", arena_list.arenaConcat(a.arena, "cannot call '__str_to_ptr' on value of type '", arena_list.arenaConcat(a.arena, argTy.name, "'")), "expected a 'string' value", "note: use 'as *u8' for pointer casts")
+                }
+            }
             i = i + 1
         }
         let rt: *types.Type = ret
@@ -4296,11 +4305,20 @@ impl Analyzer {
             if fn.isTest {
                 a.addDiag(fn.testLine, fn.testCol, "E0505", "signature", "extern function cannot be marked @test", "invalid @test attribute", "remove @test")
             }
+            if retType.kind == types.KIND_STRING {
+                a.addDiag(fn.line, fn.col, "E0212", "type", arena_list.arenaConcat(a.arena, "cannot return 'string' directly from extern \"C\" function '", arena_list.arenaConcat(a.arena, fn.name, "'")), "'string' is not a C-ABI pointer", "note: declare the return type as '?*u8' or '*u8' and convert at the call site")
+            }
             let epi: usize = 0
             while epi < fn.params.len() {
                 pd := fn.params.get(epi) as *ast.ParamDecl
-                if a.resolveAstTypeOpt(pd.ty, a.pkgName) == null {
+                pTyOpt := a.resolveAstTypeOpt(pd.ty, a.pkgName)
+                if pTyOpt == null {
                     a.addDiag(pd.line, pd.col, "E0201", "type", arena_list.arenaConcat(a.arena, "unknown parameter type for ", pd.name), "unknown type", "")
+                } else {
+                    let pTy: *types.Type = pTyOpt
+                    if pTy.kind == types.KIND_STRING {
+                        a.addDiag(pd.line, pd.col, "E0212", "type", arena_list.arenaConcat(a.arena, "cannot pass 'string' directly to extern \"C\" parameter '", arena_list.arenaConcat(a.arena, pd.name, "'")), "'string' is not a C-ABI pointer", "note: declare the parameter as '*u8' and pass a NUL-terminated pointer")
+                    }
                 }
                 epi = epi + 1
             }

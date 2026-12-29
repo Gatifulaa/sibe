@@ -1,7 +1,7 @@
 param(
     [string]$Bootstrap = ".\sibe-0.1.1.exe",
-    [string]$IntermediateSha = "899bfb7c4460260165206e4b0461967fb27a7ddd",
     [string]$IntermediateOut = "",
+    [string]$S3aOut = "",
     [string]$Stage1Out = "",
     [string]$Stage1Target = "",
     [string]$Stage1LlvmHome = "",
@@ -10,24 +10,62 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+$Root = (Resolve-Path ".").Path
+$EnvFile = Join-Path $Root "tools\bootstrap.env"
+if (!(Test-Path $EnvFile)) {
+    throw "Missing tools\bootstrap.env"
+}
+
+$BootstrapVars = @{}
+foreach ($line in Get-Content $EnvFile) {
+    $trim = $line.Trim()
+    if ($trim.Length -eq 0 -or $trim.StartsWith("#")) { continue }
+    $idx = $trim.IndexOf("=")
+    if ($idx -gt 0) {
+        $k = $trim.Substring(0, $idx).Trim()
+        $v = $trim.Substring($idx + 1).Trim()
+        $BootstrapVars[$k] = $v
+    }
+}
+$IntermediateSha = $BootstrapVars["INTERMEDIATE_SHA"]
+$S3aSha = $BootstrapVars["S3A_SHA"]
+if ([string]::IsNullOrEmpty($IntermediateSha) -or [string]::IsNullOrEmpty($S3aSha)) {
+    throw "tools\bootstrap.env must define INTERMEDIATE_SHA and S3A_SHA"
+}
+
 if (!(Test-Path $Bootstrap)) {
     throw "Bootstrap compiler not found: $Bootstrap (download v0.1.1 from GitHub Releases)"
 }
 
 $BootstrapAbs = (Resolve-Path $Bootstrap).Path
-$Root = (Resolve-Path ".").Path
-$Wt = Join-Path $Root "intermediate-src"
+$WtInt = Join-Path $Root "intermediate-src"
+$WtS3a = Join-Path $Root "s3a-src"
 if ([string]::IsNullOrEmpty($IntermediateOut)) { $IntermediateOut = Join-Path $Root "sibe-intermediate.exe" }
+if ([string]::IsNullOrEmpty($S3aOut)) { $S3aOut = Join-Path $Root "sibe-s3a.exe" }
 if ([string]::IsNullOrEmpty($Stage1Out)) { $Stage1Out = Join-Path $Root "sibe-stage1.exe" }
 
-git worktree add --detach $Wt $IntermediateSha
+git worktree add --detach $WtInt $IntermediateSha
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+git worktree add --detach $WtS3a $S3aSha
+if ($LASTEXITCODE -ne 0) {
+    git worktree remove --force $WtInt | Out-Null
+    exit $LASTEXITCODE
+}
 
 try {
-    $env:SIBE_STD = Join-Path $Wt "std"
-    Push-Location (Join-Path $Wt "compiler")
+    $env:SIBE_STD = Join-Path $WtInt "std"
+    Push-Location (Join-Path $WtInt "compiler")
     try {
         & $BootstrapAbs build . --verify-ir --no-cache -o $IntermediateOut
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    } finally {
+        Pop-Location
+    }
+
+    $env:SIBE_STD = Join-Path $WtS3a "std"
+    Push-Location (Join-Path $WtS3a "compiler")
+    try {
+        & $IntermediateOut build . --verify-ir --no-cache -o $S3aOut
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     } finally {
         Pop-Location
@@ -41,9 +79,9 @@ try {
     Push-Location (Join-Path $Root "compiler")
     try {
         if ([string]::IsNullOrEmpty($Stage1Target)) {
-            & $IntermediateOut build . --verify-ir --no-cache -o $Stage1Out
+            & $S3aOut build . --verify-ir --no-cache -o $Stage1Out
         } else {
-            & $IntermediateOut build . --target $Stage1Target --verify-ir --no-cache -o $Stage1Out
+            & $S3aOut build . --target $Stage1Target --verify-ir --no-cache -o $Stage1Out
         }
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         if (!$SkipCheck) {
@@ -54,5 +92,6 @@ try {
         Pop-Location
     }
 } finally {
-    git worktree remove --force $Wt | Out-Null
+    git worktree remove --force $WtS3a | Out-Null
+    git worktree remove --force $WtInt | Out-Null
 }

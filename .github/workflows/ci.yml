@@ -15,9 +15,7 @@ permissions:
 
 env:
   BOOTSTRAP_VERSION: "0.1.1"
-  # Etapa G2: intermediate bootstrap built from this pinned commit (starting from 0.1.1)
-  # before any future std/ or compiler/ migration uses <T> generics.
-  INTERMEDIATE_SHA: "899bfb7c4460260165206e4b0461967fb27a7ddd"
+  # Pinned intermediate and S3a commit SHAs live in tools/bootstrap.env (single source of truth).
 
 jobs:
   macos-x86_64-stage1:
@@ -55,7 +53,7 @@ jobs:
           STAGE1_OUT="${PWD}/stage1-macos-x86_64.o" \
           STAGE1_FLAGS="--target x86_64-apple-darwin --emit-obj" \
           SKIP_CHECK=1 \
-            sh tools/bootstrap.sh ./bootstrap/sibe "${INTERMEDIATE_SHA}"
+            sh tools/bootstrap.sh ./bootstrap/sibe
           file stage1-macos-x86_64.o
           file stage1-macos-x86_64.o | grep -E 'Mach-O 64-bit.*x86_64'
       - name: Upload Stage 1 object for macos-x86_64
@@ -357,8 +355,8 @@ jobs:
             LLVM_HOME="${HOST_LLVM_HOME}" PATH="/c/Program Files/LLVM/bin:${PATH}" \
               powershell -NoProfile -ExecutionPolicy Bypass -File tools/bootstrap.ps1 \
                 -Bootstrap "bootstrap-x64\sibe-x64.exe" \
-                -IntermediateSha "${INTERMEDIATE_SHA}" \
                 -IntermediateOut "${WIN_PWD}\bootstrap-x64\sibe-host-fixed.exe" \
+                -S3aOut "${WIN_PWD}\bootstrap-x64\sibe-host-s3a.exe" \
                 -Stage1Out "${WIN_PWD}\stage1\sibe.exe" \
                 -Stage1Target "i686-pc-windows-msvc" \
                 -Stage1LlvmHome "${LLVM_HOME}" \
@@ -389,24 +387,29 @@ jobs:
             WIN_PWD="$(cygpath -w "${PWD}")"
             powershell -NoProfile -ExecutionPolicy Bypass -File tools/bootstrap.ps1 \
               -Bootstrap "bootstrap\sibe${{ matrix.ext }}" \
-              -IntermediateSha "${INTERMEDIATE_SHA}" \
               -IntermediateOut "${WIN_PWD}\bootstrap\sibe-intermediate${{ matrix.ext }}" \
+              -S3aOut "${WIN_PWD}\bootstrap\sibe-s3a${{ matrix.ext }}" \
               -Stage1Out "${WIN_PWD}\stage1\sibe${{ matrix.ext }}" \
               -SkipCheck
-            rm -f "bootstrap/sibe-intermediate${{ matrix.ext }}"
+            rm -f "bootstrap/sibe-intermediate${{ matrix.ext }}" "bootstrap/sibe-s3a${{ matrix.ext }}"
           else
+            . tools/bootstrap.env
             git worktree add --detach intermediate-src "${INTERMEDIATE_SHA}"
+            git worktree add --detach s3a-src "${S3A_SHA}"
             mkdir -p intermediate
             RC=0
             "${RUNNER_TEMP}/run-target.sh" << 'EOF' || RC=$?
           set -e
           test -d intermediate-src/compiler
+          test -d s3a-src/compiler
           SKIP_WORKTREE=1 \
           SKIP_CHECK=1 \
           INTERMEDIATE_OUT="$(pwd)/intermediate/sibe${{ matrix.ext }}" \
+          S3A_OUT="$(pwd)/intermediate/sibe-s3a${{ matrix.ext }}" \
           STAGE1_OUT="$(pwd)/stage1/sibe${{ matrix.ext }}" \
-            sh tools/bootstrap.sh "./bootstrap/sibe${{ matrix.ext }}" "${INTERMEDIATE_SHA}"
+            sh tools/bootstrap.sh "./bootstrap/sibe${{ matrix.ext }}"
           EOF
+            git worktree remove --force s3a-src || true
             git worktree remove --force intermediate-src || true
             rm -rf intermediate
             exit "$RC"

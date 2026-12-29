@@ -659,7 +659,7 @@ func visitUnit(
     unit.hash = hashPartsHex(a, depHashes)
     state.set(importKey, __str_to_ptr("2"))
     byKey.set(importKey, unit as *u8)
-    order.push(__str_to_ptr(unit))
+    order.push(unit as *u8)
     unit
 }
 
@@ -772,7 +772,7 @@ func collectTestTargets(a: *mem.Arena, units: *arena_list.ArenaList, filter: str
                         tt.name = fn.name
                         tt.mangledName = mangled
                         tt.displayName = display
-                        out.push(__str_to_ptr(tt))
+                        out.push(tt as *u8)
                     }
                 }
                 fi = fi + 1
@@ -942,7 +942,7 @@ pub {
         let ui: usize = 0
         while ui < graph.order.len() {
             u := graph.order.get(ui) as *LoadedPkg
-            programs.push(__str_to_ptr(u.prog))
+            programs.push(u.prog as *u8)
             ui = ui + 1
         }
 
