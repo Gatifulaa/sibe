@@ -1,24 +1,37 @@
-# Contribuindo com a Sibe
+# Contributing to Sibe
 
-## Fluxo de Branches
+Thank you for your interest in contributing to Sibe. Bug reports, fixes, and
+ideas are all welcome.
 
-- `feat/*`: desenvolvimento em branch local ou em fork. Não enviar para o repositório principal.
-- `nightly`: branch de integração contínua, sempre verde. Recebe funcionalidades prontas e refinamentos.
-- `rc/*`: criada a partir de um commit da `nightly`, restrita apenas a correções.
-- `main`: recebe uma `rc/*` que permaneceu 2 semanas sem mudanças com a CI verde (cada correção reinicia a contagem).
+## Repository layout
 
-## Regra de CI e Alvos Publicados
+- `compiler/`: the compiler and its test suites.
+- `std/`: the standard library (`.sib` source files only).
+- `examples/`: small sample programs.
 
-Verde significa: todos os alvos publicados compilam e passam a suíte. Alvo novo no release entra também na CI.
+## Building the compiler
 
-Em cada alvo publicado em `.github/workflows/release.yml`, o workflow `.github/workflows/ci.yml` deve:
+You need static LLVM libraries and LLD. On Windows, you also need the MSVC and Windows SDK libraries.
 
-1. Baixar o compilador de bootstrap da última release publicada com verificação de SHA-256.
-2. Compilar `stage1`, `stage2` e `stage3` nativamente e validar o ponto fixo (`stage2 == stage3`).
-3. Confirmar a arquitetura do binário nativo gerado e executar toda a suíte de testes e exemplos sem pular testes nem mascarar falhas.
+Sibe is written in Sibe, so a script handles the first build for you. Run `tools/bootstrap.sh` on Linux and macOS, or `tools\bootstrap.ps1` on Windows.
 
-## Exceções Temporárias Documentadas
+While you work, run `sibe check .` and `sibe test . --verify-ir` inside `compiler/`.
 
-- **`windows-arm64` (ponto fixo por `.obj`):** o `lld-link` (testado em `21.1.8` e `23.1.8`) é não-determinístico em COFF-ARM64 ao linkar `LLVMAArch64CodeGen.lib` estaticamente (símbolos C++ duplicados `<lambda_0>`/`<lambda_1>` em `AArch64{O0PreLegalizer,PreLegalizer,PostLegalizer}Combiner` e `PostLegalizerLowering`), mesmo com `/Brepro`, `/threads:1` e `/OPT:NOREF /OPT:NOICF` (evidência: run `51848861178`). Nenhum byte divergente pertence à Sibe. Apenas nesse alvo, o ponto fixo é validado comparando a lista, a quantidade (falha se vazia) e o SHA-256 de todos os arquivos `.obj` emitidos por `stage2` e `stage3` em diretórios `LOCALAPPDATA` isolados; `stage3/sibe.exe`, `arch_probe.sib`, suíte completa e exemplos executam nativamente no `windows-11-arm`. Os outros 7 alvos exigem `stage2 == stage3` binário.
-- **`windows-x86` (`stage1` cross-compilado, `TODO(post-0.2.0)`):** o binário `0.1.1` `sibe-windows-x86.exe` possui o bug de zero-extensão de `INVALID_HANDLE_VALUE` em 32 bits; apenas o `stage1` é cross-compilado a partir do compilador corrigido no host `x86_64`, enquanto `stage2`, `stage3`, suíte e exemplos executam nativamente em 32 bits.
-- **`macos-x86_64` (`stage1` cross-compilado, `TODO(post-0.2.0)`):** o binário `0.1.1` `sibe-macos-x86_64` imprime versão vazia (`"sibe "`) e cai com `Bus error: 10`; apenas o objeto `stage1-macos-x86_64.o` é cross-compilado no host Linux `x86_64` com o compilador corrigido, enquanto `stage2`, `stage3`, suíte e exemplos executam nativamente no `macos-15-intel`.
+## Sending changes
+
+1. `feat/` is for new features, fixes, and other work.
+2. `rc/` is for fixes to work from `feat/`. Merging one into `nightly` resets
+   the timer.
+3. `nightly` takes finished work and stays green.
+4. `main` takes `nightly` after two green weeks without changes.
+
+## House rules
+
+- Add a test for what you change, including cases that should fail.
+- Keep `unsafe` blocks small and limited to the boundary that needs them.
+- Write clear, helpful error messages: say what happened, why, and how to fix
+  it. Use `try:` only when the suggested line compiles as written; otherwise
+  use `note:`.
+- Keep new documentation and diagnostics in English.
+
+If anything here is unclear, open an issue and ask.

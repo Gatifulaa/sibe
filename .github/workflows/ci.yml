@@ -51,26 +51,11 @@ jobs:
           echo "bootstrap-linux-x64 sha256: $GOT_HASH"
           test "$GOT_HASH" = "f83b04aa1d25801ee9d680e880d864943ad5934334a9c7287bca7678cef2a3ad"
           chmod +x bootstrap/sibe
-          export SIBE_STD="${GITHUB_WORKSPACE}/std"
-          git worktree add --detach intermediate-src "${INTERMEDIATE_SHA}"
-          (
-            cd intermediate-src/compiler
-            export SIBE_STD="$(cd ../std && pwd)"
-            free -h || true
-            df -h . || true
-            if [ -x /usr/bin/time ]; then
-              /usr/bin/time -v ../../bootstrap/sibe build . --verify-ir --no-cache -o ../../bootstrap/sibe-intermediate
-            else
-              ../../bootstrap/sibe build . --verify-ir --no-cache -o ../../bootstrap/sibe-intermediate
-            fi
-            free -h || true
-            df -h . || true
-          )
-          (
-            cd compiler
-            SIBE_STD="${GITHUB_WORKSPACE}/std" ../bootstrap/sibe-intermediate build . --target x86_64-apple-darwin --emit-obj --verify-ir -o ../stage1-macos-x86_64.o
-          )
-          git worktree remove --force intermediate-src
+          INTERMEDIATE_OUT="${PWD}/bootstrap/sibe-intermediate" \
+          STAGE1_OUT="${PWD}/stage1-macos-x86_64.o" \
+          STAGE1_FLAGS="--target x86_64-apple-darwin --emit-obj" \
+          SKIP_CHECK=1 \
+            sh tools/bootstrap.sh ./bootstrap/sibe "${INTERMEDIATE_SHA}"
           file stage1-macos-x86_64.o
           file stage1-macos-x86_64.o | grep -E 'Mach-O 64-bit.*x86_64'
       - name: Upload Stage 1 object for macos-x86_64
@@ -367,20 +352,17 @@ jobs:
             echo "bootstrap-x64 sha256: $HOST_HASH"
             test "$HOST_HASH" = "206dd3cd3d4c8eea0e40744bca56352b06714f00d3f53dd8de17b0cdd3101cc0"
             cp "/c/Program Files/LLVM/bin/LLVM-C.dll" bootstrap-x64/
-            export SIBE_STD="${GITHUB_WORKSPACE}/std"
-            git worktree add --detach intermediate-src "${INTERMEDIATE_SHA}"
-            (
-              export LLVM_HOME='C:\Program Files\LLVM'
-              export PATH="/c/Program Files/LLVM/bin:${PATH}"
-              cd intermediate-src/compiler
-              export SIBE_STD="$(cygpath -w "$(cd ../std && pwd)")"
-              ../../bootstrap-x64/sibe-x64.exe build . --verify-ir --no-cache -o ../../bootstrap-x64/sibe-host-fixed.exe
-            )
-            git worktree remove --force intermediate-src
-            (
-              cd compiler
-              SIBE_STD="${GITHUB_WORKSPACE}/std" ../bootstrap-x64/sibe-host-fixed.exe build . --target i686-pc-windows-msvc --verify-ir --no-cache -o ../stage1/sibe.exe
-            )
+            WIN_PWD="$(cygpath -w "${PWD}")"
+            HOST_LLVM_HOME='C:\Program Files\LLVM'
+            LLVM_HOME="${HOST_LLVM_HOME}" PATH="/c/Program Files/LLVM/bin:${PATH}" \
+              powershell -NoProfile -ExecutionPolicy Bypass -File tools/bootstrap.ps1 \
+                -Bootstrap "bootstrap-x64\sibe-x64.exe" \
+                -IntermediateSha "${INTERMEDIATE_SHA}" \
+                -IntermediateOut "${WIN_PWD}\bootstrap-x64\sibe-host-fixed.exe" \
+                -Stage1Out "${WIN_PWD}\stage1\sibe.exe" \
+                -Stage1Target "i686-pc-windows-msvc" \
+                -Stage1LlvmHome "${LLVM_HOME}" \
+                -SkipCheck
             rm -rf bootstrap-x64
             file "stage1/sibe.exe"
             file "stage1/sibe.exe" | grep -E '${{ matrix.file_re }}'
@@ -403,6 +385,15 @@ jobs:
             file "stage1/sibe"
             file "stage1/sibe" | grep -E '${{ matrix.file_re }}'
             "stage1/sibe" version
+          elif [ "${{ runner.os }}" = "Windows" ]; then
+            WIN_PWD="$(cygpath -w "${PWD}")"
+            powershell -NoProfile -ExecutionPolicy Bypass -File tools/bootstrap.ps1 \
+              -Bootstrap "bootstrap\sibe${{ matrix.ext }}" \
+              -IntermediateSha "${INTERMEDIATE_SHA}" \
+              -IntermediateOut "${WIN_PWD}\bootstrap\sibe-intermediate${{ matrix.ext }}" \
+              -Stage1Out "${WIN_PWD}\stage1\sibe${{ matrix.ext }}" \
+              -SkipCheck
+            rm -f "bootstrap/sibe-intermediate${{ matrix.ext }}"
           else
             git worktree add --detach intermediate-src "${INTERMEDIATE_SHA}"
             mkdir -p intermediate
@@ -410,27 +401,11 @@ jobs:
             "${RUNNER_TEMP}/run-target.sh" << 'EOF' || RC=$?
           set -e
           test -d intermediate-src/compiler
-          (
-            cd intermediate-src/compiler
-            if command -v cygpath >/dev/null 2>&1; then
-              export SIBE_STD="$(cygpath -w "$(cd ../std && pwd)")"
-            else
-              export SIBE_STD="$(cd ../std && pwd)"
-            fi
-            command -v free >/dev/null 2>&1 && free -h || true
-            df -h . || true
-            if [ -x /usr/bin/time ]; then
-              /usr/bin/time -v "../../bootstrap/sibe${{ matrix.ext }}" build . --verify-ir --no-cache -o "../../intermediate/sibe${{ matrix.ext }}"
-            else
-              "../../bootstrap/sibe${{ matrix.ext }}" build . --verify-ir --no-cache -o "../../intermediate/sibe${{ matrix.ext }}"
-            fi
-            command -v free >/dev/null 2>&1 && free -h || true
-            df -h . || true
-          )
-          (
-            cd compiler
-            "../intermediate/sibe${{ matrix.ext }}" build . --verify-ir --no-cache -o "../stage1/sibe${{ matrix.ext }}"
-          )
+          SKIP_WORKTREE=1 \
+          SKIP_CHECK=1 \
+          INTERMEDIATE_OUT="$(pwd)/intermediate/sibe${{ matrix.ext }}" \
+          STAGE1_OUT="$(pwd)/stage1/sibe${{ matrix.ext }}" \
+            sh tools/bootstrap.sh "./bootstrap/sibe${{ matrix.ext }}" "${INTERMEDIATE_SHA}"
           EOF
             git worktree remove --force intermediate-src || true
             rm -rf intermediate
