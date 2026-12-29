@@ -317,7 +317,7 @@ pub impl StrList {
             i = i + 1
         }
         out[total] = '\0'
-        __ptr_to_str(out)
+        __ptr_len_to_str(out, total)
     }
 }
 
@@ -574,7 +574,7 @@ pub impl U8List {
             __memcpy(out, l.items, l.len)
         }
         out[l.len] = '\0'
-        __ptr_to_str(out)
+        __ptr_len_to_str(out, l.len)
     }
 
     func len(l: *U8List) usize {

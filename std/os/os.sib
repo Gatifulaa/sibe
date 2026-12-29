@@ -722,10 +722,12 @@ pub {
         }
         ptrs[n + 1] = 0
         let outPtr: u64 = 0
+        let outLen: u64 = 0
         let errPtr: u64 = 0
-        rc := __sys_exec_io(resolved, ptrs, null, __str_to_ptr(input), __str_len(input), &outPtr, &errPtr)
-        outStr := if outPtr != 0 : __ptr_to_str(__usize_to_ptr(usize(outPtr))) ? ""
-        errStr := if errPtr != 0 : __ptr_to_str(__usize_to_ptr(usize(errPtr))) ? ""
+        let errLen: u64 = 0
+        rc := __sys_exec_io_len(resolved, ptrs, null, __str_to_ptr(input), __str_len(input), &outPtr, &outLen, &errPtr, &errLen)
+        outStr := if outPtr != 0 : __ptr_len_to_str(__usize_to_ptr(usize(outPtr)), usize(outLen)) ? ""
+        errStr := if errPtr != 0 : __ptr_len_to_str(__usize_to_ptr(usize(errPtr)), usize(errLen)) ? ""
         ExecResult{exitCode: rc, stdout: outStr, stderr: errStr}
     }
 

@@ -474,6 +474,7 @@ pub impl SyscallGen {
         if g.needExec {
             t.appendLine("declare i32 @__sibe_sys_exec({P}, {P64}, {P64})")
             t.appendLine("declare i32 @__sibe_sys_exec_io({P}, {P64}, {P64}, {P}, i64, {P64}, {P64})")
+            t.appendLine("declare i32 @__sibe_sys_exec_io_len({P}, {P64}, {P64}, {P}, i64, {P64}, {P64}, {P64}, {P64})")
         }
         if g.needMemArena {
             t.appendLine("declare {P} @__sibe_arena_create(i64)")

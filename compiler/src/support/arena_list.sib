@@ -48,7 +48,7 @@ pub {
         let buf: *u8 = p
         __memcpy(buf, __ptr_add(srcPtr, s0), n)
         buf[n] = '\0'
-        __ptr_to_str(buf)
+        __ptr_len_to_str(buf, n)
     }
 
     func arenaSlice(a: *mem.Arena, s: string, start: usize, end: usize) string {
@@ -69,7 +69,7 @@ pub {
             __memcpy(__ptr_add(buf, l1), __str_to_ptr(s2), l2)
         }
         buf[l1 + l2] = '\0'
-        __ptr_to_str(buf)
+        __ptr_len_to_str(buf, l1 + l2)
     }
 
     func arenaTrim(a: *mem.Arena, s: string) string {
