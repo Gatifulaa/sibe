@@ -1,0 +1,127 @@
+import {
+    std/bytes
+    std/list
+    std/mem
+    std/os
+}
+
+@test
+func test_nul_bytes_to_string_and_bytes_helpers() {
+    // Bytes.toString with embedded NUL
+    let b: bytes.Bytes = bytes.newBytes()
+    b.push('a')
+    b.push(0)
+    b.push('b')
+    let bs: string = b.toString()
+    assert(bs.len() == 3 && bs.byteAt(0) == 'a' && bs.byteAt(1) == 0 && bs.byteAt(2) == 'b', "Bytes.toString lost NUL")
+
+    // Aliasing check: Bytes.toString() allocates a fresh buffer, so mutating b must not change bs
+    b.push('!')
+    assert(bs.len() == 3 && bs.byteAt(2) == 'b', "Bytes.toString aliased buffer")
+
+    // strConcat
+    let cat: string = bytes.strConcat("a\0b", "c\0d")
+    assert(cat.len() == 6 && cat.byteAt(1) == 0 && cat.byteAt(4) == 0 && cat.byteAt(5) == 'd', "strConcat lost NUL")
+
+    // strSlice
+    let sl: string = bytes.strSlice("x\0y\0z", 1, 5)
+    assert(sl.len() == 4 && sl.byteAt(0) == 0 && sl.byteAt(1) == 'y' && sl.byteAt(2) == 0 && sl.byteAt(3) == 'z', "strSlice lost NUL")
+
+    // strTrim / strTrimLeft / strTrimRight
+    let tr: string = bytes.strTrim("  a\0b  ")
+    assert(tr.len() == 3 && tr.byteAt(1) == 0 && tr.byteAt(2) == 'b', "strTrim lost NUL")
+    let trl: string = bytes.strTrimLeft("  a\0b")
+    assert(trl.len() == 3 && trl.byteAt(1) == 0 && trl.byteAt(2) == 'b', "strTrimLeft lost NUL")
+    let trr: string = bytes.strTrimRight("a\0b  ")
+    assert(trr.len() == 3 && trr.byteAt(1) == 0 && trr.byteAt(2) == 'b', "strTrimRight lost NUL")
+
+    // strToLower / strToUpper
+    let lo: string = bytes.strToLower("A\0B")
+    assert(lo.len() == 3 && lo.byteAt(0) == 'a' && lo.byteAt(1) == 0 && lo.byteAt(2) == 'b', "strToLower lost NUL")
+    let up: string = bytes.strToUpper("a\0b")
+    assert(up.len() == 3 && up.byteAt(0) == 'A' && up.byteAt(1) == 0 && up.byteAt(2) == 'B', "strToUpper lost NUL")
+
+    // strStartsWith / strEndsWith / strContains / strIndexOfFrom / strIndexOfByte / strFindLastByte
+    assert(bytes.strStartsWith("a\0b", "a\0"), "strStartsWith NUL")
+    assert(bytes.strEndsWith("a\0b", "\0b"), "strEndsWith NUL")
+    assert(bytes.strContains("x\0y\0z", "y\0z"), "strContains NUL")
+    assert(bytes.strIndexOfFrom("x\0y\0z", "\0z", 0) == 3, "strIndexOfFrom NUL")
+    assert(bytes.strIndexOfByte("a\0b", 0) == 1, "strIndexOfByte NUL")
+    assert(bytes.strFindLastByte("a\0b\0c", 0) == 3, "strFindLastByte NUL")
+
+    // strReplace / strSplit
+    let rep: string = bytes.strReplace("a\0b\0a", "a", "Z")
+    assert(rep.len() == 5 && rep.byteAt(0) == 'Z' && rep.byteAt(1) == 0 && rep.byteAt(2) == 'b' && rep.byteAt(3) == 0 && rep.byteAt(4) == 'Z', "strReplace lost NUL")
+    let parts: list.StrList = bytes.strSplit("a\0b\0c", "\0")
+    assert(parts.len() == 3 && parts.get(0) == "a" && parts.get(1) == "b" && parts.get(2) == "c", "strSplit on NUL")
+
+    // Bytes.sliceToString (also uses __ptr_to_str in bytes.sib:204)
+    let rng: string = b.sliceToString(0, 3)
+    assert(rng.len() == 3 && rng.byteAt(0) == 'a' && rng.byteAt(1) == 0 && rng.byteAt(2) == 'b', "Bytes.sliceToString lost NUL")
+}
+
+@test
+func test_nul_list_join_u8list_and_mem() {
+    // StrList.join with embedded NUL in items and separator
+    let sl: list.StrList = list.newStrList()
+    sl.push("a\0b")
+    sl.push("c\0d")
+    let j: string = sl.join("\0")
+    assert(j.len() == 7 && j.byteAt(1) == 0 && j.byteAt(3) == 0 && j.byteAt(5) == 0 && j.byteAt(6) == 'd', "StrList.join lost NUL")
+
+    // U8List.toString with embedded NUL
+    let u8l: list.U8List = list.newU8List()
+    u8l.push('x')
+    u8l.push(0)
+    u8l.push('y')
+    let us: string = u8l.toString()
+    assert(us.len() == 3 && us.byteAt(0) == 'x' && us.byteAt(1) == 0 && us.byteAt(2) == 'y', "U8List.toString lost NUL")
+
+    // std/mem: Arena.dupStr and ArenaBuf.toString
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    let dOpt: ?string = a.dupStr("m\0n")
+    assert(dOpt != null, "Arena.dupStr returned null")
+    if dOpt != null {
+        assert(dOpt.len() == 3 && dOpt.byteAt(1) == 0 && dOpt.byteAt(2) == 'n', "Arena.dupStr lost NUL")
+    }
+    let ab: mem.ArenaBuf = mem.newArenaBuf(a, 16)
+    ab.appendStr("p\0q")
+    let abs: string = ab.toString()
+    assert(abs.len() == 3 && abs.byteAt(1) == 0 && abs.byteAt(2) == 'q', "ArenaBuf.toString lost NUL")
+    a.destroy()
+}
+
+@test
+func test_nul_os_exec_stdout_and_stderr() {
+    let args: list.StrList = list.newStrList()
+    let cmd: string = ""
+    if os.isWindows() {
+        cmd = "powershell"
+        args.push("-NoProfile")
+        args.push("-Command")
+        args.push("[Console]::OpenStandardOutput().Write([byte[]](97,0,98),0,3); [Console]::OpenStandardError().Write([byte[]](99,0,100),0,3)")
+    } else {
+        cmd = "sh"
+        args.push("-c")
+        args.push("printf 'a\\0b'; printf 'c\\0d' >&2")
+    }
+    let er: os.ExecResult = os.exec(cmd, args)
+    assert(er.exitCode == 0, "os.exec failed")
+    assert(er.stdout.len() == 3 && er.stdout.byteAt(0) == 'a' && er.stdout.byteAt(1) == 0 && er.stdout.byteAt(2) == 'b', "os.exec stdout lost NUL")
+    assert(er.stderr.len() == 3 && er.stderr.byteAt(0) == 'c' && er.stderr.byteAt(1) == 0 && er.stderr.byteAt(2) == 'd', "os.exec stderr lost NUL")
+}
+
+@test
+func test_ptr_len_to_str_aliasing_vs_bytes_to_string() {
+    let b: bytes.Bytes = bytes.newBytes()
+    b.push('h')
+    b.push('i')
+    let copied: string = b.toString()
+    let view: string = __ptr_len_to_str(b.dataPtr(), b.len())
+    // Mutating the underlying buffer in-place changes the raw __ptr_len_to_str view,
+    // while Bytes.toString() stays independent because it allocated a fresh copy.
+    b.dataPtr()[0] = 'X'
+    assert(copied.byteAt(0) == 'h', "Bytes.toString() must remain independent after buffer mutation")
+    assert(view.byteAt(0) == 'X', "__ptr_len_to_str aliases the passed buffer without copying")
+}
