@@ -177,7 +177,7 @@ pub {
 }
 
 pub impl StrList {
-    func push(l: *StrList, s: string) {
+    func push(l: *StrList, s:: string) {
         if l.len >= l.cap {
             elemSz := sizeof(string)
             nc := growListCap(l.cap, elemSz, "StrList.push")
@@ -197,7 +197,7 @@ pub impl StrList {
         l.items[idx]
     }
 
-    func set(l: *StrList, idx: usize, s: string) {
+    func set(l: *StrList, idx: usize, s:: string) {
         if idx >= l.len : panic("StrList.set: index {} out of bounds (len={})", idx, l.len)
         l.items[idx] = s
     }
@@ -232,7 +232,7 @@ pub impl StrList {
         l.indexOf(s) >= 0
     }
 
-    func insert(l: *StrList, idx: usize, s: string) {
+    func insert(l: *StrList, idx: usize, s:: string) {
         if idx > l.len : panic("StrList.insert: index {} out of bounds (len={})", idx, l.len)
         l.push("")
         let i: usize = l.len - 1

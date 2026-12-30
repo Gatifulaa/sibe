@@ -68,7 +68,7 @@ pub {
         sp.col = if col < 1 : usize(1) ? col
         sp.len = if len < 1 : usize(1) ? len
         sp.isPrimary = isPrimary
-        sp.label = label
+        sp.label = arena_list.arenaDupStr(a, label)
         sp
     }
 
@@ -227,7 +227,7 @@ pub {
                     // Track current byte position on the source line
                     let byteCursor: usize = 0
                     let gi: usize = idx
-                    let lastLabel: string = ""
+                    let lastSp: ?*DiagSpan = null
                     let lastPrimary: bool = false
                     while gi < groupEnd {
                         sp := sorted.get(gi) as *DiagSpan
@@ -260,15 +260,15 @@ pub {
                         }
                         b.appendStr(cReset)
                         if bytes.strLen(sp.label) > 0 {
-                            lastLabel = sp.label
+                            lastSp = sp
                             lastPrimary = sp.isPrimary
                         }
                         gi = gi + 1
                     }
-                    if bytes.strLen(lastLabel) > 0 {
+                    if lastSp != null {
                         b.push(' ')
                         b.appendStr(if lastPrimary : cLvl ? cBlue)
-                        b.appendStr(lastLabel)
+                        b.appendStr(lastSp.label)
                         b.appendStr(cReset)
                     }
                 }

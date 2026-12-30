@@ -159,16 +159,16 @@ func lookupKeyword(s: string) i32 {
     TOK_IDENT
 }
 
-func pushLexError(a: *mem.Arena, errs: *arena_list.ArenaList, filename: string, line: usize, col: usize, msg: string) {
+func pushLexError(a: *mem.Arena, errs: *arena_list.ArenaList, filename: string, line: usize, col: usize, msg:: string) {
     e := arena_list.arenaAllocZeroed(a, sizeof(LexError)) as *LexError
-    e.filename = filename
+    e.filename = arena_list.arenaDupStr(a, filename)
     e.line = line
     e.col = col
     e.msg = msg
     errs.push(e as *u8)
 }
 
-func pushStringToken(a: *mem.Arena, toks: *arena_list.ArenaList, lex: string, rawPtr: *u8, rawLen: usize, start: usize, end: usize, line: usize, col: usize, doc: string) {
+func pushStringToken(a: *mem.Arena, toks: *arena_list.ArenaList, lex:: string, rawPtr: *u8, rawLen: usize, start: usize, end: usize, line: usize, col: usize, doc:: string) {
     t := arena_list.arenaAllocZeroed(a, sizeof(Token)) as *Token
     t.kind = TOK_STRING
     t.lexeme = lex
@@ -182,7 +182,7 @@ func pushStringToken(a: *mem.Arena, toks: *arena_list.ArenaList, lex: string, ra
     toks.push(t as *u8)
 }
 
-func pushToken(a: *mem.Arena, toks: *arena_list.ArenaList, kind: i32, lex: string, start: usize, end: usize, line: usize, col: usize, doc: string) {
+func pushToken(a: *mem.Arena, toks: *arena_list.ArenaList, kind: i32, lex:: string, start: usize, end: usize, line: usize, col: usize, doc:: string) {
     t := arena_list.arenaAllocZeroed(a, sizeof(Token)) as *Token
     t.kind = kind
     t.lexeme = lex
@@ -306,7 +306,11 @@ pub {
             start := pos
             col := (pos - lineStart) + 1
             ch := sp[pos]
-            curDoc := if docBuf.len() > 0 : arena_list.arenaDupStr(a, docBuf.toString()) ? ""
+            let curDoc: string = ""
+            if docBuf.len() > 0 {
+                docRaw := docBuf.toString()
+                curDoc = arena_list.arenaDupStr(a, docRaw)
+            }
             docBuf.clear()
 
             // Identifiers & keywords

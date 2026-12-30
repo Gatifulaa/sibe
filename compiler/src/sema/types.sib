@@ -42,7 +42,7 @@ pub {
     func makePrimType(a: *mem.Arena, kind: i32, name: string, bits: i32, signed: bool, isSize: bool, untyped: bool) *Type {
         t := arena_list.arenaAllocZeroed(a, sizeof(Type)) as *Type
         t.kind = kind
-        t.name = name
+        t.name = arena_list.arenaDupStr(a, name)
         t.bits = bits
         t.signed = signed
         t.isSize = isSize
@@ -53,8 +53,8 @@ pub {
     func makeCompositeType(a: *mem.Arena, kind: i32, name: string, pkg: string, elem: ?*Type, size: i64) *Type {
         t := arena_list.arenaAllocZeroed(a, sizeof(Type)) as *Type
         t.kind = kind
-        t.name = name
-        t.pkg = pkg
+        t.name = arena_list.arenaDupStr(a, name)
+        t.pkg = arena_list.arenaDupStr(a, pkg)
         t.elem = elem
         t.size = size
         t
@@ -182,14 +182,14 @@ pub {
 
     func makeArrayType(a: *mem.Arena, elem: *Type, sz: i64) *Type {
         t := makeCompositeType(a, KIND_ARRAY, "", "", elem, sz)
-        t.name = typeString(a, t)
+        t.name = arena_list.arenaDupStr(a, typeString(a, t))
         t
     }
 
     func makeFuncType(a: *mem.Arena, params: *arena_list.ArenaList, ret: *Type) *Type {
         t := makeCompositeType(a, KIND_FUNC, "func", "", ret, 0)
         t.params = params
-        t.name = typeString(a, t)
+        t.name = arena_list.arenaDupStr(a, typeString(a, t))
         t
     }
 
@@ -233,7 +233,7 @@ pub {
         if t.kind == KIND_OPTIONAL { return isCopyType(t.elem) }
         if t.kind == KIND_FALLIBLE { return false }
         if t.kind == KIND_ERROR { return false }
-        if t.kind == KIND_STRUCT || t.kind == KIND_ENUM || t.kind == KIND_ARRAY { return false }
+        if t.kind == KIND_STRUCT || t.kind == KIND_ENUM || t.kind == KIND_ARRAY || t.kind == KIND_GENERIC { return false }
         true
     }
 

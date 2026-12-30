@@ -269,11 +269,63 @@ func test_map_10k_set_remove_cycles_no_hang() {
     let i: i32 = 0
     while i < 10000 {
         k := format("tomb_{}", i)
-        m.set(k, i)
+        m.set(k.copy(), i)
         _ := m.remove(k)
         i = i + 1
     }
     assert(m.get("absent_key") == null, "absent key after 10k tombstone cycles")
     assertEq(m.len(), usize(0))
     assert(time.nowMs() - t0 < 2000, "10k tombstone cycles must finish fast without hanging")
+}
+
+@test
+func test_generic_ptr_receivers_and_map_string_optional() {
+    // Map<string> hit and miss (?string uses zeroinitializer, not null)
+    let gm: Map<string> = []
+    gm.set("k", "v")
+    let hit: ?string = gm.get("k")
+    assert(hit != null, "Map<string>.get hit")
+    assertEq(hit, "v")
+    let miss: ?string = gm.get("missing")
+    assert(miss == null, "Map<string>.get miss")
+
+    // List<string>.getOpt hit and miss (?string)
+    let xs: List<string> = []
+    xs.push("a")
+    let optHit: ?string = xs.getOpt(0)
+    assert(optHit != null, "List<string>.getOpt hit")
+    assertEq(optHit, "a")
+    let optMiss: ?string = xs.getOpt(5)
+    assert(optMiss == null, "List<string>.getOpt miss")
+
+    // *List<string> receiver dereference
+    let lp: *List<string> = &xs
+    lp.push("b")
+    assertEq(lp.len(), usize(2))
+    assertEq(lp.get(1), "b")
+
+    // *Map<string> receiver dereference
+    let mp: *Map<string> = &gm
+    mp.set("k2", "v2")
+    let hit2: ?string = mp.get("k2")
+    assert(hit2 != null, "*Map<string>.get hit")
+    assertEq(hit2, "v2")
+    let miss2: ?string = mp.get("nope")
+    assert(miss2 == null, "*Map<string>.get miss")
+}
+
+@test
+func test_generic_list_and_map_enforce_move() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // Move via `ys := xs` rejects subsequent use with E0602
+    assertHasErr(a, "func main() { let xs: List<i32> = []\nys := xs\n_ := xs.len()\n_ := ys.len() }\n", "list_move_e0602.sib", "E0602")
+    assertHasErr(a, "func main() { let m: Map<i32> = []\nm2 := m\n_ := m.len()\n_ := m2.len() }\n", "map_move_e0602.sib", "E0602")
+
+    // Move via `::` param rejects subsequent use with E0620
+    assertHasErr(a, "func takeList(xs:: List<i32>) usize { xs.len() }\nfunc main() { let xs: List<i32> = []\n_ := takeList(xs)\n_ := takeList(xs) }\n", "list_move_e0620.sib", "E0620")
+    assertHasErr(a, "func takeMap(m:: Map<i32>) usize { m.len() }\nfunc main() { let m: Map<i32> = []\n_ := takeMap(m)\n_ := takeMap(m) }\n", "map_move_e0620.sib", "E0620")
+
+    a.destroy()
 }

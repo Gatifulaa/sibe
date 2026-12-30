@@ -79,7 +79,7 @@ func walkDirInto(dir: string, out: *list.StrList, depth: usize) {
     let i: usize = 0
     while i < n {
         child := joinPath(dir, entries.get(i))
-        out.push(child)
+        out.push(child.copy())
         if isDir(child) {
             walkDirInto(child, out, depth + 1)
         }
@@ -422,21 +422,21 @@ pub {
         if !bytes.strStartsWith(rest, "/") {
             slash := bytes.strIndexOfByte(rest, '/')
             if slash < 0 {
-                return cleanPath(percentDecode(rest))
+                return cleanPath(percentDecode(rest)).copy()
             }
             host := bytes.strSlice(rest, 0, usize(slash))
             if bytes.strLen(host) > 0 && host != "localhost" && isWindows() {
                 decoded := percentDecode(rest)
-                return cleanPath(bytes.strConcat("//", decoded))
+                return cleanPath(bytes.strConcat("//", decoded)).copy()
             }
             pathPart = bytes.strSlice(rest, usize(slash), bytes.strLen(rest))
         }
         decoded := percentDecode(pathPart)
         dlen := bytes.strLen(decoded)
         if dlen >= 3 && bytes.strByteAt(decoded, 0) == '/' && bytes.isAsciiAlpha(bytes.strByteAt(decoded, 1)) && bytes.strByteAt(decoded, 2) == ':' {
-            return cleanPath(bytes.strSlice(decoded, 1, dlen))
+            return cleanPath(bytes.strSlice(decoded, 1, dlen)).copy()
         }
-        cleanPath(decoded)
+        cleanPath(decoded).copy()
     }
 
     func toFileUri(path: string) string {
@@ -642,9 +642,10 @@ pub {
             name.appendI64(stamp)
             name.push('-')
             name.appendU64(gTempSeq)
-            dir := joinPath(tmpBase, name.toString())
+            nameStr := name.toString()
+            dir := joinPath(tmpBase, nameStr)
             if !isDir(dir) && __sys_mkdir(dir, 0o755) == 0 {
-                return dir
+                return dir.copy()
             }
             attempt = attempt + 1
         }
@@ -654,9 +655,10 @@ pub {
         fb.appendI64(pid)
         fb.push('-')
         fb.appendU64(gTempSeq)
-        fbDir := joinPath(tmpBase, fb.toString())
+        fbStr := fb.toString()
+        fbDir := joinPath(tmpBase, fbStr)
         _ := __sys_mkdir(fbDir, 0o755)
-        fbDir
+        fbDir.copy()
     }
 
     func lookPath(name: string) ?string {
@@ -686,7 +688,7 @@ pub {
             if bytes.strLen(dir) > 0 {
                 cand := joinPath(dir, name)
                 if io.fileExists(cand) {
-                    return cand
+                    return cand.copy()
                 }
                 if isWindows() && !bytes.strEndsWith(name, ".exe") {
                     candExe := bytes.strConcat(cand, ".exe")
@@ -726,8 +728,8 @@ pub {
         let errPtr: u64 = 0
         let errLen: u64 = 0
         rc := __sys_exec_io_len(resolved, ptrs, null, __str_to_ptr(input), __str_len(input), &outPtr, &outLen, &errPtr, &errLen)
-        outStr := if outPtr != 0 : __ptr_len_to_str(__usize_to_ptr(usize(outPtr)), usize(outLen)) ? ""
-        errStr := if errPtr != 0 : __ptr_len_to_str(__usize_to_ptr(usize(errPtr)), usize(errLen)) ? ""
+        outStr := if outPtr != 0 : __ptr_len_to_str(__usize_to_ptr(usize(outPtr)), usize(outLen)).copy() ? ""
+        errStr := if errPtr != 0 : __ptr_len_to_str(__usize_to_ptr(usize(errPtr)), usize(errLen)).copy() ? ""
         ExecResult{exitCode: rc, stdout: outStr, stderr: errStr}
     }
 

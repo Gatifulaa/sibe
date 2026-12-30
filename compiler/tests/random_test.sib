@@ -155,13 +155,16 @@ func test_random_direct_threads_and_secure_bytes() {
 }
 
 func runTinyPanicCase(a: *mem.Arena, tag: string, src: string, expectedMsg: string) {
-    srcPath := os.joinPath(os.tempDir(), bytes.strConcat("sibe_rng_panic_", bytes.strConcat(tag, ".sib")))
-    exePath := os.joinPath(os.tempDir(), bytes.strConcat("sibe_rng_panic_", bytes.strConcat(tag, os.exeExt())))
+    td := os.tempDir()
+    srcName := bytes.strConcat("sibe_rng_panic_", bytes.strConcat(tag, ".sib"))
+    exeName := bytes.strConcat("sibe_rng_panic_", bytes.strConcat(tag, os.exeExt()))
+    srcPath := os.joinPath(td, srcName)
+    exePath := os.joinPath(td, exeName)
     assert(io.writeFile(srcPath, src), "failed to write temp panic test source")
 
     cfg := driver.newBuildConfig(a)
-    cfg.inputFile = srcPath
-    cfg.outputFile = exePath
+    cfg.inputFile = srcPath.copy()
+    cfg.outputFile = exePath.copy()
     cfg.optLevel = 0
     cfg.forceRebuild = true
     cfg.quiet = true

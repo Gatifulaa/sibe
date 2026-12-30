@@ -9,9 +9,9 @@ import {
 func countWord(counts: *map.StrMap, word: string) {
     cur := counts.getU64(word)
     if cur == null {
-        counts.setU64(word, u64(1))
+        counts.setU64(word.copy(), u64(1))
     } else {
-        counts.setU64(word, cur + u64(1))
+        counts.setU64(word.copy(), cur + u64(1))
     }
 }
 
@@ -56,8 +56,8 @@ func main() {
         if atEnd || isSpace {
             if idx > start {
                 w := bytes.strSlice(res.text, start, idx)
-                words.push(w)
                 countWord(&counts, w)
+                words.push(w)
             }
             start = idx + usize(1)
         }

@@ -239,3 +239,84 @@ func test_explicit_void_error() {
     }
     assert(false, "expected explicitVoidErr() to return error")
 }
+
+func tailErrStr(fail: bool) !string {
+    if fail {
+        return error(21, "tail err str")
+    }
+    "tail-ok"
+}
+
+func tailErrStrDirect() !string {
+    error(22, "direct tail str")
+}
+
+func tailErrI32Direct() !i32 {
+    error(23, "direct tail i32")
+}
+
+func explicitVoidOk(fail: bool) !void {
+    if fail {
+        return error(24, "explicit void fail")
+    }
+}
+
+@test
+func test_tail_error_and_explicit_fallible_lets() {
+    // 1. Tail error() without return in !string and !i32
+    ts := tailErrStrDirect()
+    if ts == error {
+        assertEq(ts.code, 22)
+        assertEq(ts.msg, "direct tail str")
+        ts = "recovered"
+    }
+    assertEq(ts, "recovered")
+
+    ti := tailErrI32Direct()
+    if ti == error {
+        assertEq(ti.code, 23)
+        assertEq(ti.msg, "direct tail i32")
+        ti = 77
+    }
+    assertEq(ti, 77)
+
+    // 2. Explicit `let s: !string = ...` (Ok and Error with fallback assignment)
+    let sOk: !string = tailErrStr(false)
+    if sOk == error {
+        assert(false, "unexpected error in sOk")
+        return
+    }
+    assertEq(sOk, "tail-ok")
+
+    let sErr: !string = tailErrStr(true)
+    if sErr == error {
+        assertEq(sErr.code, 21)
+        assertEq(sErr.msg, "tail err str")
+        sErr = "fallback"
+    }
+    assertEq(sErr, "fallback")
+
+    // 3. Explicit `let n: !i32 = ...` with fallback
+    let nErr: !i32 = tailErrI32Direct()
+    if nErr == error {
+        assertEq(nErr.code, 23)
+        nErr = 42
+    }
+    assertEq(nErr, 42)
+
+    // 4. Explicit `let v: !void = ...`
+    let vOk: !void = explicitVoidOk(false)
+    if vOk == error {
+        assert(false, "unexpected error in vOk")
+        return
+    }
+    let sawVoidErr: bool = false
+    let vErr: !void = explicitVoidOk(true)
+    if vErr == error {
+        assertEq(vErr.code, 24)
+        assertEq(vErr.msg, "explicit void fail")
+        sawVoidErr = true
+        return
+    }
+    assert(sawVoidErr, "expected explicit void error")
+}

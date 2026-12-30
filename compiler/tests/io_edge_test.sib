@@ -11,22 +11,23 @@ func makeSparseFile(path: string, sizeStr: string) bool {
         args := list.newStrList()
         args.push("file")
         args.push("createnew")
-        args.push(path)
-        args.push(sizeStr)
+        args.push(path.copy())
+        args.push(sizeStr.copy())
         res := os.exec("fsutil", args)
         return res.exitCode == 0 && io.fileExists(path)
     }
     args := list.newStrList()
     args.push("-s")
-    args.push(sizeStr)
-    args.push(path)
+    args.push(sizeStr.copy())
+    args.push(path.copy())
     res := os.exec("truncate", args)
     res.exitCode == 0 && io.fileExists(path)
 }
 
 @test
 func test_io_empty_file_and_linux_proc() {
-    p := os.joinPath(os.tempDir(), "sibe_io_empty_test.tmp")
+    td := os.tempDir()
+    p := os.joinPath(td, "sibe_io_empty_test.tmp")
     assert(io.writeFile(p, ""), "failed to write empty file")
 
     rb := io.readBytes(p)
@@ -54,7 +55,8 @@ func test_io_sparse_over_limit_32bit_returns_error() {
         return
     }
     // 1. Over 1 GiB (1200 MiB = 1258291200 bytes)
-    p1 := os.joinPath(os.tempDir(), "sibe_io_sparse_1200m.bin")
+    td := os.tempDir()
+    p1 := os.joinPath(td, "sibe_io_sparse_1200m.bin")
     created1 := makeSparseFile(p1, "1258291200")
     assert(created1, "failed to create 1200 MiB sparse file")
     rb1 := io.readBytes(p1)
@@ -65,7 +67,7 @@ func test_io_sparse_over_limit_32bit_returns_error() {
 
     // 2. Over 2 GiB (2.5 GiB = 2684354560 bytes) — tests _llseek/O_LARGEFILE on linux-x86
     // and GetFileSizeEx on windows-x86.
-    p2 := os.joinPath(os.tempDir(), "sibe_io_sparse_2500m.bin")
+    p2 := os.joinPath(td, "sibe_io_sparse_2500m.bin")
     created2 := makeSparseFile(p2, "2684354560")
     assert(created2, "failed to create 2.5 GiB sparse file")
     rb2 := io.readBytes(p2)
@@ -77,7 +79,8 @@ func test_io_sparse_over_limit_32bit_returns_error() {
 
 @test
 func test_io_file_grow_and_shrink_during_read() {
-    p := os.joinPath(os.tempDir(), "sibe_io_resize_test.tmp")
+    td := os.tempDir()
+    p := os.joinPath(td, "sibe_io_resize_test.tmp")
     let chunk: bytes.Bytes = bytes.withCap(65536)
     let i: usize = 0
     while i < 65536 {
@@ -88,8 +91,8 @@ func test_io_file_grow_and_shrink_during_read() {
     assert(io.writeFile(p, data), "failed to write initial resize file")
 
     // Grow concurrently while reading
-    let growPath: string = p
-    let growData: string = data
+    let growPath: string = p.copy()
+    let growData: string = data.copy()
     hGrow := thread.spawn(func() i64 {
         let k: i32 = 0
         while k < 4 {
@@ -104,7 +107,7 @@ func test_io_file_grow_and_shrink_during_read() {
     assert(rbGrow.data.len() >= usize(65536), "readBytes during grow must read at least initial size")
 
     // Shrink concurrently while reading
-    let shrinkPath: string = p
+    let shrinkPath: string = p.copy()
     hShrink := thread.spawn(func() i64 {
         _ := io.writeFile(shrinkPath, "short")
         0

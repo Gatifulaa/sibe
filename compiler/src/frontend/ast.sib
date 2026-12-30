@@ -229,8 +229,8 @@ pub {
     func newProgram(a: *mem.Arena, filename: string, src: string) *Program {
         p := arena_list.arenaAllocZeroed(a, sizeof(Program)) as *Program
         p.packageName = "Main"
-        p.filename = filename
-        p.source = src
+        p.filename = arena_list.arenaDupStr(a, filename)
+        p.source = arena_list.arenaDupStr(a, src)
         p.astArena = newAstArena(a, __next_arena_id())
         p.imports = arena_list.newArenaList(a, 8)
         p.structs = arena_list.newArenaList(a, 16)

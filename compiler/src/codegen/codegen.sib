@@ -13,10 +13,9 @@ import {
 }
 
 func mergeImplCG(a: *mem.Arena, implMap: *arena_map.ArenaStrMap, key: string, ib: *ast.ImplBlock) {
-    exPtr := implMap.get(key)
-    if exPtr == null {
+    if implMap.get(key) == null {
         cp := arena_list.arenaAllocZeroed(a, sizeof(ast.ImplBlock)) as *ast.ImplBlock
-        cp.typeName = ib.typeName
+        cp.typeName = arena_list.arenaDupStr(a, ib.typeName)
         cp.isPub = ib.isPub
         cp.methods = arena_list.newArenaList(a, ib.methods.len() + 4)
         cp.line = ib.line
@@ -29,7 +28,7 @@ func mergeImplCG(a: *mem.Arena, implMap: *arena_map.ArenaStrMap, key: string, ib
         implMap.set(key, cp as *u8)
         return
     }
-    ex := exPtr as *ast.ImplBlock
+    ex := implMap.get(key) as *ast.ImplBlock
     let i: usize = 0
     while i < ib.methods.len() {
         ex.methods.push(ib.methods.get(i))
@@ -72,7 +71,7 @@ pub {
                 if lvOpt != null {
                     let lv: *codegen_types.LocalVar = lvOpt
                     *outType = lv.sibeType
-                    return lv.allocaName
+                    return arena_list.arenaDupStr(cg.arena, lv.allocaName)
                 }
                 if bytes.strLen(fc.implStruct) > 0 && bytes.strLen(fc.selfPtr) > 0 {
                     stOpt := cg.lookupStruct(cg.packageName, fc.implStruct)
@@ -100,7 +99,7 @@ pub {
                 gv := gvPtr as *codegen_types.GlobalVarInfo
                 if gv.isMut {
                     *outType = gv.sibeType
-                    return gv.llvmName
+                    return arena_list.arenaDupStr(cg.arena, gv.llvmName)
                 }
             }
             *outType = codegen_ops.tyUnknown(cg.arena)
@@ -118,11 +117,11 @@ pub {
                 let st: *types.Type = ptrVal.sibeType
                 if st.kind == types.KIND_POINTER && st.elem != null {
                     *outType = st.elem
-                    return ptrVal.reg
+                    return arena_list.arenaDupStr(cg.arena, ptrVal.reg)
                 }
             }
             *outType = codegen_ops.tyI32(cg.arena)
-            return ptrVal.reg
+            return arena_list.arenaDupStr(cg.arena, ptrVal.reg)
         }
         *outType = codegen_ops.tyUnknown(cg.arena)
         ""
@@ -136,7 +135,8 @@ pub {
             if objSibe.elem != null && objSibe.elem.kind == types.KIND_POINTER {
                 let pEl: *types.Type = objSibe.elem
                 structSibeOpt = pEl.elem
-                structPtr = generateExpression(cg, fa.left).reg
+                tmpExpr := generateExpression(cg, fa.left)
+                structPtr = arena_list.arenaDupStr(cg.arena, tmpExpr.reg)
             } else {
                 structSibeOpt = objSibe.elem
                 v := codegen_ops.unwrapOptional(cg, generateExpression(cg, fa.left))
@@ -146,10 +146,11 @@ pub {
             }
         } else if objSibe.kind == types.KIND_POINTER {
             structSibeOpt = objSibe.elem
-            structPtr = generateExpression(cg, fa.left).reg
+            tmpExpr := generateExpression(cg, fa.left)
+            structPtr = arena_list.arenaDupStr(cg.arena, tmpExpr.reg)
         } else {
             let dummy: ?*types.Type = null
-            structPtr = generateLValueAddress(cg, fa.left, &dummy)
+            structPtr = arena_list.arenaDupStr(cg.arena, generateLValueAddress(cg, fa.left, &dummy))
             if bytes.strLen(structPtr) == 0 {
                 v := generateExpression(cg, fa.left)
                 structPtr = cg.newTemp()
@@ -223,7 +224,7 @@ pub {
         if leftSibe.kind == types.KIND_ARRAY && leftSibe.elem != null {
             let elem: *types.Type = leftSibe.elem
             let dummy: ?*types.Type = null
-            let arrPtr: string = generateLValueAddress(cg, ie.left, &dummy)
+            let arrPtr: string = arena_list.arenaDupStr(cg.arena, generateLValueAddress(cg, ie.left, &dummy))
             if bytes.strLen(arrPtr) == 0 {
                 arrVal := codegen_ops.unwrapOptional(cg, generateExpression(cg, ie.left))
                 arrPtr = cg.newTemp()
@@ -404,7 +405,7 @@ pub {
             while ci < caps.len() {
                 // ClosureCapture starts with name: string
                 capPtr := caps.get(ci)
-                cName := __ptr_to_str(*(capPtr as *usize) as *u8)
+                cName := arena_list.arenaDupStr(cg.arena, __ptr_to_str(*(capPtr as *usize) as *u8))
                 lvOpt := savedFunc.lookupLocal(cName)
                 if lvOpt != null {
                     let lv: *codegen_types.LocalVar = lvOpt
@@ -503,8 +504,8 @@ pub {
             out.appendStr(" %")
             out.appendStr(pd.name)
             pr := arena_list.arenaAllocZeroed(cg.arena, sizeof(codegen_types.ParamInfo)) as *codegen_types.ParamInfo
-            pr.name = pd.name
-            pr.llvmType = pLLVM
+            pr.name = arena_list.arenaDupStr(cg.arena, pd.name)
+            pr.llvmType = arena_list.arenaDupStr(cg.arena, pLLVM)
             pr.sibeType = pSibe
             fc.params.push(pr as *u8)
             pi = pi + 1
@@ -527,8 +528,8 @@ pub {
             cg.emitAlloca(entryBB, alloca, fLLVM)
             cg.emitStore(entryBB, loaded, alloca, fLLVM)
             lv := arena_list.arenaAllocZeroed(cg.arena, sizeof(codegen_types.LocalVar)) as *codegen_types.LocalVar
-            lv.name = cName
-            lv.llvmType = fLLVM
+            lv.name = arena_list.arenaDupStr(cg.arena, cName)
+            lv.llvmType = arena_list.arenaDupStr(cg.arena, fLLVM)
             lv.sibeType = fSibe
             lv.isMut = true
             lv.allocaName = alloca
@@ -544,8 +545,8 @@ pub {
             ssa := arena_list.arenaConcat(cg.arena, "%", pr.name)
             cg.emitStore(entryBB, ssa, alloca, pr.llvmType)
             lv := arena_list.arenaAllocZeroed(cg.arena, sizeof(codegen_types.LocalVar)) as *codegen_types.LocalVar
-            lv.name = pr.name
-            lv.llvmType = pr.llvmType
+            lv.name = arena_list.arenaDupStr(cg.arena, pr.name)
+            lv.llvmType = arena_list.arenaDupStr(cg.arena, pr.llvmType)
             lv.sibeType = pr.sibeType
             lv.isParam = true
             lv.allocaName = alloca
@@ -781,7 +782,7 @@ pub {
         }
         if pe.op == "&" {
             let elemSibeOut: ?*types.Type = null
-            let ptrReg: string = generateLValueAddress(cg, pe.right, &elemSibeOut)
+            let ptrReg: string = arena_list.arenaDupStr(cg.arena, generateLValueAddress(cg, pe.right, &elemSibeOut))
             let finalElemOpt: ?*types.Type = elemSibeOut
             if bytes.strLen(ptrReg) == 0 {
                 val := generateExpression(cg, pe.right)
@@ -1206,20 +1207,29 @@ pub {
             return codegen_types.newIRVal(cg.arena, res, opType, left.sibeType)
         }
 
+        let finalLeft: *codegen_types.IRValue = left
+        let finalRight: *codegen_types.IRValue = right
         if left.sibeType != null && right.sibeType != null && left.llvmType != right.llvmType {
             let ls: *types.Type = left.sibeType
             let rs: *types.Type = right.sibeType
             if ls.kind == types.KIND_INT && rs.kind == types.KIND_INT {
                 let lBits: i32 = cg.effectiveBits(ls)
                 let rBits: i32 = cg.effectiveBits(rs)
-                if lBits < rBits { left = codegen_ops.coerceValue(cg, left, rs) }
-                else if rBits < lBits { right = codegen_ops.coerceValue(cg, right, ls) }
-                else { right = codegen_ops.coerceValue(cg, right, ls) }
+                if lBits < rBits {
+                    finalLeft = codegen_ops.coerceValue(cg, left, rs)
+                } else {
+                    finalRight = codegen_ops.coerceValue(cg, right, ls)
+                }
             } else if ls.kind == types.KIND_FLOAT && rs.kind == types.KIND_FLOAT {
-                if ls.bits < rs.bits { left = codegen_ops.coerceValue(cg, left, rs) }
-                else { right = codegen_ops.coerceValue(cg, right, ls) }
+                if ls.bits < rs.bits {
+                    finalLeft = codegen_ops.coerceValue(cg, left, rs)
+                } else {
+                    finalRight = codegen_ops.coerceValue(cg, right, ls)
+                }
             }
         }
+        left = finalLeft
+        right = finalRight
 
         res := cg.newTemp()
         opType := left.llvmType
@@ -1298,7 +1308,7 @@ pub {
             let ovfVal: string = ""
             if isSigned {
                 minStr := if opType == "i8" : "-128" ? if opType == "i16" : "-32768" ? if opType == "i32" : "-2147483648" ? "-9223372036854775808"
-                ovfVal = if isDiv : minStr ? "0"
+                ovfVal = if isDiv : minStr.copy() ? "0"
                 fc.blocks.push(chkBB as *u8)
                 fc.currentBB = chkBB
                 isMin := cg.newTemp()
@@ -2061,7 +2071,7 @@ pub {
             } else if part.kind == null_own.FMT_NAMED {
                 id := arena_list.arenaAllocZeroed(cg.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
                 id.kind = ast.EXPR_IDENT
-                id.text = part.text
+                id.text = arena_list.arenaDupStr(cg.arena, part.text)
                 v := generateIdentifier(cg, id)
                 codegen_ops.emitWriteValue(cg, fd, v)
             }
@@ -2120,7 +2130,7 @@ pub {
             } else if part.kind == null_own.FMT_NAMED {
                 id := arena_list.arenaAllocZeroed(cg.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
                 id.kind = ast.EXPR_IDENT
-                id.text = part.text
+                id.text = arena_list.arenaDupStr(cg.arena, part.text)
                 valOpt = generateIdentifier(cg, id)
             }
             if valOpt != null {
@@ -2297,7 +2307,7 @@ b.appendStr(bp)
         while si < segLens.len() {
             sl := __ptr_to_str(segLens.get(si))
             if totalLen == "0" {
-                totalLen = sl
+                totalLen = arena_list.arenaDupStr(cg.arena, sl)
             } else {
                 sum := cg.newTemp()
                 cg.emitTypedOp(cg.curBB(), sum, "add", "i64", totalLen, sl)
@@ -2940,7 +2950,7 @@ vb.appendStr("__")
                         msgPtr = codegen_ops.emitStrPtr(cg, msgVal)
                     } else if ast.exprIdListLen(rawArgs) >= 2 {
                         cv := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), codegen_ops.tyI32(cg.arena)), codegen_ops.tyI32(cg.arena))
-                        codeReg = cv.reg
+                        codeReg = arena_list.arenaDupStr(cg.arena, cv.reg)
                         msgVal := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), codegen_ops.tyString(cg.arena)), codegen_ops.tyString(cg.arena))
                         msgPtr = codegen_ops.emitStrPtr(cg, msgVal)
                     }
@@ -3059,7 +3069,9 @@ vb.appendStr("__")
                             return generateNamedFuncCall(cg, cg.mangleName(obj.text, fnE.text), obj.text, fnOpt, rawArgs)
                         }
                         if cg.structTypes.has(cg.mangleName(cg.packageName, obj.text)) {
-                            mangled := cg.mangleName(cg.packageName, arena_list.arenaConcat(cg.arena, arena_list.arenaConcat(cg.arena, obj.text, "_"), fnE.text))
+                            s1 := arena_list.arenaConcat(cg.arena, obj.text, "_")
+                            s2 := arena_list.arenaConcat(cg.arena, s1, fnE.text)
+                            mangled := cg.mangleName(cg.packageName, s2)
                             fnPtr := cg.funcDecls.get(mangled)
                             let fnOpt: ?*ast.FuncDecl = if fnPtr != null : fnPtr as *ast.FuncDecl ? null
                             return generateNamedFuncCall(cg, mangled, cg.packageName, fnOpt, rawArgs)
@@ -3079,7 +3091,9 @@ vb.appendStr("__")
                             enumSibe := types.makeCompositeType(cg.arena, types.KIND_ENUM, obj.text, pObj.text, null, 0)
                             return generateEnumTupleValue(cg, enumSibe, enOpt, fnE.text, rawArgs)
                         }
-                        mangled := cg.mangleName(pObj.text, arena_list.arenaConcat(cg.arena, arena_list.arenaConcat(cg.arena, obj.text, "_"), fnE.text))
+                        s1 := arena_list.arenaConcat(cg.arena, obj.text, "_")
+                        s2 := arena_list.arenaConcat(cg.arena, s1, fnE.text)
+                        mangled := cg.mangleName(pObj.text, s2)
                         fnPtr := cg.funcDecls.get(mangled)
                         if fnPtr != null {
                             return generateNamedFuncCall(cg, mangled, pObj.text, fnPtr as *ast.FuncDecl, rawArgs)
@@ -3198,7 +3212,9 @@ vb.appendStr("__")
                 }
 
                 pkg := if bytes.strLen(structType.pkg) == 0 : cg.packageName ? structType.pkg
-                mangledMethod := cg.mangleName(pkg, arena_list.arenaConcat(cg.arena, arena_list.arenaConcat(cg.arena, structType.name, "_"), fnE.text))
+                s1 := arena_list.arenaConcat(cg.arena, structType.name, "_")
+                s2 := arena_list.arenaConcat(cg.arena, s1, fnE.text)
+                mangledMethod := cg.mangleName(pkg, s2)
                 mPtr := cg.funcDecls.get(mangledMethod)
                 let methodOpt: ?*ast.FuncDecl = if mPtr != null : mPtr as *ast.FuncDecl ? null
                 if methodOpt == null {
@@ -3241,10 +3257,11 @@ vb.appendStr("__")
                     } else {
                         let recvPtr: string = ""
                         if objType.kind == types.KIND_POINTER {
-                            recvPtr = codegen_ops.unwrapOptional(cg, generateExpression(cg, fnE.left)).reg
+                            recvPtrTmp := codegen_ops.unwrapOptional(cg, generateExpression(cg, fnE.left))
+                            recvPtr = arena_list.arenaDupStr(cg.arena, recvPtrTmp.reg)
                         } else {
                             let dummy: ?*types.Type = null
-                            recvPtr = generateLValueAddress(cg, fnE.left, &dummy)
+                            recvPtr = arena_list.arenaDupStr(cg.arena, generateLValueAddress(cg, fnE.left, &dummy))
                             if bytes.strLen(recvPtr) == 0 {
                                 v := codegen_ops.unwrapOptional(cg, generateExpression(cg, fnE.left))
                                 recvPtr = cg.newTemp()
@@ -3423,10 +3440,11 @@ vb.appendStr("__")
             if enumSibe.kind == types.KIND_POINTER && enumSibe.elem != null {
                 let el: *types.Type = enumSibe.elem
                 enumSibe = el
-                enumPtr = codegen_ops.unwrapOptional(cg, generateExpression(cg, me.cond)).reg
+                enumPtrTmp := codegen_ops.unwrapOptional(cg, generateExpression(cg, me.cond))
+                enumPtr = arena_list.arenaDupStr(cg.arena, enumPtrTmp.reg)
             } else {
                 let dummy: ?*types.Type = null
-                enumPtr = generateLValueAddress(cg, me.cond, &dummy)
+                enumPtr = arena_list.arenaDupStr(cg.arena, generateLValueAddress(cg, me.cond, &dummy))
                 if bytes.strLen(enumPtr) == 0 {
                     v := codegen_ops.unwrapOptional(cg, generateExpression(cg, me.cond))
                     enumPtr = cg.newTemp()
@@ -3434,9 +3452,9 @@ vb.appendStr("__")
                     cg.emitStore(cg.curBB(), v.reg, enumPtr, v.llvmType)
                 }
             }
-            if bytes.strLen(enumSibe.pkg) > 0 { pkg = enumSibe.pkg }
+            if bytes.strLen(enumSibe.pkg) > 0 { pkg = arena_list.arenaDupStr(cg.arena, enumSibe.pkg) }
             enOpt = cg.lookupEnum(pkg, enumSibe.name)
-            enumLLVM = cg.llvmTypeFromSibe(enumSibe)
+            enumLLVM = arena_list.arenaDupStr(cg.arena, cg.llvmTypeFromSibe(enumSibe))
         }
         if cg.currentFunc == null { return codegen_ops.voidIRVal(cg) }
         let fc: *codegen_types.FunctionContext = cg.currentFunc
@@ -3568,8 +3586,8 @@ vb.appendStr("__")
                             loaded := cg.newTemp()
                             cg.emitLoad(cg.curBB(), loaded, fp, fLLVM)
                             lv := arena_list.arenaAllocZeroed(cg.arena, sizeof(codegen_types.LocalVar)) as *codegen_types.LocalVar
-                            lv.name = bName
-lv.llvmType = fLLVM
+                            lv.name = arena_list.arenaDupStr(cg.arena, bName)
+lv.llvmType = arena_list.arenaDupStr(cg.arena, fLLVM)
 lv.sibeType = fSibe
                             lv.ssaName = loaded
                             fc.defineLocal(bName, lv)
@@ -3590,8 +3608,8 @@ lv.sibeType = fSibe
                                     loaded := cg.newTemp()
                                     cg.emitLoad(cg.curBB(), loaded, fp, fLLVM)
                                     lv := arena_list.arenaAllocZeroed(cg.arena, sizeof(codegen_types.LocalVar)) as *codegen_types.LocalVar
-                                    lv.name = fbName
-                                    lv.llvmType = fLLVM
+                                    lv.name = arena_list.arenaDupStr(cg.arena, fbName)
+                                    lv.llvmType = arena_list.arenaDupStr(cg.arena, fLLVM)
                                     lv.sibeType = fSibe
                                     lv.ssaName = loaded
                                     fc.defineLocal(fbName, lv)
@@ -3624,7 +3642,7 @@ lv.sibeType = fSibe
                                 armVal = codegen_ops.coerceValue(cg, armVal, r)
                             }
                         }
-                        phiLLVMType = armVal.llvmType
+                        phiLLVMType = arena_list.arenaDupStr(cg.arena, armVal.llvmType)
                         phiSibeOpt = armVal.sibeType
                         phiRegs.push(__str_to_ptr(armVal.reg))
                         phiBBs.push(__str_to_ptr(endBB.name))
@@ -4215,7 +4233,7 @@ lv.sibeType = fSibe
             if isPresent {
                 return codegen_types.newIRVal(cg.arena, valReg, optLLVM, optT)
             }
-            return codegen_types.newIRVal(cg.arena, "null", optLLVM, optT)
+            return codegen_types.newIRVal(cg.arena, cg.zeroValue(optLLVM), optLLVM, optT)
         }
         if !isPresent {
             return codegen_types.newIRVal(cg.arena, "zeroinitializer", optLLVM, optT)
@@ -4253,8 +4271,12 @@ lv.sibeType = fSibe
         let ea: i64 = 1
         let elemSz: i64 = cg.sibeTypeSizeAndAlign(elemT, 0, &ea)
         if elemSz < 1 { elemSz = 1 }
+        let objType: *types.Type = codegen_ops.inferSibeType(cg, objId)
+        if objType.kind == types.KIND_OPTIONAL && objType.elem != null {
+            objType = objType.elem as *types.Type
+        }
         let dummy: ?*types.Type = null
-        let recvPtr: string = generateLValueAddress(cg, objId, &dummy)
+        let recvPtr: string = if objType.kind == types.KIND_POINTER : arena_list.arenaDupStr(cg.arena, codegen_ops.unwrapOptional(cg, generateExpression(cg, objId)).reg) ? arena_list.arenaDupStr(cg.arena, generateLValueAddress(cg, objId, &dummy))
         let isList: bool = bytes.strStartsWith(cType.name, "List<")
         let cLLVM: string = cg.llvmTypeFromSibe(cType)
 
@@ -5156,12 +5178,14 @@ lv.sibeType = fSibe
                 cg.emitStore(cg.curBB(), nTombR, mTombFld, "i64")
             }
             hv := emitGenericWrapOpt(cg, elemT, elemLLVM, ev, true)
-            hitFrom := cg.curBB().name
+            hitCurBB := cg.curBB()
+            hitFrom := arena_list.arenaDupStr(cg.arena, hitCurBB.name)
             cg.emitBr(cg.curBB(), mrgBB.name)
             fc.blocks.push(missBB as *u8)
             fc.currentBB = missBB
             mv := emitGenericWrapOpt(cg, elemT, elemLLVM, "zeroinitializer", false)
-            missFrom := cg.curBB().name
+            missCurBB := cg.curBB()
+            missFrom := arena_list.arenaDupStr(cg.arena, missCurBB.name)
             cg.emitBr(cg.curBB(), mrgBB.name)
             fc.blocks.push(mrgBB as *u8)
             fc.currentBB = mrgBB
@@ -5482,12 +5506,14 @@ lv.sibeType = fSibe
             ev := cg.newTemp()
             cg.emitLoad(cg.curBB(), ev, ep, elemLLVM)
             hv := emitGenericWrapOpt(cg, elemT, elemLLVM, ev, true)
-            hitFrom := cg.curBB().name
+            hitCurBB := cg.curBB()
+            hitFrom := arena_list.arenaDupStr(cg.arena, hitCurBB.name)
             cg.emitBr(cg.curBB(), mrgBB.name)
             fc.blocks.push(missBB as *u8)
             fc.currentBB = missBB
             mv := emitGenericWrapOpt(cg, elemT, elemLLVM, "zeroinitializer", false)
-            missFrom := cg.curBB().name
+            missCurBB := cg.curBB()
+            missFrom := arena_list.arenaDupStr(cg.arena, missCurBB.name)
             cg.emitBr(cg.curBB(), mrgBB.name)
             fc.blocks.push(mrgBB as *u8)
             fc.currentBB = mrgBB
@@ -5723,7 +5749,7 @@ lv.sibeType = fSibe
         cg.pendingErrOk = okReg
         cg.pendingErrCode = codeReg
         cg.pendingErrMsg = msgReg
-        cg.pendingErrVar = varName
+        cg.pendingErrVar = arena_list.arenaDupStr(cg.arena, varName)
         if fTy.elem != null {
             let el: *types.Type = fTy.elem
             if el.kind != types.KIND_VOID {
@@ -5879,6 +5905,10 @@ lv.sibeType = fSibe
                 varSibe = codegen_ops.inferSibeType(cg, st.expr)
             }
         }
+        if varSibe.kind == types.KIND_FALLIBLE && varSibe.elem != null {
+            let el: *types.Type = varSibe.elem
+            varSibe = el
+        }
         varLLVM := cg.llvmTypeFromSibe(varSibe)
         if cg.currentFunc == null { return }
         let fc: *codegen_types.FunctionContext = cg.currentFunc
@@ -5916,8 +5946,8 @@ lv.sibeType = fSibe
                 }
             }
             lv := arena_list.arenaAllocZeroed(cg.arena, sizeof(codegen_types.LocalVar)) as *codegen_types.LocalVar
-            lv.name = st.name
-lv.llvmType = varLLVM
+            lv.name = arena_list.arenaDupStr(cg.arena, st.name)
+lv.llvmType = arena_list.arenaDupStr(cg.arena, varLLVM)
 lv.sibeType = varSibe
 lv.isMut = true
             lv.allocaName = alloca
@@ -5934,11 +5964,11 @@ lv.isMut = true
             }
             val := if varLLVM == "void" : rawVal ? codegen_ops.coerceValue(cg, rawVal, varSibe)
             lv := arena_list.arenaAllocZeroed(cg.arena, sizeof(codegen_types.LocalVar)) as *codegen_types.LocalVar
-            lv.name = st.name
-lv.llvmType = varLLVM
+            lv.name = arena_list.arenaDupStr(cg.arena, st.name)
+lv.llvmType = arena_list.arenaDupStr(cg.arena, varLLVM)
 lv.sibeType = varSibe
 lv.isMut = false
-            lv.ssaName = val.reg
+            lv.ssaName = arena_list.arenaDupStr(cg.arena, val.reg)
             fc.defineLocal(st.name, lv)
             return
         }
@@ -5946,8 +5976,8 @@ lv.isMut = false
         cg.emitAllocaInEntry(alloca, varLLVM)
         cg.emitStore(cg.curBB(), cg.zeroValue(varLLVM), alloca, varLLVM)
         lv := arena_list.arenaAllocZeroed(cg.arena, sizeof(codegen_types.LocalVar)) as *codegen_types.LocalVar
-        lv.name = st.name
-lv.llvmType = varLLVM
+        lv.name = arena_list.arenaDupStr(cg.arena, st.name)
+lv.llvmType = arena_list.arenaDupStr(cg.arena, varLLVM)
 lv.sibeType = varSibe
 lv.isMut = false
         lv.allocaName = alloca
@@ -5956,7 +5986,7 @@ lv.isMut = false
 
     func generateAssignStmt(cg: *codegen_types.CodeGen, st: *ast.StmtNode) {
         let targetSibeOpt: ?*types.Type = null
-        ptrReg := generateLValueAddress(cg, st.target, &targetSibeOpt)
+        ptrReg := arena_list.arenaDupStr(cg.arena, generateLValueAddress(cg, st.target, &targetSibeOpt))
         if bytes.strLen(ptrReg) == 0 { return }
         targetSibe := if targetSibeOpt != null : targetSibeOpt ? codegen_ops.tyI32(cg.arena)
         targetLLVM := cg.llvmTypeFromSibe(targetSibe)
@@ -6050,13 +6080,13 @@ lv.isMut = false
             prevNV := cg.errNarrowVar
             prevNC := cg.errNarrowCode
             prevNM := cg.errNarrowMsg
-            cg.errNarrowVar = vName
-            cg.errNarrowCode = codeReg
-            cg.errNarrowMsg = msgReg
+            cg.errNarrowVar = arena_list.arenaDupStr(cg.arena, vName)
+            cg.errNarrowCode = arena_list.arenaDupStr(cg.arena, codeReg)
+            cg.errNarrowMsg = arena_list.arenaDupStr(cg.arena, msgReg)
             generateStatement(cg, st.body)
-            cg.errNarrowVar = prevNV
-            cg.errNarrowCode = prevNC
-            cg.errNarrowMsg = prevNM
+            cg.errNarrowVar = arena_list.arenaDupStr(cg.arena, prevNV)
+            cg.errNarrowCode = arena_list.arenaDupStr(cg.arena, prevNC)
+            cg.errNarrowMsg = arena_list.arenaDupStr(cg.arena, prevNM)
             fc.popScope()
             if bytes.strLen(cg.curBB().terminator) == 0 {
                 cg.emitBr(cg.curBB(), afterBB.name)
@@ -6142,6 +6172,29 @@ lv.isMut = false
                 if retSibeOpt != null {
                     let rst: *types.Type = retSibeOpt
                     if rst.kind == types.KIND_FALLIBLE {
+                        if val.sibeType != null && val.sibeType.kind == types.KIND_ERROR {
+                            cReg := cg.newTemp()
+                            mReg := cg.newTemp()
+                            bc := arena_list.newArenaBuf(cg.arena, 96)
+                            bc.appendStr(cReg)
+                            bc.appendStr(" = extractvalue ")
+                            bc.appendStr(val.llvmType)
+                            bc.appendStr(" ")
+                            bc.appendStr(val.reg)
+                            bc.appendStr(", 0")
+                            cg.pushInstr(cg.curBB(), bc.toString())
+                            bm := arena_list.newArenaBuf(cg.arena, 96)
+                            bm.appendStr(mReg)
+                            bm.appendStr(" = extractvalue ")
+                            bm.appendStr(val.llvmType)
+                            bm.appendStr(" ")
+                            bm.appendStr(val.reg)
+                            bm.appendStr(", 1")
+                            cg.pushInstr(cg.curBB(), bm.toString())
+                            wrapped := emitWrapFallibleErr(cg, cReg, mReg, rst, retType)
+                            cg.emitRet(cg.curBB(), wrapped, retType)
+                            return
+                        }
                         let alreadyFallible: bool = val.sibeType != null && val.sibeType.kind == types.KIND_FALLIBLE
                         if !alreadyFallible {
                             wrappedOk := emitWrapFallibleOk(cg, val, rst, retType)
@@ -6260,10 +6313,10 @@ lv.isMut = false
             fc.pushLoop(stepBB.name, endBB.name)
             fc.pushScope()
             lv := arena_list.arenaAllocZeroed(cg.arena, sizeof(codegen_types.LocalVar)) as *codegen_types.LocalVar
-            lv.name = st.name
-lv.llvmType = elemLLVM
+            lv.name = arena_list.arenaDupStr(cg.arena, st.name)
+lv.llvmType = arena_list.arenaDupStr(cg.arena, elemLLVM)
 lv.sibeType = elemSibe
-            lv.allocaName = idxAlloca
+            lv.allocaName = arena_list.arenaDupStr(cg.arena, idxAlloca)
             fc.defineLocal(st.name, lv)
             generateBlockStmt(cg, st.body)
             fc.popScope()
@@ -6286,7 +6339,7 @@ lv.sibeType = elemSibe
         }
 
         let arrSibeOut: ?*types.Type = null
-        let arrPtr: string = generateLValueAddress(cg, st.expr, &arrSibeOut)
+        let arrPtr: string = arena_list.arenaDupStr(cg.arena, generateLValueAddress(cg, st.expr, &arrSibeOut))
         let arrSibeOpt: ?*types.Type = arrSibeOut
         if bytes.strLen(arrPtr) == 0 {
             arrVal := generateExpression(cg, st.expr)
@@ -6337,8 +6390,8 @@ lv.sibeType = elemSibe
         fc.pushLoop(stepBB.name, endBB.name)
         fc.pushScope()
         lv := arena_list.arenaAllocZeroed(cg.arena, sizeof(codegen_types.LocalVar)) as *codegen_types.LocalVar
-        lv.name = st.name
-lv.llvmType = elemLLVM
+        lv.name = arena_list.arenaDupStr(cg.arena, st.name)
+lv.llvmType = arena_list.arenaDupStr(cg.arena, elemLLVM)
 lv.sibeType = elemSibe
         lv.allocaName = elemAlloca
         fc.defineLocal(st.name, lv)
@@ -6422,8 +6475,8 @@ out.appendStr(funcName)
 out.appendStr(" %")
             out.appendStr(pd.name)
             pi := arena_list.arenaAllocZeroed(cg.arena, sizeof(codegen_types.ParamInfo)) as *codegen_types.ParamInfo
-            pi.name = pd.name
-pi.llvmType = pLLVM
+            pi.name = arena_list.arenaDupStr(cg.arena, pd.name)
+pi.llvmType = arena_list.arenaDupStr(cg.arena, pLLVM)
             pi.sibeType = pSibe
             fc.params.push(pi as *u8)
             i = i + 1
@@ -6441,8 +6494,8 @@ pi.llvmType = pLLVM
             ssa := arena_list.arenaConcat(cg.arena, "%", pr.name)
             cg.emitStore(entryBB, ssa, alloca, pr.llvmType)
             lv := arena_list.arenaAllocZeroed(cg.arena, sizeof(codegen_types.LocalVar)) as *codegen_types.LocalVar
-            lv.name = pr.name
-lv.llvmType = pr.llvmType
+            lv.name = arena_list.arenaDupStr(cg.arena, pr.name)
+lv.llvmType = arena_list.arenaDupStr(cg.arena, pr.llvmType)
 lv.sibeType = pr.sibeType
 lv.isParam = true
 lv.allocaName = alloca
@@ -6497,7 +6550,7 @@ out.appendStr(methodName)
             out.appendStr(" %self")
             pi := arena_list.arenaAllocZeroed(cg.arena, sizeof(codegen_types.ParamInfo)) as *codegen_types.ParamInfo
             pi.name = "self"
-pi.llvmType = receiverLLVM
+pi.llvmType = arena_list.arenaDupStr(cg.arena, receiverLLVM)
             pi.sibeType = receiverSibe
             fc.params.push(pi as *u8)
         }
@@ -6511,8 +6564,8 @@ pi.llvmType = receiverLLVM
 out.appendStr(" %")
             out.appendStr(pd.name)
             pi := arena_list.arenaAllocZeroed(cg.arena, sizeof(codegen_types.ParamInfo)) as *codegen_types.ParamInfo
-            pi.name = pd.name
-pi.llvmType = pLLVM
+            pi.name = arena_list.arenaDupStr(cg.arena, pd.name)
+pi.llvmType = arena_list.arenaDupStr(cg.arena, pLLVM)
             pi.sibeType = pSibe
             fc.params.push(pi as *u8)
             i = i + 1
@@ -6530,16 +6583,16 @@ pi.llvmType = pLLVM
             ssa := arena_list.arenaConcat(cg.arena, "%", pr.name)
             cg.emitStore(entryBB, ssa, alloca, pr.llvmType)
             lv := arena_list.arenaAllocZeroed(cg.arena, sizeof(codegen_types.LocalVar)) as *codegen_types.LocalVar
-            lv.name = pr.name
-lv.llvmType = pr.llvmType
+            lv.name = arena_list.arenaDupStr(cg.arena, pr.name)
+lv.llvmType = arena_list.arenaDupStr(cg.arena, pr.llvmType)
 lv.sibeType = pr.sibeType
 lv.isParam = true
-lv.allocaName = alloca
+lv.allocaName = arena_list.arenaDupStr(cg.arena, alloca)
             lv.ssaName = ssa
             fc.defineLocal(pr.name, lv)
             if pIdx == 0 {
-                fc.selfPtr = alloca
-                fc.selfType = pr.llvmType
+                fc.selfPtr = arena_list.arenaDupStr(cg.arena, alloca)
+                fc.selfType = arena_list.arenaDupStr(cg.arena, pr.llvmType)
             }
             pIdx = pIdx + 1
         }
@@ -6920,7 +6973,7 @@ out.appendStr(retLLVM)
         if bytes.strLen(pkg) == 0 { pkg = cg.packageName }
         if bytes.strLen(pkg) == 0 { pkg = "Main" }
         cg.resetModuleState(pkg)
-        cg.packageName = pkg
+        cg.packageName = arena_list.arenaDupStr(cg.arena, pkg)
         cg.importedPkgs = directImports
 
         let pi: usize = 0
@@ -7002,7 +7055,9 @@ out.appendStr(retLLVM)
                         let mi: usize = 0
                         while mi < ml.len() {
                             m := ml.get(mi) as *ast.FuncDecl
-                            key := cg.mangleName(impName, arena_list.arenaConcat(cg.arena, arena_list.arenaConcat(cg.arena, tn, "_"), m.name))
+                            s1 := arena_list.arenaConcat(cg.arena, tn, "_")
+                            s2 := arena_list.arenaConcat(cg.arena, s1, m.name)
+                            key := cg.mangleName(impName, s2)
                             cg.externalDecls.set(key, __str_to_ptr(cg.formatFuncDecl(impName, tn, m)))
                             mi = mi + 1
                         }
@@ -7039,8 +7094,8 @@ cb.appendStr(", align ")
                             cb.appendI64(cg.typeAlign(llvmTy))
                             cg.externalDecls.set(arena_list.arenaConcat(cg.arena, "const_", mangled), __str_to_ptr(cb.toString()))
                             gv := arena_list.arenaAllocZeroed(cg.arena, sizeof(codegen_types.GlobalVarInfo)) as *codegen_types.GlobalVarInfo
-                            gv.llvmName = gName
-gv.llvmType = llvmTy
+                            gv.llvmName = arena_list.arenaDupStr(cg.arena, gName)
+gv.llvmType = arena_list.arenaDupStr(cg.arena, llvmTy)
                             gv.sibeType = sibeTy
                             cg.globalVars.set(mangled, gv as *u8)
                         }
@@ -7202,7 +7257,7 @@ out.appendStr(cg.tgt.triple)
         if bytes.strLen(entryPkg) == 0 { entryPkg = cg.packageName }
         if bytes.strLen(entryPkg) == 0 { entryPkg = "Main" }
         cg.resetModuleState(entryPkg)
-        if bytes.strLen(cg.packageName) == 0 { cg.packageName = entryPkg }
+        if bytes.strLen(cg.packageName) == 0 { cg.packageName = arena_list.arenaDupStr(cg.arena, entryPkg) }
 
         topGlobalsIR := arena_list.newArenaList(cg.arena, 16)
         let mainFuncOpt: ?*ast.FuncDecl = null
@@ -7256,7 +7311,7 @@ out.appendStr(cg.tgt.triple)
             prog := programs.get(pi) as *ast.Program
             ast.registerAstArena(cg.astArenas, prog.astArena)
             pkg := if bytes.strLen(prog.packageName) == 0 : entryPkg ? prog.packageName
-            cg.packageName = pkg
+            cg.packageName = arena_list.arenaDupStr(cg.arena, pkg)
             let sti: usize = 0
             while sti < ast.stmtIdListLen(prog.stmts) {
                 st := ast.getStmtFromArenas(cg.astArenas, ast.getStmtId(prog.stmts, sti))
@@ -7294,7 +7349,7 @@ out.appendStr(cg.tgt.triple)
             }
             pi = pi + 1
         }
-        cg.packageName = prevPkg
+        cg.packageName = arena_list.arenaDupStr(cg.arena, prevPkg)
 
         if cg.testMode {
             cg.funcDefsIR.push(__str_to_ptr(generateTestMainWrapper(cg, cg.testTargets)))

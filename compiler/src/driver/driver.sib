@@ -118,8 +118,7 @@ func cleanSlashPath(a: *mem.Arena, s: string) string {
                     // skip
                 } else if seg == ".." {
                     if segs.len() > 0 {
-                        top := __ptr_to_str(segs.get(segs.len() - 1))
-                        if top != ".." {
+                        if __ptr_to_str(segs.get(segs.len() - 1)) != ".." {
                             segs.pop()
                         } else {
                             segs.push(__str_to_ptr(".."))
@@ -236,7 +235,7 @@ func importQualifier(a: *mem.Arena, impPath: string, depDir: string, fromDep: bo
             if io.fileExists(cand) {
                 m := gtt.loadManifest(a, cand)
                 if m.ok && bytes.strLen(m.pkg.name) > 0 && bytes.strIndexOfByte(m.pkg.name, '-') < 0 {
-                    return m.pkg.name
+                    return arena_list.arenaDupStr(a, m.pkg.name)
                 }
             }
             ci = ci + 1
@@ -271,17 +270,20 @@ func mergeImplMethodLists(dstMap: *arena_map.ArenaStrMap, srcMap: *arena_map.Are
         srcVal := srcMap.get(key)
         if srcVal != null {
             srcList := srcVal as *arena_list.ArenaList
-            let dstList: *arena_list.ArenaList = arena_list.newArenaList(dstMap.arena, srcList.len() + 2)
-            curVal := dstMap.get(key)
-            if curVal != null {
-                dstList = curVal as *arena_list.ArenaList
-            } else {
-                dstMap.set(key, dstList as *u8)
-            }
             let j: usize = 0
-            while j < srcList.len() {
-                dstList.push(srcList.get(j))
-                j = j + 1
+            if dstMap.get(key) != null {
+                let exList: *arena_list.ArenaList = dstMap.get(key) as *arena_list.ArenaList
+                while j < srcList.len() {
+                    exList.push(srcList.get(j))
+                    j = j + 1
+                }
+            } else {
+                let dstList: *arena_list.ArenaList = arena_list.newArenaList(dstMap.arena, srcList.len() + 2)
+                dstMap.set(key, dstList as *u8)
+                while j < srcList.len() {
+                    dstList.push(srcList.get(j))
+                    j = j + 1
+                }
             }
         }
         i = i + 1
@@ -356,7 +358,7 @@ func tryReadCandidate(a: *mem.Arena, cand: string) ImportResolveRes {
         return ImportResolveRes{
             ok: true,
             err: "",
-            key: abs,
+            key: arena_list.arenaDupStr(a, abs),
             displayPath: arena_list.arenaDupStr(a, cand),
             pkgDir: arena_list.arenaDupStr(a, os.dirName(abs)),
             src: arena_list.arenaDupStr(a, rr.text)
@@ -460,7 +462,7 @@ func resolveImportSource(a: *mem.Arena, impPath: string, fromDir: string, depRoo
             if !os.isAbsPath(exeArg) && bytes.strIndexOfByte(exeArg, '/') < 0 && bytes.strIndexOfByte(exeArg, '\\') < 0 {
                 lp := os.lookPath(exeArg)
                 if lp != null {
-                    resolvedExe = lp
+                    resolvedExe = lp.copy()
                 }
             }
             ed := arena_list.arenaDupStr(a, os.dirName(resolvedExe))
@@ -524,9 +526,8 @@ func visitUnit(
     order: *arena_list.ArenaList,
     errOut: *string
 ) ?*LoadedPkg {
-    stPtr := state.get(importKey)
-    if stPtr != null {
-        stCode := __ptr_to_str(stPtr)
+    if state.get(importKey) != null {
+        stCode := __ptr_to_str(state.get(importKey))
         if stCode == "1" {
             *errOut = arena_list.arenaConcat(a, "circular import detected involving ", displayPath)
             return null
@@ -548,13 +549,13 @@ func visitUnit(
     }
 
     resolvedPkg := if bytes.strLen(pkgName) == 0 : "Main" ? pkgName
-    prog.packageName = resolvedPkg
+    prog.packageName = arena_list.arenaDupStr(a, resolvedPkg)
 
     an := sema.newAnalyzer(a, resolvedPkg)
     unit := arena_list.arenaAllocZeroed(a, sizeof(LoadedPkg)) as *LoadedPkg
-    unit.importKey = importKey
-    unit.displayPath = displayPath
-    unit.pkgName = resolvedPkg
+    unit.importKey = arena_list.arenaDupStr(a, importKey)
+    unit.displayPath = arena_list.arenaDupStr(a, displayPath)
+    unit.pkgName = arena_list.arenaDupStr(a, resolvedPkg)
     unit.prog = prog
     unit.analyzer = an
 
@@ -567,7 +568,7 @@ func visitUnit(
         impPath := __ptr_to_str(impPaths.get(ii))
         ir := resolveImportSource(a, impPath, dir, depRoots, extraRoots)
         if !ir.ok {
-            *errOut = ir.err
+            *errOut = arena_list.arenaDupStr(a, ir.err)
             return null
         }
 
@@ -675,7 +676,7 @@ func compilerSignature(a: *mem.Arena) string {
             let exePath: string = exeArg
             if !os.isAbsPath(exeArg) && bytes.strIndexOfByte(exeArg, '/') < 0 && bytes.strIndexOfByte(exeArg, '\\') < 0 {
                 lp := os.lookPath(exeArg)
-                if lp != null { exePath = lp }
+                if lp != null { exePath = lp.copy() }
             }
             mt := os.modTime(exePath)
             if mt != null {
@@ -768,10 +769,10 @@ func collectTestTargets(a: *mem.Arena, units: *arena_list.ArenaList, filter: str
                     if matched {
                         mangled := if bytes.strLen(pkg) > 0 : arena_list.arenaConcat(a, arena_list.arenaConcat(a, pkg, "_"), fn.name) ? fn.name
                         tt := arena_list.arenaAllocZeroed(a, sizeof(codegen_types.TestTarget)) as *codegen_types.TestTarget
-                        tt.pkg = pkg
-                        tt.name = fn.name
-                        tt.mangledName = mangled
-                        tt.displayName = display
+                        tt.pkg = arena_list.arenaDupStr(a, pkg)
+                        tt.name = arena_list.arenaDupStr(a, fn.name)
+                        tt.mangledName = arena_list.arenaDupStr(a, mangled)
+                        tt.displayName = arena_list.arenaDupStr(a, display)
                         out.push(tt as *u8)
                     }
                 }
@@ -920,7 +921,7 @@ pub {
 
         tgtCheck := target.parseSpec(a, cfg.targetSpec)
         if !tgtCheck.valid {
-            return tgtCheck.errMsg
+            return tgtCheck.errMsg.copy()
         }
         tgtTriple := tgtCheck.triple
         tgtObjExt := tgtCheck.objExt
@@ -930,7 +931,7 @@ pub {
         graph := loadPackageGraph(a, cfg)
         let tFeMs: i64 = if showTimings : time.nowMs() - tFe0 ? 0
         if !graph.ok || graph.entry == null {
-            return if bytes.strLen(graph.err) > 0 : graph.err ? "semantic analysis failed"
+            return if bytes.strLen(graph.err) > 0 : graph.err.copy() ? "semantic analysis failed"
         }
         let entryUnit: *LoadedPkg = graph.entry
 
@@ -1038,7 +1039,7 @@ pub {
             objErr := toolchain.checkObjectForTarget(tc)
             if bytes.strLen(objErr) > 0 { return objErr }
             emitTgt := target.parseSpec(a, cfg.targetSpec)
-            emitErr := toolchain.optimizeAndEmitObject(a, tc, ir, outFile, &emitTgt, opts)
+            emitErr := toolchain.optimizeAndEmitObject(a, tc, ir, outFile, &emitTgt, opts).copy()
             if bytes.strLen(emitErr) > 0 { return emitErr }
             println("Generated object ({}, -O{}): {}", tgtStr, opts.optLevel, outFile)
             return ""
@@ -1047,7 +1048,7 @@ pub {
         if !tc.hasLlvmFfi {
             chkTgt := target.parseSpec(a, cfg.targetSpec)
             chkErr := toolchain.checkForTarget(tc, &chkTgt)
-            if bytes.strLen(chkErr) > 0 { return chkErr }
+            if bytes.strLen(chkErr) > 0 { return chkErr.copy() }
         }
 
         outDir := os.dirName(outFile)
@@ -1154,7 +1155,7 @@ pub {
                 rtIr := syscalls.newSyscallGen(a, target.parseSpec(a, cfg.targetSpec), opaque).emitRuntimeModule()
                 emitTgt := target.parseSpec(a, cfg.targetSpec)
                 rtTmpPath := arena_list.arenaConcat(a, rtObjPath, ".tmp")
-                rtErr := toolchain.optimizeAndEmitObject(a, tc, rtIr, rtTmpPath, &emitTgt, rtOpts)
+                rtErr := toolchain.optimizeAndEmitObject(a, tc, rtIr, rtTmpPath, &emitTgt, rtOpts).copy()
                 if bytes.strLen(rtErr) > 0 {
                     _ := os.removeFile(rtTmpPath)
                     return rtErr
@@ -1220,7 +1221,7 @@ pub {
                     }
                     emitTgt := target.parseSpec(a, cfg.targetSpec)
                     pkTmpPath := arena_list.arenaConcat(a, pkObjPath, ".tmp")
-                    pkErr := toolchain.optimizeAndEmitObject(a, tc, pkgIr, pkTmpPath, &emitTgt, pkgOpts)
+                    pkErr := toolchain.optimizeAndEmitObject(a, tc, pkgIr, pkTmpPath, &emitTgt, pkgOpts).copy()
                     if bytes.strLen(pkErr) > 0 {
                         _ := os.removeFile(pkTmpPath)
                         return pkErr
@@ -1296,7 +1297,7 @@ pub {
         let tLink0: i64 = if showTimings : time.nowMs() ? 0
         let tUnitsMs: i64 = if showTimings : tLink0 - tUnits0 ? 0
         linkTgt := target.parseSpec(a, cfg.targetSpec)
-        linkErr := toolchain.linkObjectsWithOptions(a, tc, objPaths, outFile, &linkTgt, opts)
+        linkErr := toolchain.linkObjectsWithOptions(a, tc, objPaths, outFile, &linkTgt, opts).copy()
         let tLinkMs: i64 = if showTimings : time.nowMs() - tLink0 ? 0
         if bytes.strLen(linkErr) > 0 {
             return linkErr
@@ -1327,7 +1328,7 @@ pub {
         if bytes.strLen(cfg.outputFile) == 0 {
             tgt := target.parseSpec(a, cfg.targetSpec)
             if !tgt.valid {
-                *errOut = tgt.errMsg
+                *errOut = arena_list.arenaDupStr(a, tgt.errMsg)
                 return 1
             }
             pidBuf := arena_list.newArenaBuf(a, 32)
@@ -1341,7 +1342,7 @@ pub {
         bErr := runBuild(a, cfg)
         if bytes.strLen(bErr) > 0 {
             if bytes.strLen(tmpDir) > 0 { _ := os.removeDirAll(tmpDir) }
-            *errOut = bErr
+            *errOut = arena_list.arenaDupStr(a, bErr)
             return 1
         }
         let emptyArgs: list.StrList = list.newStrList()

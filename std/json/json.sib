@@ -70,7 +70,7 @@ pub {
         }
     }
 
-    func floatVal(raw: string) JsonValue {
+    func floatVal(raw:: string) JsonValue {
         JsonValue{
             kind: JSON_FLOAT,
             boolVal: false,
@@ -86,7 +86,7 @@ pub {
         floatVal(format("{}", v))
     }
 
-    func strVal(s: string) JsonValue {
+    func strVal(s:: string) JsonValue {
         JsonValue{
             kind: JSON_STRING,
             boolVal: false,
@@ -328,7 +328,7 @@ pub impl JsonValue {
         child.asBool()
     }
 
-    func objSet(v: *JsonValue, key: string, item: JsonValue) bool {
+    func objSet(v: *JsonValue, key:: string, item: JsonValue) bool {
         if v.kind != JSON_OBJECT || v.obj == null {
             return false
         }
@@ -361,10 +361,10 @@ pub impl JsonValue {
             return intVal(v.intVal)
         }
         if v.kind == JSON_FLOAT {
-            return floatVal(v.rawNum)
+            return floatVal(v.rawNum.copy())
         }
         if v.kind == JSON_STRING {
-            return strVal(v.strVal)
+            return strVal(v.strVal.copy())
         }
         if v.kind == JSON_ARRAY {
             let out: JsonValue = arrayVal()
@@ -392,7 +392,7 @@ pub impl JsonValue {
                     vp := objPtr.getPtr(k)
                     if vp != null {
                         child := vp as *JsonValue
-                        _ := out.objSet(k, child.clone())
+                        _ := out.objSet(k.copy(), child.clone())
                     }
                     i = i + 1
                 }
@@ -484,7 +484,7 @@ struct JsonParser {
 }
 
 impl JsonParser {
-    func fail(p: *JsonParser, msg: string) {
+    func fail(p: *JsonParser, msg:: string) {
         if !p.hasError {
             p.hasError = true
             p.error = msg
@@ -817,11 +817,13 @@ impl JsonParser {
 }
 
 pub {
-    func parse(src: string) JsonParseResult {
+    func parse(src:: string) JsonParseResult {
+        srcPtr := __str_to_ptr(src)
+        srcLen := bytes.strLen(src)
         let p: JsonParser = JsonParser{
             src: src,
-            ptr: __str_to_ptr(src),
-            len: bytes.strLen(src),
+            ptr: srcPtr,
+            len: srcLen,
             pos: 0,
             hasError: false,
             error: ""
@@ -834,7 +836,7 @@ pub {
             }
         }
         if p.hasError {
-            return JsonParseResult{ok: false, error: p.error, value: nullVal()}
+            return JsonParseResult{ok: false, error: p.error.copy(), value: nullVal()}
         }
         JsonParseResult{ok: true, error: "", value: v}
     }

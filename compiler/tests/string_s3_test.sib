@@ -72,9 +72,9 @@ func test_string_s3_layout_nul_niche_and_std() {
 
     // Map<i64> with NUL keys (same prefix before NUL)
     let m: Map<i64> = []
-    m.set(s1, 11)
-    m.set(s2, 22)
-    m.set(s3, 33)
+    m.set(s1.copy(), 11)
+    m.set(s2.copy(), 22)
+    m.set(s3.copy(), 33)
     assert(m.get(s1) == 11, "Map NUL key a\\0b")
     assert(m.get(s2) == 22, "Map NUL key a\\0c")
     assert(m.get(s3) == 33, "Map key a")
