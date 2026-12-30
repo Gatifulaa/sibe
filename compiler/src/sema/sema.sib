@@ -3562,6 +3562,9 @@ impl Analyzer {
                         a.addDiag(st.line, st.col, "E0202", "type", msg, "incompatible value type", note)
                     }
                 }
+            } else if dt.kind == types.KIND_FALLIBLE && vt.kind == types.KIND_FALLIBLE && dt.elem != null {
+                let elt: *types.Type = dt.elem
+                declTypeOpt = elt
             } else if !ast.isNoExpr(st.expr) && (vt.untyped || vt.kind == types.KIND_ARRAY) {
                 if dt.kind == types.KIND_ARRAY || dt.kind == types.KIND_INT || dt.kind == types.KIND_FLOAT {
                     ast.setExprType(a.astArenas, st.expr, dt as *u8)

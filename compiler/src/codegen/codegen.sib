@@ -5883,6 +5883,10 @@ lv.sibeType = fSibe
                 varSibe = codegen_ops.inferSibeType(cg, st.expr)
             }
         }
+        if varSibe.kind == types.KIND_FALLIBLE && varSibe.elem != null {
+            let el: *types.Type = varSibe.elem
+            varSibe = el
+        }
         varLLVM := cg.llvmTypeFromSibe(varSibe)
         if cg.currentFunc == null { return }
         let fc: *codegen_types.FunctionContext = cg.currentFunc
@@ -6146,6 +6150,29 @@ lv.isMut = false
                 if retSibeOpt != null {
                     let rst: *types.Type = retSibeOpt
                     if rst.kind == types.KIND_FALLIBLE {
+                        if val.sibeType != null && val.sibeType.kind == types.KIND_ERROR {
+                            cReg := cg.newTemp()
+                            mReg := cg.newTemp()
+                            bc := arena_list.newArenaBuf(cg.arena, 96)
+                            bc.appendStr(cReg)
+                            bc.appendStr(" = extractvalue ")
+                            bc.appendStr(val.llvmType)
+                            bc.appendStr(" ")
+                            bc.appendStr(val.reg)
+                            bc.appendStr(", 0")
+                            cg.pushInstr(cg.curBB(), bc.toString())
+                            bm := arena_list.newArenaBuf(cg.arena, 96)
+                            bm.appendStr(mReg)
+                            bm.appendStr(" = extractvalue ")
+                            bm.appendStr(val.llvmType)
+                            bm.appendStr(" ")
+                            bm.appendStr(val.reg)
+                            bm.appendStr(", 1")
+                            cg.pushInstr(cg.curBB(), bm.toString())
+                            wrapped := emitWrapFallibleErr(cg, cReg, mReg, rst, retType)
+                            cg.emitRet(cg.curBB(), wrapped, retType)
+                            return
+                        }
                         let alreadyFallible: bool = val.sibeType != null && val.sibeType.kind == types.KIND_FALLIBLE
                         if !alreadyFallible {
                             wrappedOk := emitWrapFallibleOk(cg, val, rst, retType)
