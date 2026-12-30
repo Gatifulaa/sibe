@@ -5446,7 +5446,8 @@ lv.sibeType = fSibe
         }
 
         usizeTy := codegen_ops.tyUSizeFor(cg)
-        idxVal := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), usizeTy), usizeTy)
+        idxUsize := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), usizeTy), usizeTy)
+        idxVal := codegen_ops.coerceValue(cg, idxUsize, codegen_ops.tyU64(cg.arena))
         curLen := cg.newTemp()
         cg.emitLoad(cg.curBB(), curLen, lenPtrFld, "i64")
         curData := cg.newTemp()
