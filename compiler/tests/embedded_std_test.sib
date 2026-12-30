@@ -1,0 +1,140 @@
+import {
+    std/bytes
+    std/io
+    std/list
+    std/os
+    support/embedded_std
+}
+
+func normalizeLf(s: string) string {
+    let n: usize = bytes.strLen(s)
+    let p: *u8 = __str_to_ptr(s)
+    let out: bytes.Bytes = bytes.withCap(n + 1)
+    let i: usize = 0
+    while i < n {
+        let ch: u8 = p[i]
+        if ch == '\r' && i + 1 < n && p[i + 1] == '\n' {
+            i = i + 1
+            continue
+        }
+        if ch == '\r' {
+            out.push('\n')
+        } else {
+            out.push(ch)
+        }
+        i = i + 1
+    }
+    out.toString()
+}
+
+func findFirstDiff(a: string, b: string) isize {
+    let la: usize = bytes.strLen(a)
+    let lb: usize = bytes.strLen(b)
+    let minLen: usize = if la < lb : la ? lb
+    let pa: *u8 = __str_to_ptr(a)
+    let pb: *u8 = __str_to_ptr(b)
+    let i: usize = 0
+    while i < minLen {
+        if pa[i] != pb[i] {
+            return isize(i)
+        }
+        i = i + 1
+    }
+    if la != lb {
+        return isize(minLen)
+    }
+    -1
+}
+
+func resolveStdRoot() string {
+    envOpt := os.getenv("SIBE_STD")
+    if envOpt != null {
+        let ev: string = envOpt
+        if bytes.strLen(ev) > 0 && os.isDir(ev) {
+            return ev.copy()
+        }
+    }
+    if os.isDir("../std") {
+        return "../std"
+    }
+    if os.isDir("std") {
+        return "std"
+    }
+    panic("embedded_std_test: could not locate std/ directory")
+    ""
+}
+
+func modNameFromStdPath(fullMod: string) string {
+    let n: usize = bytes.strLen(fullMod)
+    if n > 4 && bytes.strStartsWith(fullMod, "std/") {
+        return bytes.strSlice(fullMod, 4, n)
+    }
+    fullMod.copy()
+}
+
+@test
+func test_embedded_std_divergence_detection() {
+    assertEq(normalizeLf("a\r\nb\r\nc\n"), "a\nb\nc\n")
+    assertEq(normalizeLf("a\rb\n"), "a\nb\n")
+    assertEq(findFirstDiff("abc", "abc"), isize(-1))
+    assertEq(findFirstDiff("abc", "axc"), isize(1))
+    assertEq(findFirstDiff("abc", "ab"), isize(2))
+    assertEq(findFirstDiff("ab", "abc"), isize(2))
+    assert(embedded_std.lookup("std/nonexistent") == null, "unknown module must return null")
+}
+
+@test
+func test_embedded_std_matches_disk() {
+    stdRoot := resolveStdRoot()
+    let entries: list.StrList = os.readDir(stdRoot)
+    let diskCount: usize = 0
+    let i: usize = 0
+    while i < entries.len() {
+        entry := entries.get(i)
+        let dirPath: string = os.joinPath(stdRoot, entry)
+        let fileName: string = bytes.strConcat(entry, ".sib")
+        let sibPath: string = os.joinPath(dirPath, fileName)
+        if os.isDir(dirPath) && io.fileExists(sibPath) {
+            diskCount = diskCount + 1
+            let key: string = bytes.strConcat("std/", entry)
+            embOpt := embedded_std.lookup(key)
+            if embOpt == null {
+                panic("embedded_std.sib is missing module '{}' (run tools/sync_embedded_std.ps1 or .sh)", key)
+            }
+            rr := io.readFile(sibPath)
+            assert(rr.ok, bytes.strConcat("failed to read ", sibPath))
+            let diskNorm: string = normalizeLf(rr.text)
+            let embStr: string = embOpt
+            let diffIdx: isize = findFirstDiff(diskNorm, embStr)
+            if diffIdx >= 0 {
+                panic("embedded_std.sib diverged from '{}' at byte {} (disk={} bytes, embedded={} bytes); run tools/sync_embedded_std.ps1 or .sh", key, diffIdx, bytes.strLen(diskNorm), bytes.strLen(embStr))
+            }
+        }
+        i = i + 1
+    }
+    assert(diskCount >= 15, "expected at least 15 std/ modules on disk")
+
+    let csv: string = embedded_std.moduleNamesCsv()
+    let listed: list.StrList = bytes.strSplit(csv, ",")
+    assertEq(listed.len(), diskCount)
+    let j: usize = 0
+    while j < listed.len() {
+        let key: string = listed.get(j)
+        let modName: string = modNameFromStdPath(key)
+        let modDir: string = os.joinPath(stdRoot, modName)
+        let modFile: string = bytes.strConcat(modName, ".sib")
+        let sibPath: string = os.joinPath(modDir, modFile)
+        if !io.fileExists(sibPath) {
+            panic("embedded_std.sib lists stale module '{}' missing at '{}'", key, sibPath)
+        }
+        assert(embedded_std.lookup(key) != null, bytes.strConcat("moduleNamesCsv entry missing from lookup: ", key))
+        j = j + 1
+    }
+
+    assert(embedded_std.lookup("std/logs") != null, "std/logs must be embedded")
+    assert(embedded_std.lookup("std/random") != null, "std/random must be embedded")
+    let memOpt: ?string = embedded_std.lookup("std/mem")
+    if memOpt == null { panic("std/mem must be embedded") }
+    let memSrc: string = memOpt
+    assert(bytes.strContains(memSrc, "__ptr_len_to_str"), "embedded std/mem must use __ptr_len_to_str")
+}
