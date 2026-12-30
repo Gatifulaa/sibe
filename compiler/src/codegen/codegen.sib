@@ -4215,7 +4215,7 @@ lv.sibeType = fSibe
             if isPresent {
                 return codegen_types.newIRVal(cg.arena, valReg, optLLVM, optT)
             }
-            return codegen_types.newIRVal(cg.arena, "null", optLLVM, optT)
+            return codegen_types.newIRVal(cg.arena, cg.zeroValue(optLLVM), optLLVM, optT)
         }
         if !isPresent {
             return codegen_types.newIRVal(cg.arena, "zeroinitializer", optLLVM, optT)
@@ -4253,8 +4253,12 @@ lv.sibeType = fSibe
         let ea: i64 = 1
         let elemSz: i64 = cg.sibeTypeSizeAndAlign(elemT, 0, &ea)
         if elemSz < 1 { elemSz = 1 }
+        let objType: *types.Type = codegen_ops.inferSibeType(cg, objId)
+        if objType.kind == types.KIND_OPTIONAL && objType.elem != null {
+            objType = objType.elem as *types.Type
+        }
         let dummy: ?*types.Type = null
-        let recvPtr: string = generateLValueAddress(cg, objId, &dummy)
+        let recvPtr: string = if objType.kind == types.KIND_POINTER : codegen_ops.unwrapOptional(cg, generateExpression(cg, objId)).reg ? generateLValueAddress(cg, objId, &dummy)
         let isList: bool = bytes.strStartsWith(cType.name, "List<")
         let cLLVM: string = cg.llvmTypeFromSibe(cType)
 

@@ -277,3 +277,39 @@ func test_map_10k_set_remove_cycles_no_hang() {
     assertEq(m.len(), usize(0))
     assert(time.nowMs() - t0 < 2000, "10k tombstone cycles must finish fast without hanging")
 }
+
+@test
+func test_generic_ptr_receivers_and_map_string_optional() {
+    // Map<string> hit and miss (?string uses zeroinitializer, not null)
+    let gm: Map<string> = []
+    gm.set("k", "v")
+    let hit: ?string = gm.get("k")
+    assert(hit != null, "Map<string>.get hit")
+    assertEq(hit, "v")
+    let miss: ?string = gm.get("missing")
+    assert(miss == null, "Map<string>.get miss")
+
+    // List<string>.getOpt hit and miss (?string)
+    let xs: List<string> = []
+    xs.push("a")
+    let optHit: ?string = xs.getOpt(0)
+    assert(optHit != null, "List<string>.getOpt hit")
+    assertEq(optHit, "a")
+    let optMiss: ?string = xs.getOpt(5)
+    assert(optMiss == null, "List<string>.getOpt miss")
+
+    // *List<string> receiver dereference
+    let lp: *List<string> = &xs
+    lp.push("b")
+    assertEq(lp.len(), usize(2))
+    assertEq(lp.get(1), "b")
+
+    // *Map<string> receiver dereference
+    let mp: *Map<string> = &gm
+    mp.set("k2", "v2")
+    let hit2: ?string = mp.get("k2")
+    assert(hit2 != null, "*Map<string>.get hit")
+    assertEq(hit2, "v2")
+    let miss2: ?string = mp.get("nope")
+    assert(miss2 == null, "*Map<string>.get miss")
+}
