@@ -442,7 +442,8 @@ func test_std_net_tcp_loopback() {
 
 @test
 func test_std_os_modtime_files_and_exec() {
-    tmpDir := os.joinPath(os.tempDir(), "sibe-darwin-syscalls-test")
+    td := os.tempDir()
+    tmpDir := os.joinPath(td, "sibe-darwin-syscalls-test")
     _ := os.removeDirAll(tmpDir)
     assert(os.makeDirAll(tmpDir), "makeDirAll temp dir")
     f1 := os.joinPath(tmpDir, "a.txt")

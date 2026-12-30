@@ -269,7 +269,7 @@ func test_map_10k_set_remove_cycles_no_hang() {
     let i: i32 = 0
     while i < 10000 {
         k := format("tomb_{}", i)
-        m.set(k, i)
+        m.set(k.copy(), i)
         _ := m.remove(k)
         i = i + 1
     }

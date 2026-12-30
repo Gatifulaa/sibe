@@ -1,0 +1,269 @@
+import {
+    std/bytes
+    std/json
+    std/mem
+    frontend/parser
+    sema/sema
+}
+
+func checkSource(a: *mem.Arena, src: string, name: string) *sema.Analyzer {
+    prog := parser.parseProgram(a, src, name)
+    assertEq(prog.errors.len(), usize(0))
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    an
+}
+
+func assertOk(a: *mem.Arena, src: string, name: string) {
+    an := checkSource(a, src, name)
+    if an.errors.len() != 0 {
+        panic("expected 0 errors in {}, got: {}", name, __ptr_to_str(an.errors.get(0)))
+    }
+}
+
+func stripAnsi(s: string) string {
+    let n: usize = bytes.strLen(s)
+    let p: *u8 = __str_to_ptr(s)
+    let out: bytes.Bytes = bytes.withCap(n + 4)
+    let i: usize = 0
+    while i < n {
+        if p[i] == 27 && i + 1 < n && p[i + 1] == '[' {
+            i = i + 2
+            while i < n && p[i] != 'm' { i = i + 1 }
+            if i < n { i = i + 1 }
+            continue
+        }
+        out.push(p[i])
+        i = i + 1
+    }
+    out.toString()
+}
+
+func extractErrLineAndTry(rawMsg: string, outLine: *usize, outTry: *string) bool {
+    diagMsg := stripAnsi(rawMsg)
+    let n: usize = bytes.strLen(diagMsg)
+    let p: *u8 = __str_to_ptr(diagMsg)
+    // Find "  > <file>:<line>:<col>"
+    let lineNo: usize = 0
+    let i: usize = 0
+    while i + 3 < n {
+        if p[i] == ' ' && p[i + 1] == '>' && p[i + 2] == ' ' {
+            let j: usize = i + 3
+            let endL: usize = j
+            while endL < n && p[endL] != '\n' && p[endL] != '\r' {
+                endL = endL + 1
+            }
+            // Scan backwards for ":<line>:<col>"
+            let lastColon: isize = -1
+            let prevColon: isize = -1
+            let k: usize = endL
+            while k > j {
+                k = k - 1
+                if p[k] == ':' {
+                    if lastColon < 0 { lastColon = isize(k) }
+                    else {
+                        prevColon = isize(k)
+                        break
+                    }
+                }
+            }
+            if prevColon >= 0 && lastColon > prevColon {
+                let d: usize = usize(prevColon) + 1
+                let val: usize = 0
+                while d < usize(lastColon) {
+                    let ch: u8 = p[d]
+                    if ch >= '0' && ch <= '9' {
+                        val = val * 10 + usize(ch - '0')
+                    }
+                    d = d + 1
+                }
+                lineNo = val
+            }
+            break
+        }
+        i = i + 1
+    }
+    // Find "\n  try: "
+    let tryIdx: isize = bytes.strIndexOfFrom(diagMsg, "  try: ", 0)
+    if tryIdx < 0 || lineNo == 0 {
+        return false
+    }
+    let ts: usize = usize(tryIdx) + 7
+    let te: usize = ts
+    while te < n && p[te] != '\n' && p[te] != '\r' {
+        te = te + 1
+    }
+    *outLine = lineNo
+    *outTry = bytes.strSlice(diagMsg, ts, te)
+    true
+}
+
+func replaceLine(src: string, targetLine: usize, repl: string) string {
+    let out: bytes.Bytes = bytes.withCap(bytes.strLen(src) + bytes.strLen(repl) + 8)
+    let n: usize = bytes.strLen(src)
+    let p: *u8 = __str_to_ptr(src)
+    let curLine: usize = 1
+    let pos: usize = 0
+    while pos < n {
+        let le: usize = pos
+        while le < n && p[le] != '\n' {
+            le = le + 1
+        }
+        if curLine == targetLine {
+            out.appendStr(repl)
+        } else {
+            let chunk: string = bytes.strSlice(src, pos, le)
+            out.appendStr(chunk)
+        }
+        if le < n {
+            out.push('\n')
+            pos = le + 1
+        } else {
+            break
+        }
+        curLine = curLine + 1
+    }
+    out.toString()
+}
+
+func assertErrAndVerifyTry(a: *mem.Arena, src: string, name: string, code: string, requireTry: bool) {
+    an := checkSource(a, src, name)
+    if an.errors.len() == 0 {
+        panic("expected {} in {}, got 0 errors", code, name)
+    }
+    msg := __ptr_to_str(an.errors.get(0))
+    if !bytes.strContains(msg, code) {
+        panic("expected {} in {}, got: {}", code, name, msg)
+    }
+    let errLine: usize = 0
+    let tryCode: string = ""
+    hasTry := extractErrLineAndTry(msg, &errLine, &tryCode)
+    if requireTry && !hasTry {
+        panic("expected compilable try: line for {} in {}, got: {}", code, name, msg)
+    }
+    if hasTry {
+        patched := replaceLine(src, errLine, tryCode)
+        anPatched := checkSource(a, patched, bytes.strConcat("patched_", name))
+        if anPatched.errors.len() != 0 {
+            panic("try: suggestion failed to compile for {} ({}):\nTRY: {}\nPATCHED:\n{}\nERR: {}", name, code, tryCode, patched, __ptr_to_str(anPatched.errors.get(0)))
+        }
+    }
+}
+
+@test
+func test_string_borrow_valid_cases() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // 1. b := a borrows without moving a
+    assertOk(a, "func main() {\n    let s: string = format(\"hello {}\", 1)\n    b := s\n    println(s)\n    println(b)\n}\n", "borrow_basic.sib")
+
+    // 2. Returning borrowed param as caller borrow (local, static literal, transitive, temp)
+    assertOk(a, "func pick(c: bool, x: string, y: string) string {\n    if c { return x }\n    return y\n}\nfunc outer(c: bool, x: string, y: string) string {\n    return pick(c, x, y)\n}\nfunc main() {\n    a := format(\"a\")\n    b := format(\"b\")\n    r1 := pick(true, a, b)\n    r2 := pick(false, \"lit\", b)\n    r3 := outer(true, a, b)\n    println(r1)\n    println(r2)\n    println(r3)\n    println(pick(true, format(\"tmp\"), \"lit\"))\n}\n", "caller_borrow.sib")
+
+    // 3. s:: string takes ownership
+    assertOk(a, "func consume(s:: string) string { return s }\nfunc main() {\n    x := format(\"owned\")\n    y := consume(x)\n    println(y)\n}\n", "owned_param.sib")
+
+    // 4. Inner-scope owned string moves cleanly into outer binding
+    assertOk(a, "func main() {\n    let out: string = \"\"\n    if true {\n        tmp := format(\"inner\")\n        out = tmp\n    }\n    println(out)\n}\n", "inner_owned_move.sib")
+
+    // 5. Optional-pointer unwrap propagates param borrow safely
+    assertOk(a, "struct Node { pub name: string }\nfunc getName(nOpt: ?*Node) string {\n    if nOpt == null { return \"\" }\n    let n: *Node = nOpt\n    return n.name\n}\n", "opt_ptr_unwrap_borrow.sib")
+
+    // 6. Real std/json getStr borrow propagation
+    jp := json.parse("{\"k\":\"v\"}")
+    assert(jp.ok, "json parse ok")
+    vOpt := jp.value.getStr("k")
+    assert(vOpt != null && vOpt == "v", "json getStr ok")
+
+    a.destroy()
+}
+
+@test
+func test_string_borrow_e0624_and_try_compile() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // Struct literal
+    assertErrAndVerifyTry(a, "struct H { pub s: string }\nfunc f(b: string) H {\n    return H { s: b }\n}\n", "e0624_struct_lit.sib", "E0624", true)
+
+    // Field assignment
+    assertErrAndVerifyTry(a, "struct H { pub s: string }\nfunc f(h: *H, b: string) {\n    h.s = b\n}\n", "e0624_field_assign.sib", "E0624", true)
+
+    // List<string>.push
+    assertErrAndVerifyTry(a, "func f(b: string) {\n    let xs: List<string> = []\n    xs.push(b)\n}\n", "e0624_list_push.sib", "E0624", true)
+
+    // Map<string>.set (key and value)
+    assertErrAndVerifyTry(a, "func f(k: string) {\n    let m: Map<string> = []\n    m.set(k, \"val\")\n}\n", "e0624_map_key.sib", "E0624", true)
+    assertErrAndVerifyTry(a, "func f(v: string) {\n    let m: Map<string> = []\n    m.set(\"key\", v)\n}\n", "e0624_map_val.sib", "E0624", true)
+
+    // Array literal
+    assertErrAndVerifyTry(a, "func f(b: string) {\n    let arr: [string; 1] = [b]\n    _ := arr[0]\n}\n", "e0624_array_lit.sib", "E0624", true)
+
+    // Enum payload
+    assertErrAndVerifyTry(a, "enum E { Msg { text: string } }\nfunc f(b: string) E {\n    return E.Msg { text: b }\n}\n", "e0624_enum_payload.sib", "E0624", true)
+
+    // Global variable
+    assertErrAndVerifyTry(a, "func make() string { return format(\"x\") }\nlet g: string = \"\"\nfunc init(b: string) {\n    g = b\n}\n", "e0624_global.sib", "E0624", true)
+
+    // Closure capture (note: suggests binding copy before closure)
+    assertErrAndVerifyTry(a, "func f(b: string) {\n    fn := func() i32 {\n        println(b)\n        return 0\n    }\n    _ := fn()\n}\n", "e0624_closure.sib", "E0624", false)
+
+    // error(code, msg)
+    assertErrAndVerifyTry(a, "func f(b: string) !i32 {\n    return error(1, b)\n}\n", "e0624_error_msg.sib", "E0624", true)
+
+    // box(b)
+    assertErrAndVerifyTry(a, "func f(b: string) *string {\n    return box(b)\n}\n", "e0624_box.sib", "E0624", true)
+
+    // s:: string owned parameter
+    assertErrAndVerifyTry(a, "func take(s:: string) {}\nfunc f(b: string) {\n    take(b)\n}\n", "e0624_owned_param.sib", "E0624", true)
+
+    a.destroy()
+}
+
+@test
+func test_string_borrow_e0620_e0602_e0622_e0605() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // E0620: reuse after s:: string
+    assertErrAndVerifyTry(a, "func take(s:: string) {}\nfunc main() {\n    x := format(\"hi\")\n    take(x)\n    println(x)\n}\n", "e0620_after_owned.sib", "E0620", false)
+
+    // E0620: reuse after List<string>.push
+    assertErrAndVerifyTry(a, "func main() {\n    let xs: List<string> = []\n    x := format(\"hi\")\n    xs.push(x)\n    println(x)\n}\n", "e0620_after_push.sib", "E0620", false)
+
+    // E0602: move outer var inside loop
+    assertErrAndVerifyTry(a, "func take(s:: string) {}\nfunc main() {\n    x := format(\"hi\")\n    let i: i32 = 0\n    while i < 2 {\n        take(x)\n        i = i + 1\n    }\n}\n", "e0602_loop_move.sib", "E0602", false)
+
+    // E0602: move a while b := a is active
+    assertErrAndVerifyTry(a, "func take(s:: string) {}\nfunc main() {\n    a := format(\"hi\")\n    b := a\n    take(a)\n    println(b)\n}\n", "e0602_move_borrowed.sib", "E0602", false)
+
+    // E0602: move a while r := pick(a, ...) is active
+    assertErrAndVerifyTry(a, "func pick(c: bool, x: string, y: string) string {\n    if c { return x }\n    return y\n}\nfunc take(s:: string) {}\nfunc main() {\n    a := format(\"hi\")\n    r := pick(true, a, \"lit\")\n    take(a)\n    println(r)\n}\n", "e0602_move_pick_borrowed.sib", "E0602", false)
+
+    // E0622: mutate a while borrowed
+    assertErrAndVerifyTry(a, "func main() {\n    let a: string = format(\"hi\")\n    b := a\n    a = format(\"bye\")\n    println(b)\n}\n", "e0622_mutate_borrowed.sib", "E0622", false)
+
+    // E0622: mutate container while __ptr_len_to_str view is active
+    assertErrAndVerifyTry(a, "struct Buf { pub p: *u8, pub n: usize }\nimpl Buf {\n    func dataPtr(self: *Buf) *u8 { self.p }\n    func len(self: *Buf) usize { self.n }\n    func push(self: *Buf, v: u8) {}\n}\nfunc main() {\n    b := Buf { p: null as *u8, n: 0 }\n    v := __ptr_len_to_str(b.dataPtr(), b.len())\n    b.push(1)\n    println(v)\n}\n", "e0622_mutate_view.sib", "E0622", false)
+
+    // E0605: return borrow of local
+    assertErrAndVerifyTry(a, "func bad() string {\n    local := format(\"hi\")\n    b := local\n    return b\n}\n", "e0605_ret_local.sib", "E0605", true)
+
+    // E0605: return pick(local, ...)
+    assertErrAndVerifyTry(a, "func pick(c: bool, x: string, y: string) string {\n    if c { return x }\n    return y\n}\nfunc bad(c: bool) string {\n    local := format(\"hi\")\n    return pick(c, local, \"lit\")\n}\n", "e0605_ret_pick_local.sib", "E0605", true)
+
+    // E0605: bind r := pick(format("tmp"), ...)
+    assertErrAndVerifyTry(a, "func pick(c: bool, x: string, y: string) string {\n    if c { return x }\n    return y\n}\nfunc main() {\n    r := pick(true, format(\"tmp\"), \"lit\")\n    println(r)\n}\n", "e0605_bind_temp.sib", "E0605", true)
+
+    // E0605: assign inner-scope borrow to outer var
+    assertErrAndVerifyTry(a, "func main() {\n    let out: string = \"\"\n    if true {\n        inner := format(\"x\")\n        b := inner\n        out = b\n    }\n    println(out)\n}\n", "e0605_inner_borrow.sib", "E0605", true)
+
+    // E0605: return __ptr_len_to_str(localBuf.dataPtr(), localBuf.len())
+    assertErrAndVerifyTry(a, "struct Buf { pub p: *u8, pub n: usize }\nimpl Buf {\n    func dataPtr(self: *Buf) *u8 { self.p }\n    func len(self: *Buf) usize { self.n }\n}\nfunc bad() string {\n    localBuf := Buf { p: null as *u8, n: 0 }\n    return __ptr_len_to_str(localBuf.dataPtr(), localBuf.len())\n}\n", "e0605_ret_ptr_len_local.sib", "E0605", true)
+
+    // E0605: return localJson.get(k).asStr()
+    assertErrAndVerifyTry(a, "struct Node { pub s: string }\nimpl Node {\n    func get(self: *Node, k: string) ?*Node { self }\n    func asStr(self: *Node) string { self.s }\n}\nfunc bad(k: string) string {\n    localNode := Node { s: format(\"x\") }\n    child := localNode.get(k)\n    if child == null { return \"\" }\n    return child.asStr()\n}\n", "e0605_ret_local_node_str.sib", "E0605", true)
+
+    a.destroy()
+}
