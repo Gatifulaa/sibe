@@ -161,7 +161,7 @@ func lookupKeyword(s: string) i32 {
 
 impl LexResult {
     func pushLexError(res: *LexResult, a: *mem.Arena, filename: string, line: usize, col: usize, msg:: string) {
-        e := arena_list.arenaAllocZeroed(a, sizeof(LexError)) as *LexError
+        unsafe e := arena_list.arenaAllocZeroed(a, sizeof(LexError)) as *LexError
         e.filename = arena_list.arenaDupStr(a, filename)
         e.line = line
         e.col = col
@@ -170,7 +170,7 @@ impl LexResult {
     }
 
     func pushStringToken(res: *LexResult, a: *mem.Arena, lex:: string, rawPtr: *u8, rawLen: usize, start: usize, end: usize, line: usize, col: usize, doc:: string) {
-        t := arena_list.arenaAllocZeroed(a, sizeof(Token)) as *Token
+        unsafe t := arena_list.arenaAllocZeroed(a, sizeof(Token)) as *Token
         t.kind = TOK_STRING
         t.lexeme = lex
         t.strBytes = rawPtr
@@ -184,7 +184,7 @@ impl LexResult {
     }
 
     func pushToken(res: *LexResult, a: *mem.Arena, kind: i32, lex:: string, start: usize, end: usize, line: usize, col: usize, doc:: string) {
-        t := arena_list.arenaAllocZeroed(a, sizeof(Token)) as *Token
+        unsafe t := arena_list.arenaAllocZeroed(a, sizeof(Token)) as *Token
         t.kind = kind
         t.lexeme = lex
         t.start = start
@@ -233,7 +233,7 @@ pub {
         let initErrs: List<*LexError> = []
         let res: LexResult = LexResult{tokens: initToks, errors: initErrs}
         slen := __str_len(src)
-        sp := __str_to_ptr(src)
+        unsafe sp := __str_to_ptr(src)
         docBuf := arena_list.newArenaBuf(a, 128)
 
         let pos: usize = 0
@@ -245,7 +245,9 @@ pub {
             let skipped: bool = true
             while skipped && pos < slen {
                 skipped = false
-                ch := sp[pos]
+                unsafe ch := sp[pos]
+                let nxtC: u8 = 0
+                if pos + 1 < slen { unsafe nxtC = sp[pos + 1] }
                 if ch == ' ' || ch == '\t' || ch == '\r' {
                     pos = pos + 1
                     skipped = true
@@ -254,44 +256,55 @@ pub {
                     line = line + 1
                     lineStart = pos
                     skipped = true
-                } else if ch == '/' && pos + 1 < slen && sp[pos + 1] == '/' {
-                    let isDoc: bool = pos + 2 < slen && sp[pos + 2] == '/'
+                } else if ch == '/' && nxtC == '/' {
+                    let isDoc: bool = false
+                    if pos + 2 < slen {
+                        unsafe { isDoc = sp[pos + 2] == '/' }
+                    }
                     pos = pos + 2
                     if isDoc {
                         pos = pos + 1
-                        if pos < slen && sp[pos] == ' ' {
-                            pos = pos + 1
+                        if pos < slen {
+                            unsafe {
+                                if sp[pos] == ' ' { pos = pos + 1 }
+                            }
                         }
                     }
                     cStart := pos
-                    while pos < slen && sp[pos] != '\n' && sp[pos] != '\r' {
+                    while pos < slen {
+                        unsafe cc := sp[pos]
+                        if cc == '\n' || cc == '\r' { break }
                         pos = pos + 1
                     }
                     if isDoc {
                         if docBuf.len() > 0 { docBuf.push('\n') }
                         if pos > cStart {
-                            docBuf.appendRaw(__ptr_add(sp, cStart), pos - cStart)
+                            unsafe docBuf.appendRaw(__ptr_add(sp, cStart), pos - cStart)
                         }
                     }
                     skipped = true
-                } else if ch == '/' && pos + 1 < slen && sp[pos + 1] == '*' {
+                } else if ch == '/' && nxtC == '*' {
                     docBuf.clear()
                     bLine := line
                     bCol := (pos - lineStart) + 1
                     pos = pos + 2
                     let closed: bool = false
                     while pos < slen {
-                        cch := sp[pos]
+                        unsafe cch := sp[pos]
                         if cch == '\n' {
                             line = line + 1
                             lineStart = pos + 1
                             pos = pos + 1
                             continue
                         }
-                        if cch == '*' && pos + 1 < slen && sp[pos + 1] == '/' {
-                            pos = pos + 2
-                            closed = true
-                            break
+                        if cch == '*' && pos + 1 < slen {
+                            unsafe {
+                                if sp[pos + 1] == '/' {
+                                    pos = pos + 2
+                                    closed = true
+                                    break
+                                }
+                            }
                         }
                         pos = pos + 1
                     }
@@ -308,7 +321,7 @@ pub {
 
             start := pos
             col := (pos - lineStart) + 1
-            ch := sp[pos]
+            unsafe ch := sp[pos]
             let curDoc: string = ""
             if docBuf.len() > 0 {
                 docRaw := docBuf.toString()
@@ -319,7 +332,9 @@ pub {
             // Identifiers & keywords
             if isIdentStart(ch) {
                 pos = pos + 1
-                while pos < slen && isIdentCont(sp[pos]) {
+                while pos < slen {
+                    unsafe ic := sp[pos]
+                    if !isIdentCont(ic) { break }
                     pos = pos + 1
                 }
                 lex := arena_list.arenaSlicePtr(a, sp, slen, start, pos)
@@ -331,10 +346,12 @@ pub {
             if ch >= '0' && ch <= '9' {
                 let kind: i32 = TOK_INT
                 if ch == '0' && pos + 1 < slen {
-                    nxt := sp[pos + 1]
+                    unsafe nxt := sp[pos + 1]
                     if nxt == 'x' || nxt == 'X' {
                         pos = pos + 2
-                        while pos < slen && (isHexChar(sp[pos]) >= 0 || sp[pos] == '_') {
+                        while pos < slen {
+                            unsafe hc := sp[pos]
+                            if isHexChar(hc) < 0 && hc != '_' { break }
                             pos = pos + 1
                         }
                         lex := arena_list.arenaSlicePtr(a, sp, slen, start, pos)
@@ -342,7 +359,9 @@ pub {
                         continue
                     } else if nxt == 'b' || nxt == 'B' {
                         pos = pos + 2
-                        while pos < slen && isBinChar(sp[pos]) {
+                        while pos < slen {
+                            unsafe bc := sp[pos]
+                            if !isBinChar(bc) { break }
                             pos = pos + 1
                         }
                         lex := arena_list.arenaSlicePtr(a, sp, slen, start, pos)
@@ -350,7 +369,9 @@ pub {
                         continue
                     } else if nxt == 'o' || nxt == 'O' {
                         pos = pos + 2
-                        while pos < slen && isOctChar(sp[pos]) {
+                        while pos < slen {
+                            unsafe oc := sp[pos]
+                            if !isOctChar(oc) { break }
                             pos = pos + 1
                         }
                         lex := arena_list.arenaSlicePtr(a, sp, slen, start, pos)
@@ -358,14 +379,26 @@ pub {
                         continue
                     }
                 }
-                while pos < slen && ((sp[pos] >= '0' && sp[pos] <= '9') || sp[pos] == '_') {
+                while pos < slen {
+                    unsafe dc := sp[pos]
+                    if !((dc >= '0' && dc <= '9') || dc == '_') { break }
                     pos = pos + 1
                 }
                 // Check float dot: only when '.' is followed by digit (not '..')
-                if pos + 1 < slen && sp[pos] == '.' && sp[pos + 1] >= '0' && sp[pos + 1] <= '9' {
+                let isFloatDot: bool = false
+                if pos + 1 < slen {
+                    unsafe {
+                        if sp[pos] == '.' && sp[pos + 1] >= '0' && sp[pos + 1] <= '9' {
+                            isFloatDot = true
+                        }
+                    }
+                }
+                if isFloatDot {
                     kind = TOK_FLOAT
                     pos = pos + 1
-                    while pos < slen && ((sp[pos] >= '0' && sp[pos] <= '9') || sp[pos] == '_') {
+                    while pos < slen {
+                        unsafe dc := sp[pos]
+                        if !((dc >= '0' && dc <= '9') || dc == '_') { break }
                         pos = pos + 1
                     }
                 }
@@ -380,7 +413,7 @@ pub {
                 sbuf := arena_list.newArenaBuf(a, 64)
                 let closed: bool = false
                 while pos < slen {
-                    sc := sp[pos]
+                    unsafe sc := sp[pos]
                     if sc == '\n' || sc == '\r' {
                         break
                     }
@@ -392,7 +425,7 @@ pub {
                     if sc == '\\' {
                         pos = pos + 1
                         if pos >= slen { break }
-                        esc := sp[pos]
+                        unsafe esc := sp[pos]
                         if esc == 'n' { sbuf.push('\n') }
                         else if esc == 't' { sbuf.push('\t') }
                         else if esc == 'r' { sbuf.push('\r') }
@@ -402,8 +435,8 @@ pub {
                         else if esc == '0' { sbuf.push('\0') }
                         else if esc == 'x' {
                             if pos + 2 < slen {
-                                h1 := isHexChar(sp[pos + 1])
-                                h2 := isHexChar(sp[pos + 2])
+                                unsafe h1 := isHexChar(sp[pos + 1])
+                                unsafe h2 := isHexChar(sp[pos + 2])
                                 if h1 >= 0 && h2 >= 0 {
                                     sbuf.push(u8(h1 * 16 + h2))
                                     pos = pos + 2
@@ -430,9 +463,9 @@ pub {
                 let rawCopy: *u8 = if rawCopyOpt != null : rawCopyOpt ? sbuf.dataPtr()
                 if rawCopyOpt != null {
                     if rawLen > 0 {
-                        __memcpy(rawCopy, sbuf.dataPtr(), rawLen)
+                        unsafe __memcpy(rawCopy, sbuf.dataPtr(), rawLen)
                     }
-                    rawCopy[rawLen] = 0
+                    unsafe rawCopy[rawLen] = 0
                 }
                 res.pushStringToken(a, sbuf.toString(), rawCopy, rawLen, start, pos, line, col, curDoc)
                 continue
@@ -443,10 +476,12 @@ pub {
                 pos = pos + 1
                 let cbuf: *mem.ArenaBuf = arena_list.newArenaBuf(a, 8)
                 let closed: bool = false
-                if pos < slen && sp[pos] == '\\' {
+                let curCh: u8 = 0
+                if pos < slen { unsafe curCh = sp[pos] }
+                if pos < slen && curCh == '\\' {
                     pos = pos + 1
                     if pos < slen {
-                        esc := sp[pos]
+                        unsafe esc := sp[pos]
                         if esc == 'n' { cbuf.push('\n') }
                         else if esc == 't' { cbuf.push('\t') }
                         else if esc == 'r' { cbuf.push('\r') }
@@ -455,8 +490,8 @@ pub {
                         else if esc == '"' { cbuf.push('"') }
                         else if esc == '0' { cbuf.push('\0') }
                         else if esc == 'x' && pos + 2 < slen {
-                            h1 := isHexChar(sp[pos + 1])
-                            h2 := isHexChar(sp[pos + 2])
+                            unsafe h1 := isHexChar(sp[pos + 1])
+                            unsafe h2 := isHexChar(sp[pos + 2])
                             if h1 >= 0 && h2 >= 0 {
                                 cbuf.push(u8(h1 * 16 + h2))
                                 pos = pos + 2
@@ -464,13 +499,17 @@ pub {
                         }
                         pos = pos + 1
                     }
-                } else if pos < slen && sp[pos] != '\'' && sp[pos] != '\n' {
-                    cbuf.push(sp[pos])
+                } else if pos < slen && curCh != '\'' && curCh != '\n' {
+                    cbuf.push(curCh)
                     pos = pos + 1
                 }
-                if pos < slen && sp[pos] == '\'' {
-                    pos = pos + 1
-                    closed = true
+                if pos < slen {
+                    unsafe {
+                        if sp[pos] == '\'' {
+                            pos = pos + 1
+                            closed = true
+                        }
+                    }
                 }
                 if !closed {
                     res.pushLexError(a, filename, line, col, "unterminated or invalid character literal")
@@ -480,13 +519,16 @@ pub {
             }
 
             // Two/three-char and single-char operators
-            nxt := if pos + 1 < slen : sp[pos + 1] ? u8(0)
+            let nxt: u8 = 0
+            if pos + 1 < slen { unsafe nxt = sp[pos + 1] }
             if ch == ':' {
                 if nxt == ':' {
                     pos = pos + 2
                     res.pushToken(a, TOK_COLONCOLON, "::", start, pos, line, col, curDoc)
                 } else if nxt == '=' {
-                    if pos + 2 < slen && sp[pos + 2] == '=' {
+                    let isConstAssign: bool = false
+                    if pos + 2 < slen { unsafe { isConstAssign = sp[pos + 2] == '=' } }
+                    if isConstAssign {
                         pos = pos + 3
                         res.pushToken(a, TOK_CONST_ASSIGN, ":==", start, pos, line, col, curDoc)
                     } else {
@@ -701,7 +743,7 @@ func test_lexer_tokens_and_comments() {
     assertEq(t2.kind, TOK_EXTERN)
     assertEq(t3.kind, TOK_STRING)
     assertEq(t4.kind, TOK_FUNC)
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -710,5 +752,5 @@ func test_lexer_unterminated_block_comment() {
     let a: *mem.Arena = &raw
     res := tokenize(a, "let x := 1 /* never closed", "bad.sib")
     assert(res.errors.len() > 0, "expected error for unterminated block comment")
-    a.destroy()
+    unsafe a.destroy()
 }

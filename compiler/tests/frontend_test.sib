@@ -19,7 +19,7 @@ func test_frontend_comments_and_ternary_parse() {
     assertEq(prog.funcs.len(), usize(1))
     fn := prog.funcs.get(0)
     assertEq(fn.name, "pick")
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -38,7 +38,7 @@ func test_frontend_diag_snippet_formatting() {
     assert(bytes.strContains(ctx, "^^^"), "primary caret underline missing")
     assert(bytes.strContains(ctx, "~~~"), "secondary context tilde underline missing")
     assert(bytes.strContains(ctx, "consume(buf.copy())"), "try suggestion missing")
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -55,7 +55,7 @@ func test_inline_if_elseif_else_and_nested() {
 
     badNoElse := parser.parseProgram(a, "func bad2(a: bool) i32 { x := if a : 10\n x }\n", "no_else.sib")
     assert(badNoElse.errors.len() > usize(0), "expected missing ? else branch to be rejected")
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -98,7 +98,7 @@ func test_diag_1_50_1000_errors_no_quadratic_hang() {
     }
     assert(time.nowMs() - t1000 < 2000, "1000 errs must finish in < 2000ms")
 
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -129,5 +129,5 @@ func test_diag_multispan_exact_alignment_tabs_and_utf8() {
     fullTry := diag.replaceSpanInLine(a, src3, 2, 12, 7, "[*i32; 2]")
     assertEq(fullTry, "let x: [*i32; 2] = [null, null]")
 
-    a.destroy()
+    unsafe a.destroy()
 }

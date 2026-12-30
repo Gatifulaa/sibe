@@ -28,7 +28,7 @@ pub {
     }
 
     func createArena(chunkCap: usize) Arena {
-        h := __arena_create(chunkCap)
+        unsafe h := __arena_create(chunkCap)
         Arena{handle: h}
     }
 
@@ -62,7 +62,8 @@ pub impl Arena {
         if a.handle == null || size > maxArenaBytes() {
             return null
         }
-        __arena_alloc(a.handle, size)
+        unsafe p := __arena_alloc(a.handle, size)
+        p
     }
 
     func allocZeroed(a: *Arena, size: usize) ?*u8 {
@@ -73,7 +74,7 @@ pub impl Arena {
         let ptr: *u8 = p
         let i: usize = 0
         while i < size {
-            ptr[i] = 0
+            unsafe ptr[i] = 0
             i = i + 1
         }
         ptr
@@ -93,10 +94,12 @@ pub impl Arena {
             return null
         }
         if size > 0 {
-            if __ptr_to_usize(src) == 0 {
-                return null
+            unsafe {
+                if __ptr_to_usize(src) == 0 {
+                    return null
+                }
+                __memcpy(p, src, size)
             }
-            __memcpy(p, src, size)
         }
         p
     }
@@ -112,19 +115,21 @@ pub impl Arena {
             return null
         }
         if slen > 0 {
-            __memcpy(p, __str_to_ptr(s), slen)
+            unsafe __memcpy(p, __str_to_ptr(s), slen)
         }
-        p[slen] = '\0'
-        __ptr_len_to_str(p, slen)
+        unsafe {
+            p[slen] = '\0'
+            return __ptr_len_to_str(p, slen)
+        }
     }
 
-    func reset(a: *Arena) {
+    unsafe func reset(a: *Arena) {
         if a.handle != null {
             __arena_reset(a.handle)
         }
     }
 
-    func destroy(a: *Arena) {
+    unsafe func destroy(a: *Arena) {
         if a.handle != null {
             __arena_destroy(a.handle)
             a.handle = null
@@ -153,7 +158,8 @@ pub impl ArenaBuf {
         if b.len == 0 {
             return -1
         }
-        i32(b.data[b.len - 1])
+        unsafe v := i32(b.data[b.len - 1])
+        v
     }
 
     func pop(b: *ArenaBuf) {
@@ -178,7 +184,7 @@ pub impl ArenaBuf {
         }
         nr := allocBufRaw(b.arena, nc)
         if b.len > 0 {
-            __memcpy(nr, b.data, b.len)
+            unsafe __memcpy(nr, b.data, b.len)
         }
         b.data = nr
         b.cap = nc
@@ -188,7 +194,7 @@ pub impl ArenaBuf {
         limit := maxArenaBufBytes()
         if b.len >= limit : panic("mem.ArenaBuf.push: length overflow")
         b.ensure(b.len + 1)
-        b.data[b.len] = ch
+        unsafe b.data[b.len] = ch
         b.len = b.len + 1
     }
 
@@ -199,13 +205,13 @@ pub impl ArenaBuf {
         limit := maxArenaBufBytes()
         if n > limit || b.len > limit - n : panic("mem.ArenaBuf.appendRaw: length overflow")
         b.ensure(b.len + n)
-        __memcpy(__ptr_add(b.data, b.len), src, n)
+        unsafe __memcpy(__ptr_add(b.data, b.len), src, n)
         b.len = b.len + n
     }
 
     func appendStr(b: *ArenaBuf, s: string) {
         n := __str_len(s)
-        b.appendRaw(__str_to_ptr(s), n)
+        unsafe b.appendRaw(__str_to_ptr(s), n)
     }
 
     func appendLine(b: *ArenaBuf, s: string) {
@@ -220,7 +226,7 @@ pub impl ArenaBuf {
         if e0 <= s0 {
             return
         }
-        b.appendRaw(__ptr_add(__str_to_ptr(s), s0), e0 - s0)
+        unsafe b.appendRaw(__ptr_add(__str_to_ptr(s), s0), e0 - s0)
     }
 
     func appendBuf(b: *ArenaBuf, other: *ArenaBuf) {
@@ -268,9 +274,11 @@ pub impl ArenaBuf {
         if b.len >= limit : panic("mem.ArenaBuf.toString: length overflow")
         out := allocBufRaw(b.arena, b.len + 1)
         if b.len > 0 {
-            __memcpy(out, b.data, b.len)
+            unsafe __memcpy(out, b.data, b.len)
         }
-        out[b.len] = '\0'
-        __ptr_len_to_str(out, b.len)
+        unsafe {
+            out[b.len] = '\0'
+            return __ptr_len_to_str(out, b.len)
+        }
     }
 }

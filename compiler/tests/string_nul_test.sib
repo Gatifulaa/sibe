@@ -89,7 +89,7 @@ func test_nul_list_join_u8list_and_mem() {
     ab.appendStr("p\0q")
     let abs: string = ab.toString()
     assert(abs.len() == 3 && abs.byteAt(1) == 0 && abs.byteAt(2) == 'q', "ArenaBuf.toString lost NUL")
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -118,10 +118,10 @@ func test_ptr_len_to_str_aliasing_vs_bytes_to_string() {
     b.push('h')
     b.push('i')
     let copied: string = b.toString()
-    let view: string = __ptr_len_to_str(b.dataPtr(), b.len())
+    unsafe let view: string = __ptr_len_to_str(b.dataPtr(), b.len())
     // Mutating the underlying buffer in-place changes the raw __ptr_len_to_str view,
     // while Bytes.toString() stays independent because it allocated a fresh copy.
-    b.dataPtr()[0] = 'X'
+    unsafe b.dataPtr()[0] = 'X'
     assert(copied.byteAt(0) == 'h', "Bytes.toString() must remain independent after buffer mutation")
     assert(view.byteAt(0) == 'X', "__ptr_len_to_str aliases the passed buffer without copying")
 }

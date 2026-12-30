@@ -1,0 +1,136 @@
+import {
+    std/bytes
+    std/io
+    std/mem
+    std/os
+    driver/driver
+    frontend/ast
+    frontend/parser
+    sema/sema
+}
+
+func assertE0625(a: *mem.Arena, src: string, name: string) {
+    prog := parser.parseProgram(a, src, name)
+    if prog.errors.len() != 0 {
+        unsafe pe := prog.errors.get(0) as *ast.ParseError
+        panic("parse error in {}: {}", name, pe.msg)
+    }
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    if an.errors.len() == 0 {
+        panic("expected E0625 in {}, got 0 errors", name)
+    }
+    unsafe msg := __ptr_to_str(an.errors.get(0))
+    if !bytes.strContains(msg, "E0625") {
+        panic("expected E0625 in {}, got: {}", name, msg)
+    }
+}
+
+func assertOk(a: *mem.Arena, src: string, name: string) {
+    prog := parser.parseProgram(a, src, name)
+    if prog.errors.len() != 0 {
+        unsafe pe := prog.errors.get(0) as *ast.ParseError
+        panic("parse error in {}: {}", name, pe.msg)
+    }
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    if an.errors.len() != 0 {
+        unsafe msg := __ptr_to_str(an.errors.get(0))
+        panic("expected 0 errors in {}, got: {}", name, msg)
+    }
+}
+
+@test
+func test_unsafe_strict_intrinsics_and_extern() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // Raw memory intrinsics must fail with E0625 outside unsafe
+    assertE0625(a, "func main() { p := __alloc(8) }", "intrinsic_alloc.sib")
+    assertE0625(a, "func main() { s := \"hi\"\n    p := __str_to_ptr(s) }", "intrinsic_str_to_ptr.sib")
+    assertE0625(a, "func main() { p := __usize_to_ptr(4096) }", "intrinsic_usize_to_ptr.sib")
+    assertE0625(a, "func main() { unsafe p := __alloc(8)\n    s := __ptr_to_str(p) }", "intrinsic_ptr_to_str.sib")
+    assertE0625(a, "func main() { unsafe p := __alloc(8)\n    s := __ptr_len_to_str(p, 4) }", "intrinsic_ptr_len_to_str.sib")
+    assertE0625(a, "func main() { unsafe p := __alloc(8)\n    q := __ptr_add(p, 1) }", "intrinsic_ptr_add.sib")
+    assertE0625(a, "func main() { unsafe d := __alloc(8)\n    unsafe s := __alloc(8)\n    __memcpy(d, s, 4) }", "intrinsic_memcpy.sib")
+    assertE0625(a, "func main() { unsafe d := __alloc(8)\n    __memzero(d, 4) }", "intrinsic_memzero.sib")
+
+    // extern "C" calls must fail with E0625 outside unsafe
+    assertE0625(a, "extern \"C\" func c_noop(x: i32) i32\nfunc main() { _ := c_noop(1) }", "extern_c_call.sib")
+
+    unsafe a.destroy()
+}
+
+@test
+func test_unsafe_strict_casts_and_indexing() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // Integer-to-pointer and pointer-type reinterpret casts require unsafe
+    assertE0625(a, "func main() { let p: *u8 = 4096 as *u8 }", "cast_int_to_ptr.sib")
+    assertE0625(a, "func main() { let x: u8 = 0\n    p := &x\n    q := p as *i32 }", "cast_diff_ptr.sib")
+    assertE0625(a, "func main() { s := \"hi\"\n    p := &s as *u8 }", "cast_str_addr_u8.sib")
+    assertE0625(a, "func main() { unsafe p := __alloc(8)\n    q := p as *string }", "cast_ptr_to_str_ptr.sib")
+
+    // Pointer indexing always requires unsafe regardless of origin
+    assertE0625(a, "func main() { let x: u8 = 1\n    p := &x\n    _ := p[0] }", "idx_addr_of.sib")
+    assertE0625(a, "struct H { pub p: *u8 }\nfunc f(h: H) u8 { h.p[0] }", "idx_struct_field.sib")
+    assertE0625(a, "func getPtr(p: *u8) *u8 { p }\nfunc f(p: *u8) u8 { getPtr(p)[0] }", "idx_call_ret.sib")
+    assertE0625(a, "func f(c: bool, a: *u8, b: *u8) u8 { let p: *u8 = if c : a ? b\n    p[0] }", "idx_if_ptr.sib")
+    assertE0625(a, "func f(k: i32, a: *u8, b: *u8) u8 { let p: *u8 = match k { 0 => a, _ => b }\n    p[0] }", "idx_match_ptr.sib")
+
+    // Raw pointer deref, field access, and conversion to safe *T require unsafe
+    assertE0625(a, "func main() { _ := *__alloc(8) }", "deref_raw_alloc.sib")
+    assertE0625(a, "struct Box { pub x: i32 }\nfunc f() i32 { (__usize_to_ptr(4096) as *Box).x }", "field_raw_ptr.sib")
+    assertE0625(a, "func read(p: *u8) u8 { *p }\nfunc main() { _ := read(__alloc(8)) }", "raw_to_safe_arg.sib")
+    assertE0625(a, "func main() { let safe: *u8 = __alloc(8) }", "raw_to_safe_let.sib")
+
+    unsafe a.destroy()
+}
+
+@test
+func test_unsafe_strict_must_pass_boundaries() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // Once converted inside unsafe, *u8 acts as a valid reference for deref and safe calls
+    assertOk(a, "func read(x: *u8) u8 { *x }\nfunc main() {\n    unsafe let p: *u8 = __alloc(8)\n    _ := *p\n    _ := read(p)\n}\n", "safe_ref_after_unsafe.sib")
+
+    // Pointer indexing remains unsafe even on a valid *u8 reference
+    assertE0625(a, "func main() {\n    unsafe let p: *u8 = __alloc(8)\n    _ := p[0]\n}\n", "idx_still_unsafe_on_ref.sib")
+
+    // Safe fixed-array indexing and string.byteAt work without unsafe
+    assertOk(a, "func main() {\n    let arr: [i32; 3] = [1, 2, 3]\n    _ := arr[1]\n    s := \"abc\"\n    _ := s.byteAt(0)\n}\n", "safe_arr_and_byte_at.sib")
+
+    unsafe a.destroy()
+}
+
+@test
+func test_unsafe_strict_arena_stmt_no_leak() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // Single-statement unsafe a.destroy() must NOT leak unsafeDepth to the next statement
+    srcBad := "import std/mem\nfunc main() {\n    let ar: mem.Arena = mem.createScratchArena()\n    unsafe ar.destroy()\n    ar.reset()\n}\n"
+    td := os.tempDir()
+    pBad := os.joinPath(td, "sibe_unsafe_noleak_bad.sib")
+    assert(io.writeFile(pBad, srcBad), "write bad")
+    cfgBad := driver.newBuildConfig(a)
+    cfgBad.inputFile = pBad.copy()
+    cfgBad.quiet = true
+    rBad := driver.loadPackageGraph(a, cfgBad)
+    _ := os.removeFile(pBad)
+    assert(!rBad.ok && bytes.strContains(rBad.err, "semantic analysis failed"), "unsafe ar.destroy() must not leak to ar.reset()")
+
+    srcOk := "import std/mem\nfunc main() {\n    let ar: mem.Arena = mem.createScratchArena()\n    unsafe ar.destroy()\n    unsafe ar.reset()\n}\n"
+    pOk := os.joinPath(td, "sibe_unsafe_noleak_ok.sib")
+    assert(io.writeFile(pOk, srcOk), "write ok")
+    cfgOk := driver.newBuildConfig(a)
+    cfgOk.inputFile = pOk.copy()
+    cfgOk.quiet = true
+    rOk := driver.loadPackageGraph(a, cfgOk)
+    _ := os.removeFile(pOk)
+    assert(rOk.ok, bytes.strConcat("expected both unsafe calls to pass: ", rOk.err))
+
+    unsafe a.destroy()
+}

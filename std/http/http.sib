@@ -95,7 +95,8 @@ pub {
 func hasNulInRange(raw: *u8, start: usize, end: usize) bool {
     let i: usize = start
     while i < end {
-        if raw[i] == 0 {
+        unsafe b := raw[i]
+        if b == 0 {
             return true
         }
         i = i + 1
@@ -110,7 +111,7 @@ func sliceBytes(b: *bytes.Bytes, start: usize, end: usize) bytes.Bytes {
     clampedEnd := if end > b.len() : b.len() ? end
     n := clampedEnd - start
     let out: bytes.Bytes = bytes.withCap(n + 1)
-    out.appendRaw(__ptr_add(b.dataPtr(), start), n)
+    unsafe out.appendRaw(__ptr_add(b.dataPtr(), start), n)
     out
 }
 
@@ -123,10 +124,10 @@ func bytesToTextChecked(b: *bytes.Bytes) ?string {
 
 func hasControlOrNewline(s: string) bool {
     n := bytes.strLen(s)
-    p := __str_to_ptr(s)
+    unsafe p := __str_to_ptr(s)
     let i: usize = 0
     while i < n {
-        ch := p[i]
+        unsafe ch := p[i]
         if ch == '\r' || ch == '\n' || ch == '\0' {
             return true
         }
@@ -267,13 +268,21 @@ func parseHttpUrl(url: string) ParsedUrl {
 func findHeaderBoundary(raw: *u8, len: usize, bodyStartOut: *usize) isize {
     let i: usize = 0
     while i < len {
-        if i + 3 < len && raw[i] == '\r' && raw[i + 1] == '\n' && raw[i + 2] == '\r' && raw[i + 3] == '\n' {
-            *bodyStartOut = i + 4
-            return isize(i)
+        if i + 3 < len {
+            unsafe {
+                if raw[i] == '\r' && raw[i + 1] == '\n' && raw[i + 2] == '\r' && raw[i + 3] == '\n' {
+                    *bodyStartOut = i + 4
+                    return isize(i)
+                }
+            }
         }
-        if i + 1 < len && raw[i] == '\n' && raw[i + 1] == '\n' {
-            *bodyStartOut = i + 2
-            return isize(i)
+        if i + 1 < len {
+            unsafe {
+                if raw[i] == '\n' && raw[i + 1] == '\n' {
+                    *bodyStartOut = i + 2
+                    return isize(i)
+                }
+            }
         }
         i = i + 1
     }
@@ -358,10 +367,10 @@ func parseHexSize(s: string) ?usize {
         return null
     }
     let val: usize = 0
-    pp := __str_to_ptr(pure)
+    unsafe pp := __str_to_ptr(pure)
     let i: usize = 0
     while i < n {
-        ch := pp[i]
+        unsafe ch := pp[i]
         hv := bytes.hexVal(ch)
         if hv < 0 {
             return null
@@ -382,7 +391,8 @@ func readChunkedBody(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize
             blen := buf.len()
             let i: usize = cursor
             while i < blen && (i - cursor) < MAX_HTTP_CHUNK_LINE {
-                if raw[i] == '\n' {
+                unsafe ch := raw[i]
+                if ch == '\n' {
                     lineEnd = isize(i)
                     break
                 }
@@ -426,7 +436,7 @@ func readChunkedBody(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize
                 return null
             }
         }
-        srcPtr := __ptr_add(buf.dataPtr(), cursor)
+        unsafe srcPtr := __ptr_add(buf.dataPtr(), cursor)
         out.appendRaw(srcPtr, csz)
         cursor = cursor + csz
         if cursor < buf.len() && buf.at(cursor) == '\r' {
@@ -969,7 +979,7 @@ pub impl Server {
             path: path,
             handler: handler
         })
-        self.inner.routes.push(r as *u8)
+        unsafe self.inner.routes.push(r as *u8)
     }
 
     func dispatch(self: *Server, req: Request) Response {
@@ -977,7 +987,7 @@ pub impl Server {
         let pathMatched: bool = false
         let i: usize = 0
         while i < self.inner.routes.len() {
-            r := self.inner.routes.get(i) as *Route
+            unsafe r := self.inner.routes.get(i) as *Route
             if r.path == req.path {
                 pathMatched = true
                 if r.method == req.method || r.method == "*" {

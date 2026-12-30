@@ -7,32 +7,32 @@ import {
 }
 
 pub {
-    func pushThreadExternalDecls(raw: *arena_list.ArenaList, tgt: target.Target) {
+    func pushThreadExternalDecls(raw: *arena_list.ArenaStrList, tgt: target.Target) {
         if tgt.os == "windows" {
             if tgt.arch == "x86" {
-                raw.push(__str_to_ptr("declare {WCC}{P} @CreateThread({P}, i32, {P}, {P}, i32, {P32})"))
+                raw.push("declare {WCC}{P} @CreateThread({P}, i32, {P}, {P}, i32, {P32})")
             } else {
-                raw.push(__str_to_ptr("declare {P} @CreateThread({P}, i64, {P}, {P}, i32, {P32})"))
+                raw.push("declare {P} @CreateThread({P}, i64, {P}, {P}, i32, {P32})")
             }
-            raw.push(__str_to_ptr("declare {WCC}i32 @WaitForSingleObject({P}, i32)"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @CloseHandle({P})"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @SwitchToThread()"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @GetCurrentThreadId()"))
-            raw.push(__str_to_ptr("declare {WCC}void @GetSystemInfo({P})"))
+            raw.push("declare {WCC}i32 @WaitForSingleObject({P}, i32)")
+            raw.push("declare {WCC}i32 @CloseHandle({P})")
+            raw.push("declare {WCC}i32 @SwitchToThread()")
+            raw.push("declare {WCC}i32 @GetCurrentThreadId()")
+            raw.push("declare {WCC}void @GetSystemInfo({P})")
         } else {
-            raw.push(__str_to_ptr("declare i32 @pthread_create({P}, {P}, {P}, {P})"))
+            raw.push("declare i32 @pthread_create({P}, {P}, {P}, {P})")
             if tgt.arch == "x86" {
-                raw.push(__str_to_ptr("declare i32 @pthread_join(i32, {P})"))
-                raw.push(__str_to_ptr("declare i32 @pthread_detach(i32)"))
-                raw.push(__str_to_ptr("declare i32 @sysconf(i32)"))
+                raw.push("declare i32 @pthread_join(i32, {P})")
+                raw.push("declare i32 @pthread_detach(i32)")
+                raw.push("declare i32 @sysconf(i32)")
             } else {
-                raw.push(__str_to_ptr("declare i32 @pthread_join(i64, {P})"))
-                raw.push(__str_to_ptr("declare i32 @pthread_detach(i64)"))
-                raw.push(__str_to_ptr("declare i64 @sysconf(i32)"))
+                raw.push("declare i32 @pthread_join(i64, {P})")
+                raw.push("declare i32 @pthread_detach(i64)")
+                raw.push("declare i64 @sysconf(i32)")
             }
-            raw.push(__str_to_ptr("declare i32 @sched_yield()"))
+            raw.push("declare i32 @sched_yield()")
             if tgt.os == "darwin" {
-                raw.push(__str_to_ptr("declare i32 @pthread_threadid_np({P}, {P64})"))
+                raw.push("declare i32 @pthread_threadid_np({P}, {P64})")
             }
         }
     }

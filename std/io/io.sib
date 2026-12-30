@@ -18,11 +18,13 @@ let gStdinOff: usize = 0
 
 func ensureStdinBuf() ?*u8 {
     if gStdinPtr == null {
-        p := __alloc(STDIN_BUF_CAP)
-        if __ptr_to_usize(p) == 0 {
-            return null
+        unsafe {
+            p := __alloc(STDIN_BUF_CAP)
+            if __ptr_to_usize(p) == 0 {
+                return null
+            }
+            gStdinPtr = p
         }
-        gStdinPtr = p
     }
     gStdinPtr
 }
@@ -37,7 +39,7 @@ func compactStdinBuf() {
     let bp: *u8 = gStdinPtr
     rem := gStdinLen - gStdinOff
     if rem > 0 {
-        __memcpy(bp, __ptr_add(bp, gStdinOff), rem)
+        unsafe __memcpy(bp, __ptr_add(bp, gStdinOff), rem)
     }
     gStdinLen = rem
     gStdinOff = 0
@@ -55,7 +57,7 @@ func fillStdinBuf() i32 {
     if gStdinLen >= STDIN_BUF_CAP {
         return 0
     }
-    n := __sys_read(0, __ptr_add(bp, gStdinLen), STDIN_BUF_CAP - gStdinLen)
+    unsafe n := __sys_read(0, __ptr_add(bp, gStdinLen), STDIN_BUF_CAP - gStdinLen)
     if n < 0 {
         return i32(n)
     }
@@ -69,7 +71,7 @@ func fillStdinBuf() i32 {
 func writeAll(fd: isize, data: *u8, total: usize) bool {
     let off: usize = 0
     while off < total {
-        n := __sys_write_fd(fd, __ptr_add(data, off), total - off)
+        unsafe n := __sys_write_fd(fd, __ptr_add(data, off), total - off)
         if n <= 0 {
             return false
         }
@@ -81,7 +83,8 @@ func writeAll(fd: isize, data: *u8, total: usize) bool {
 func hasNulByte(p: *u8, n: usize) bool {
     let i: usize = 0
     while i < n {
-        if p[i] == 0 {
+        unsafe b := p[i]
+        if b == 0 {
             return true
         }
         i = i + 1
@@ -133,7 +136,8 @@ pub {
         if slen == 0 {
             return true
         }
-        writeAll(1, __str_to_ptr(s), slen)
+        unsafe p := __str_to_ptr(s)
+        writeAll(1, p, slen)
     }
 
     func writeStderr(s: string) bool {
@@ -141,7 +145,8 @@ pub {
         if slen == 0 {
             return true
         }
-        writeAll(2, __str_to_ptr(s), slen)
+        unsafe p := __str_to_ptr(s)
+        writeAll(2, p, slen)
     }
 
     func writeStdoutBytes(buf: *bytes.Bytes) bool {
@@ -164,7 +169,7 @@ pub {
             avail := gStdinLen - gStdinOff
             take := if avail < maxBytes : avail ? maxBytes
             let out: bytes.Bytes = bytes.withCap(take + 1)
-            out.appendRaw(__ptr_add(bp, gStdinOff), take)
+            unsafe out.appendRaw(__ptr_add(bp, gStdinOff), take)
             gStdinOff = gStdinOff + take
             if gStdinOff >= gStdinLen {
                 gStdinOff = 0
@@ -172,11 +177,12 @@ pub {
             }
             return IoBytesResult{ok: true, errCode: ERR_NONE, data: out}
         }
-        scratch := __alloc(maxBytes)
-        if __ptr_to_usize(scratch) == 0 {
+        unsafe scratch := __alloc(maxBytes)
+        unsafe scratchAddr := __ptr_to_usize(scratch)
+        if scratchAddr == 0 {
             return IoBytesResult{ok: false, errCode: ERR_NOMEM, data: emptyIoBytes()}
         }
-        n := __sys_read(0, scratch, maxBytes)
+        unsafe n := __sys_read(0, scratch, maxBytes)
         if n < 0 {
             return IoBytesResult{ok: false, errCode: i32(0 - n), data: emptyIoBytes()}
         }
@@ -207,8 +213,9 @@ pub {
         if count > MAX_STREAM_READ {
             return IoBytesResult{ok: false, errCode: ERR_INVALID, data: emptyIoBytes()}
         }
-        scratch := __alloc(count)
-        if __ptr_to_usize(scratch) == 0 {
+        unsafe scratch := __alloc(count)
+        unsafe scratchAddr := __ptr_to_usize(scratch)
+        if scratchAddr == 0 {
             return IoBytesResult{ok: false, errCode: ERR_NOMEM, data: emptyIoBytes()}
         }
         let total: usize = 0
@@ -216,7 +223,7 @@ pub {
             let bp: *u8 = gStdinPtr
             avail := gStdinLen - gStdinOff
             take := if avail < count : avail ? count
-            __memcpy(scratch, __ptr_add(bp, gStdinOff), take)
+            unsafe __memcpy(scratch, __ptr_add(bp, gStdinOff), take)
             gStdinOff = gStdinOff + take
             if gStdinOff >= gStdinLen {
                 gStdinOff = 0
@@ -225,7 +232,7 @@ pub {
             total = take
         }
         while total < count {
-            n := __sys_read(fd, __ptr_add(scratch, total), count - total)
+            unsafe n := __sys_read(fd, __ptr_add(scratch, total), count - total)
             if n < 0 {
                 return IoBytesResult{ok: false, errCode: i32(0 - n), data: emptyIoBytes()}
             }
@@ -273,14 +280,14 @@ pub {
                     return IoResult{ok: false, errCode: ERR_NOMEM, text: ""}
                 }
                 let bp: *u8 = bpOpt
-                b = bp[gStdinOff]
+                unsafe b = bp[gStdinOff]
                 gStdinOff = gStdinOff + 1
                 if gStdinOff >= gStdinLen {
                     gStdinOff = 0
                     gStdinLen = 0
                 }
             } else {
-                n := __sys_read(fd, &ch[0], 1)
+                unsafe n := __sys_read(fd, &ch[0], 1)
                 if n < 0 {
                     return IoResult{ok: false, errCode: i32(0 - n), text: ""}
                 }
@@ -346,7 +353,7 @@ pub {
             let foundNl: bool = false
             startOff := gStdinOff
             while gStdinOff < gStdinLen {
-                ch := bp[gStdinOff]
+                unsafe ch := bp[gStdinOff]
                 headerBytes = headerBytes + 1
                 if headerBytes > MAX_LSP_HEADER_BYTES {
                     return IoResult{ok: false, errCode: ERR_INVALID, text: ""}
@@ -360,7 +367,7 @@ pub {
 
             segLen := if foundNl : (gStdinOff - startOff - 1) ? (gStdinOff - startOff)
             if segLen > 0 {
-                lineBuf.appendRaw(__ptr_add(bp, startOff), segLen)
+                unsafe lineBuf.appendRaw(__ptr_add(bp, startOff), segLen)
             }
             if gStdinOff >= gStdinLen {
                 gStdinOff = 0
@@ -431,47 +438,49 @@ pub {
     }
 
     func readBytes(path: string) IoBytesResult {
-        fd := __sys_open(path, O_RDONLY, 0)
+        unsafe fd := __sys_open(path, O_RDONLY, 0)
         if fd < 0 {
             return IoBytesResult{ok: false, errCode: i32(0 - fd), data: emptyIoBytes()}
         }
 
         limit := maxFileReadBytes()
-        fsize := __sys_fsize(fd)
+        unsafe fsize := __sys_fsize(fd)
         if fsize > 0 && u64(fsize) >= u64(limit) {
-            __sys_close(fd)
+            unsafe __sys_close(fd)
             return IoBytesResult{ok: false, errCode: ERR_NOMEM, data: emptyIoBytes()}
         }
         let initCap: usize = if fsize > 0 : usize(fsize) + 1 ? usize(4096)
-        rawBuf := __alloc(initCap)
-        if __ptr_to_usize(rawBuf) == 0 {
-            __sys_close(fd)
+        unsafe rawBuf := __alloc(initCap)
+        unsafe rawBufAddr := __ptr_to_usize(rawBuf)
+        if rawBufAddr == 0 {
+            unsafe __sys_close(fd)
             return IoBytesResult{ok: false, errCode: ERR_NOMEM, data: emptyIoBytes()}
         }
         let buf: bytes.Bytes = bytes.Bytes{data: rawBuf, len: 0, cap: initCap}
 
-        scratch := __alloc(4096)
-        if __ptr_to_usize(scratch) == 0 {
-            __sys_close(fd)
+        unsafe scratch := __alloc(4096)
+        unsafe scratchAddr := __ptr_to_usize(scratch)
+        if scratchAddr == 0 {
+            unsafe __sys_close(fd)
             return IoBytesResult{ok: false, errCode: ERR_NOMEM, data: emptyIoBytes()}
         }
         while true {
-            n := __sys_read(fd, scratch, 4096)
+            unsafe n := __sys_read(fd, scratch, 4096)
             if n < 0 {
-                __sys_close(fd)
+                unsafe __sys_close(fd)
                 return IoBytesResult{ok: false, errCode: i32(0 - n), data: emptyIoBytes()}
             }
             if n == 0 {
                 break
             }
             if usize(n) > limit || buf.len() > limit - usize(n) {
-                __sys_close(fd)
+                unsafe __sys_close(fd)
                 return IoBytesResult{ok: false, errCode: ERR_NOMEM, data: emptyIoBytes()}
             }
             buf.appendRaw(scratch, usize(n))
         }
 
-        __sys_close(fd)
+        unsafe __sys_close(fd)
         IoBytesResult{ok: true, errCode: ERR_NONE, data: buf}
     }
 
@@ -512,22 +521,24 @@ pub {
     }
 
     func writeFile(path: string, content: string) bool {
-        fd := __sys_open(path, O_WRONLY_CREATE_TRUNC, 0o644)
+        unsafe fd := __sys_open(path, O_WRONLY_CREATE_TRUNC, 0o644)
         if fd < 0 {
             return false
         }
-        ok := writeAll(fd, __str_to_ptr(content), bytes.strLen(content))
-        __sys_close(fd)
+        unsafe cp := __str_to_ptr(content)
+        ok := writeAll(fd, cp, bytes.strLen(content))
+        unsafe __sys_close(fd)
         ok
     }
 
     func appendFile(path: string, content: string) bool {
-        fd := __sys_open(path, O_WRONLY_CREATE_APPEND, 0o644)
+        unsafe fd := __sys_open(path, O_WRONLY_CREATE_APPEND, 0o644)
         if fd < 0 {
             return false
         }
-        ok := writeAll(fd, __str_to_ptr(content), bytes.strLen(content))
-        __sys_close(fd)
+        unsafe cp := __str_to_ptr(content)
+        ok := writeAll(fd, cp, bytes.strLen(content))
+        unsafe __sys_close(fd)
         ok
     }
 
@@ -535,24 +546,27 @@ pub {
         if bytes.strLen(src) == 0 || bytes.strLen(dst) == 0 || isDir(src) {
             return false
         }
-        inFd := __sys_open(src, O_RDONLY, 0)
+        unsafe inFd := __sys_open(src, O_RDONLY, 0)
         if inFd < 0 {
             return false
         }
-        outFd := __sys_open(dst, O_WRONLY_CREATE_TRUNC, 0o644)
+        unsafe outFd := __sys_open(dst, O_WRONLY_CREATE_TRUNC, 0o644)
         if outFd < 0 {
-            __sys_close(inFd)
+            unsafe __sys_close(inFd)
             return false
         }
-        chunk := __alloc(COPY_CHUNK_BYTES)
-        if __ptr_to_usize(chunk) == 0 {
-            __sys_close(outFd)
-            __sys_close(inFd)
+        unsafe chunk := __alloc(COPY_CHUNK_BYTES)
+        unsafe chunkAddr := __ptr_to_usize(chunk)
+        if chunkAddr == 0 {
+            unsafe {
+                __sys_close(outFd)
+                __sys_close(inFd)
+            }
             return false
         }
         let ok: bool = true
         while true {
-            n := __sys_read(inFd, chunk, COPY_CHUNK_BYTES)
+            unsafe n := __sys_read(inFd, chunk, COPY_CHUNK_BYTES)
             if n < 0 {
                 ok = false
                 break
@@ -565,42 +579,45 @@ pub {
                 break
             }
         }
-        __sys_close(outFd)
-        __sys_close(inFd)
+        unsafe {
+            __sys_close(outFd)
+            __sys_close(inFd)
+        }
         ok
     }
 
     func writeBytes(path: string, buf: *bytes.Bytes) bool {
-        fd := __sys_open(path, O_WRONLY_CREATE_TRUNC, 0o644)
+        unsafe fd := __sys_open(path, O_WRONLY_CREATE_TRUNC, 0o644)
         if fd < 0 {
             return false
         }
         ok := writeAll(fd, buf.dataPtr(), buf.len())
-        __sys_close(fd)
+        unsafe __sys_close(fd)
         ok
     }
 
     func appendBytes(path: string, buf: *bytes.Bytes) bool {
-        fd := __sys_open(path, O_WRONLY_CREATE_APPEND, 0o644)
+        unsafe fd := __sys_open(path, O_WRONLY_CREATE_APPEND, 0o644)
         if fd < 0 {
             return false
         }
         ok := writeAll(fd, buf.dataPtr(), buf.len())
-        __sys_close(fd)
+        unsafe __sys_close(fd)
         ok
     }
 
     func fileExists(path: string) bool {
-        fd := __sys_open(path, O_RDONLY, 0)
+        unsafe fd := __sys_open(path, O_RDONLY, 0)
         if fd < 0 {
             return false
         }
-        __sys_close(fd)
+        unsafe __sys_close(fd)
         true
     }
 
     func isDir(path: string) bool {
-        __sys_isdir(path)
+        unsafe v := __sys_isdir(path)
+        v
     }
 
     func pollStdin(timeoutMs: i32) i32 {

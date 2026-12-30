@@ -29,7 +29,7 @@ func test_project_native_deps_and_manifest_roundtrip() {
     rt := resolve.resolveTarget(a, ".", "")
     assert(rt.ok, "self-hosted project target resolution must succeed")
     assert(bytes.strEndsWith(rt.entryFile, "main.sib"), "expected main.sib entry")
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -41,5 +41,5 @@ func test_project_semver_edge_ranges() {
     assert(pz.ok, "^0.2.3 valid")
     assert(semver.matchesConstraint(pz, semver.parseSemVer(a, "0.2.5").ver), "^0.2.3 matches 0.2.5")
     assert(!semver.matchesConstraint(pz, semver.parseSemVer(a, "0.3.0").ver), "^0.2.3 rejects 0.3.0")
-    a.destroy()
+    unsafe a.destroy()
 }

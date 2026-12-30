@@ -52,15 +52,17 @@ pub {
     const LLVM_CODE_MODEL_DEFAULT: i32 = 0
 
     func initTargets() {
-        LLVMInitializeX86TargetInfo()
-        LLVMInitializeX86Target()
-        LLVMInitializeX86TargetMC()
-        LLVMInitializeX86AsmPrinter()
-        LLVMInitializeX86AsmParser()
-        LLVMInitializeAArch64TargetInfo()
-        LLVMInitializeAArch64Target()
-        LLVMInitializeAArch64TargetMC()
-        LLVMInitializeAArch64AsmPrinter()
-        LLVMInitializeAArch64AsmParser()
+        unsafe {
+            LLVMInitializeX86TargetInfo()
+            LLVMInitializeX86Target()
+            LLVMInitializeX86TargetMC()
+            LLVMInitializeX86AsmPrinter()
+            LLVMInitializeX86AsmParser()
+            LLVMInitializeAArch64TargetInfo()
+            LLVMInitializeAArch64Target()
+            LLVMInitializeAArch64TargetMC()
+            LLVMInitializeAArch64AsmPrinter()
+            LLVMInitializeAArch64AsmParser()
+        }
     }
 }

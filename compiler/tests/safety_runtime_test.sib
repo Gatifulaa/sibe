@@ -122,15 +122,15 @@ func runCombinedSafetyProbe(a: *mem.Arena, tag: string, optLevel: i32) {
     src = bytes.strConcat(src, "    if mode == \"atm_mis\" {\n")
     src = bytes.strConcat(src, "        let buf: [u8; 16] = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]\n")
     src = bytes.strConcat(src, "        let p: *u8 = &buf[1]\n")
-    src = bytes.strConcat(src, "        let v: i64 = __atomic_load_i64(p)\n")
+    src = bytes.strConcat(src, "        unsafe let v: i64 = __atomic_load_i64(p)\n")
     src = bytes.strConcat(src, "        println(\"{v}\")\n")
     src = bytes.strConcat(src, "        return\n")
     src = bytes.strConcat(src, "    }\n")
     // 8. Match invalid enum tag
     src = bytes.strConcat(src, "    if mode == \"bad_tag\" {\n")
-    src = bytes.strConcat(src, "        let raw: *u8 = __alloc(16)\n")
+    src = bytes.strConcat(src, "        unsafe let raw: *u8 = __alloc(16)\n")
     src = bytes.strConcat(src, "        *raw = u8(99)\n")
-    src = bytes.strConcat(src, "        let cp: *Color = raw as *Color\n")
+    src = bytes.strConcat(src, "        unsafe let cp: *Color = raw as *Color\n")
     src = bytes.strConcat(src, "        let x: i32 = match *cp { Color.Red => 1, Color.Green => 2, Color.Blue => 3 }\n")
     src = bytes.strConcat(src, "        println(\"{x}\")\n")
     src = bytes.strConcat(src, "        return\n")
@@ -239,5 +239,5 @@ func test_all_safety_runtime_o0_and_o3() {
     let a: *mem.Arena = &raw
     runCombinedSafetyProbe(a, "O0", 0)
     runCombinedSafetyProbe(a, "O3", 3)
-    a.destroy()
+    unsafe a.destroy()
 }

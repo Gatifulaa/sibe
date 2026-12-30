@@ -5,7 +5,8 @@ const MAX_NET_READ: usize = 67108864
 func hasNulByte(p: *u8, n: usize) bool {
     let i: usize = 0
     while i < n {
-        if p[i] == 0 {
+        unsafe b := p[i]
+        if b == 0 {
             return true
         }
         i = i + 1
@@ -55,14 +56,14 @@ pub {
         if hlen < 7 || hlen > 15 {
             return null
         }
-        p := __str_to_ptr(host)
+        unsafe p := __str_to_ptr(host)
         let ip: u32 = 0
         let octet: u32 = 0
         let digits: usize = 0
         let parts: usize = 0
         let i: usize = 0
         while i < hlen {
-            ch := p[i]
+            unsafe ch := p[i]
             if ch == '.' {
                 if digits == 0 || parts >= 3 {
                     return null
@@ -94,12 +95,13 @@ pub {
     func connect(host: string, port: u16) ?TcpStream {
         ip := parseIpv4(host)
         if ip != null {
-            fd := __net_socket()
+            unsafe fd := __net_socket()
             if fd < 0 {
                 return null
             }
-            if __net_connect(fd, ip, port) != 0 {
-                _ := __net_close(fd)
+            unsafe rc := __net_connect(fd, ip, port)
+            if rc != 0 {
+                unsafe _ := __net_close(fd)
                 return null
             }
             return TcpStream{fd: fd}
@@ -108,28 +110,36 @@ pub {
             return null
         }
         // DNS resolution via getaddrinfo (IPv4): try each returned address until one connects.
-        buf := __alloc(64)
-        if __ptr_to_usize(buf) == 0 {
+        unsafe buf := __alloc(64)
+        unsafe bufAddr := __ptr_to_usize(buf)
+        if bufAddr == 0 {
             return null
         }
-        cnt := __net_resolve_ipv4(host, buf, 16)
+        unsafe cnt := __net_resolve_ipv4(host, buf, 16)
         if cnt <= 0 {
             return null
         }
         let i: i32 = 0
         while i < cnt {
             off := usize(i) * 4
-            let b0: u32 = u32(buf[off])
-            let b1: u32 = u32(buf[off + 1])
-            let b2: u32 = u32(buf[off + 2])
-            let b3: u32 = u32(buf[off + 3])
+            let b0: u32 = 0
+            let b1: u32 = 0
+            let b2: u32 = 0
+            let b3: u32 = 0
+            unsafe {
+                b0 = u32(buf[off])
+                b1 = u32(buf[off + 1])
+                b2 = u32(buf[off + 2])
+                b3 = u32(buf[off + 3])
+            }
             candIp := b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
-            fd := __net_socket()
+            unsafe fd := __net_socket()
             if fd >= 0 {
-                if __net_connect(fd, candIp, port) == 0 {
+                unsafe rc := __net_connect(fd, candIp, port)
+                if rc == 0 {
                     return TcpStream{fd: fd}
                 }
-                _ := __net_close(fd)
+                unsafe _ := __net_close(fd)
             }
             i = i + 1
         }
@@ -142,13 +152,14 @@ pub {
         if ip == null {
             return null
         }
-        fd := __net_socket()
+        bl := if backlog <= 0 : i32(16) ? backlog
+        unsafe fd := __net_socket()
         if fd < 0 {
             return null
         }
-        bl := if backlog <= 0 : i32(16) ? backlog
-        if __net_bind_listen(fd, ip, port, bl) != 0 {
-            _ := __net_close(fd)
+        unsafe rc := __net_bind_listen(fd, ip, port, bl)
+        if rc != 0 {
+            unsafe _ := __net_close(fd)
             return null
         }
         TcpListener{fd: fd}
@@ -164,21 +175,23 @@ pub impl TcpListener {
         if l.fd < 0 {
             return 0
         }
-        __net_local_port(l.fd)
+        unsafe port := __net_local_port(l.fd)
+        port
     }
 
     func setTimeout(l: *TcpListener, timeoutMs: i64) bool {
         if l.fd < 0 {
             return false
         }
-        __net_set_timeout(l.fd, 1, timeoutMs) == 0
+        unsafe rc := __net_set_timeout(l.fd, 1, timeoutMs)
+        rc == 0
     }
 
     func accept(l: *TcpListener) ?TcpStream {
         if l.fd < 0 {
             return null
         }
-        cfd := __net_accept(l.fd)
+        unsafe cfd := __net_accept(l.fd)
         if cfd < 0 {
             return null
         }
@@ -187,7 +200,7 @@ pub impl TcpListener {
 
     func close(l: *TcpListener) {
         if l.fd >= 0 {
-            _ := __net_close(l.fd)
+            unsafe _ := __net_close(l.fd)
             l.fd = -1
         }
     }
@@ -206,11 +219,12 @@ pub impl TcpStream {
             return NetBytesResult{ok: true, eof: false, errCode: 0, data: emptyNetBytes()}
         }
         cap := if maxBytes > MAX_NET_READ : MAX_NET_READ ? maxBytes
-        scratch := __alloc(cap)
-        if __ptr_to_usize(scratch) == 0 {
+        unsafe scratch := __alloc(cap)
+        unsafe scratchAddr := __ptr_to_usize(scratch)
+        if scratchAddr == 0 {
             return NetBytesResult{ok: false, eof: false, errCode: 12, data: emptyNetBytes()}
         }
-        n := __net_read(s.fd, scratch, cap)
+        unsafe n := __net_read(s.fd, scratch, cap)
         if n < 0 {
             return NetBytesResult{ok: false, eof: false, errCode: i32(0 - n), data: emptyNetBytes()}
         }
@@ -231,11 +245,12 @@ pub impl TcpStream {
             return NetIntoResult{ok: true, eof: false, errCode: 0, count: 0}
         }
         cap := if maxBytes > MAX_NET_READ : MAX_NET_READ ? maxBytes
-        scratch := __alloc(cap)
-        if __ptr_to_usize(scratch) == 0 {
+        unsafe scratch := __alloc(cap)
+        unsafe scratchAddr := __ptr_to_usize(scratch)
+        if scratchAddr == 0 {
             return NetIntoResult{ok: false, eof: false, errCode: 12, count: 0}
         }
-        n := __net_read(s.fd, scratch, cap)
+        unsafe n := __net_read(s.fd, scratch, cap)
         if n < 0 {
             return NetIntoResult{ok: false, eof: false, errCode: i32(0 - n), count: 0}
         }
@@ -269,10 +284,10 @@ pub impl TcpStream {
         if total == 0 {
             return 0
         }
-        ptr := __str_to_ptr(data)
+        unsafe ptr := __str_to_ptr(data)
         let sent: usize = 0
         while sent < total {
-            n := __net_write(s.fd, __ptr_add(ptr, sent), total - sent)
+            unsafe n := __net_write(s.fd, __ptr_add(ptr, sent), total - sent)
             if n <= 0 {
                 if sent > 0 {
                     return isize(sent)
@@ -295,7 +310,7 @@ pub impl TcpStream {
         ptr := buf.dataPtr()
         let sent: usize = 0
         while sent < total {
-            n := __net_write(s.fd, __ptr_add(ptr, sent), total - sent)
+            unsafe n := __net_write(s.fd, __ptr_add(ptr, sent), total - sent)
             if n <= 0 {
                 if sent > 0 {
                     return isize(sent)
@@ -311,26 +326,29 @@ pub impl TcpStream {
         if s.fd < 0 {
             return false
         }
-        __net_set_timeout(s.fd, 1, timeoutMs) == 0
+        unsafe rc := __net_set_timeout(s.fd, 1, timeoutMs)
+        rc == 0
     }
 
     func setWriteTimeout(s: *TcpStream, timeoutMs: i64) bool {
         if s.fd < 0 {
             return false
         }
-        __net_set_timeout(s.fd, 2, timeoutMs) == 0
+        unsafe rc := __net_set_timeout(s.fd, 2, timeoutMs)
+        rc == 0
     }
 
     func setTimeout(s: *TcpStream, timeoutMs: i64) bool {
         if s.fd < 0 {
             return false
         }
-        __net_set_timeout(s.fd, 0, timeoutMs) == 0
+        unsafe rc := __net_set_timeout(s.fd, 0, timeoutMs)
+        rc == 0
     }
 
     func close(s: *TcpStream) {
         if s.fd >= 0 {
-            _ := __net_close(s.fd)
+            unsafe _ := __net_close(s.fd)
             s.fd = -1
         }
     }

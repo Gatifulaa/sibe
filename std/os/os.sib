@@ -114,7 +114,8 @@ pub {
         if bytes.strLen(name) == 0 || bytes.strContains(name, "=") {
             return false
         }
-        __sys_setenv(name, val) == 0
+        unsafe rc := __sys_setenv(name, val)
+        rc == 0
     }
 
     func workDir() ?string {
@@ -125,7 +126,8 @@ pub {
         if bytes.strLen(path) == 0 {
             return false
         }
-        __sys_chdir(path) == 0
+        unsafe rc := __sys_chdir(path)
+        rc == 0
     }
 
     func exit(code: i32) {
@@ -473,26 +475,31 @@ pub {
     }
 
     func isDir(path: string) bool {
-        __sys_isdir(path)
+        unsafe v := __sys_isdir(path)
+        v
     }
 
     func makeDir(path: string) bool {
-        __sys_mkdir(path, 0o755) == 0
+        unsafe rc := __sys_mkdir(path, 0o755)
+        rc == 0
     }
 
     func removeFile(path: string) bool {
-        __sys_unlink(path) == 0
+        unsafe rc := __sys_unlink(path)
+        rc == 0
     }
 
     func removeDir(path: string) bool {
-        __sys_rmdir(path) == 0
+        unsafe rc := __sys_rmdir(path)
+        rc == 0
     }
 
     func rename(oldPath: string, newPath: string) bool {
         if bytes.strLen(oldPath) == 0 || bytes.strLen(newPath) == 0 {
             return false
         }
-        __sys_rename(oldPath, newPath) == 0
+        unsafe rc := __sys_rename(oldPath, newPath)
+        rc == 0
     }
 
     func copyFile(src: string, dst: string) bool {
@@ -573,7 +580,8 @@ pub {
             return null
         }
         let sec: i64 = 0
-        if __sys_mtime(path, &sec) == 0 {
+        unsafe rc := __sys_mtime(path, &sec)
+        if rc == 0 {
             return sec
         }
         null
@@ -581,12 +589,12 @@ pub {
 
     func readDir(path: string) list.StrList {
         let out: list.StrList = list.newStrList()
-        h := __sys_dir_open(path)
+        unsafe h := __sys_dir_open(path)
         if h == 0 {
             return out
         }
         while true {
-            name := __sys_dir_next(h)
+            unsafe name := __sys_dir_next(h)
             if name == null {
                 break
             }
@@ -594,7 +602,7 @@ pub {
                 out.push(name)
             }
         }
-        __sys_dir_close(h)
+        unsafe __sys_dir_close(h)
         out
     }
 
@@ -644,8 +652,11 @@ pub {
             name.appendU64(gTempSeq)
             nameStr := name.toString()
             dir := joinPath(tmpBase, nameStr)
-            if !isDir(dir) && __sys_mkdir(dir, 0o755) == 0 {
-                return dir.copy()
+            if !isDir(dir) {
+                unsafe mk := __sys_mkdir(dir, 0o755)
+                if mk == 0 {
+                    return dir.copy()
+                }
             }
             attempt = attempt + 1
         }
@@ -657,7 +668,7 @@ pub {
         fb.appendU64(gTempSeq)
         fbStr := fb.toString()
         fbDir := joinPath(tmpBase, fbStr)
-        _ := __sys_mkdir(fbDir, 0o755)
+        unsafe _ := __sys_mkdir(fbDir, 0o755)
         fbDir.copy()
     }
 
@@ -711,25 +722,32 @@ pub {
         if n > MAX_EXEC_ARGS {
             return ExecResult{exitCode: -1, stdout: "", stderr: "too many arguments"}
         }
-        raw := __alloc((n + 2) * sizeof(u64))
-        if __ptr_to_usize(raw) == 0 {
+        unsafe raw := __alloc((n + 2) * sizeof(u64))
+        unsafe rawAddr := __ptr_to_usize(raw)
+        if rawAddr == 0 {
             return ExecResult{exitCode: -1, stdout: "", stderr: "out of memory"}
         }
-        ptrs := raw as *u64
-        ptrs[0] = u64(__ptr_to_usize(__str_to_ptr(resolved)))
+        unsafe ptrs := raw as *u64
+        unsafe ptrs[0] = u64(__ptr_to_usize(__str_to_ptr(resolved)))
         let i: usize = 0
         while i < n {
-            ptrs[i + 1] = u64(__ptr_to_usize(__str_to_ptr(args.get(i))))
+            unsafe ptrs[i + 1] = u64(__ptr_to_usize(__str_to_ptr(args.get(i))))
             i = i + 1
         }
-        ptrs[n + 1] = 0
+        unsafe ptrs[n + 1] = 0
         let outPtr: u64 = 0
         let outLen: u64 = 0
         let errPtr: u64 = 0
         let errLen: u64 = 0
-        rc := __sys_exec_io_len(resolved, ptrs, null, __str_to_ptr(input), __str_len(input), &outPtr, &outLen, &errPtr, &errLen)
-        outStr := if outPtr != 0 : __ptr_len_to_str(__usize_to_ptr(usize(outPtr)), usize(outLen)).copy() ? ""
-        errStr := if errPtr != 0 : __ptr_len_to_str(__usize_to_ptr(usize(errPtr)), usize(errLen)).copy() ? ""
+        unsafe rc := __sys_exec_io_len(resolved, ptrs, null, __str_to_ptr(input), __str_len(input), &outPtr, &outLen, &errPtr, &errLen)
+        let outStr: string = ""
+        if outPtr != 0 {
+            unsafe outStr = __ptr_len_to_str(__usize_to_ptr(usize(outPtr)), usize(outLen)).copy()
+        }
+        let errStr: string = ""
+        if errPtr != 0 {
+            unsafe errStr = __ptr_len_to_str(__usize_to_ptr(usize(errPtr)), usize(errLen)).copy()
+        }
         ExecResult{exitCode: rc, stdout: outStr, stderr: errStr}
     }
 

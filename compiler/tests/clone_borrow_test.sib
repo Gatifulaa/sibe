@@ -16,10 +16,10 @@ func assertE0622(src: string, name: string) {
     sema.analyzeProgram(an, prog)
     assert(an.errors.len() >= 1, name)
     if an.errors.len() >= 1 {
-        msg := __ptr_to_str(an.errors.get(0))
+        unsafe msg := __ptr_to_str(an.errors.get(0))
         assert(bytes.strContains(msg, "E0622"), name)
     }
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test

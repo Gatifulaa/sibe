@@ -28,5 +28,5 @@ func test_verify_ir_rejects_malformed_phi_at_o1() {
     assert(bytes.strLen(err) > 0, "--verify-ir must reject malformed phi at -O1")
     assert(bytes.strContains(err, "LLVM-C IR verification failed"), "error must report IR verification failure")
     assert(bytes.strContains(err, "PHINode"), "error must mention PHINode")
-    a.destroy()
+    unsafe a.destroy()
 }

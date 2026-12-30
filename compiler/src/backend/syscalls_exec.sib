@@ -92,11 +92,13 @@ pub {
         slen := bytes.strLen(s)
         plen := bytes.strLen(pat)
         if pos + plen > slen { return false }
-        sp := __str_to_ptr(s)
-        pp := __str_to_ptr(pat)
+        unsafe sp := __str_to_ptr(s)
+        unsafe pp := __str_to_ptr(pat)
         let i: usize = 0
         while i < plen {
-            if sp[pos + i] != pp[i] { return false }
+            unsafe {
+                if sp[pos + i] != pp[i] { return false }
+            }
             i = i + 1
         }
         true
@@ -104,11 +106,12 @@ pub {
 
     func appendSubstEx(b: *mem.ArenaBuf, s: string, p: string, p32: string, p64: string, pp: string, ppp: string, ap: string, wcc: string) {
         slen := bytes.strLen(s)
-        sp := __str_to_ptr(s)
+        unsafe sp := __str_to_ptr(s)
         let i: usize = 0
         let segStart: usize = 0
         while i < slen {
-            if sp[i] == '{' {
+            unsafe ch := sp[i]
+            if ch == '{' {
                 let rep: ?string = null
                 let skip: usize = 0
                 if matchAt(s, i, "{P}") {
@@ -157,15 +160,15 @@ pub {
 
     func pushWinDecl(a: *mem.Arena, raw: *arena_list.ArenaList, isWinX86: bool, decl: string) {
         if !isWinX86 {
-            raw.push(__str_to_ptr(decl))
+            unsafe raw.push(__str_to_ptr(decl))
             return
         }
         if bytes.strStartsWith(decl, "declare ") {
             rest := arena_list.arenaSlice(a, decl, 8, bytes.strLen(decl))
-            raw.push(__str_to_ptr(arena_list.arenaConcat(a, "declare x86_stdcallcc ", rest)))
+            unsafe raw.push(__str_to_ptr(arena_list.arenaConcat(a, "declare x86_stdcallcc ", rest)))
             return
         }
-        raw.push(__str_to_ptr(decl))
+        unsafe raw.push(__str_to_ptr(decl))
     }
 
     func emitSysExec(arena: *mem.Arena, tgt: target.Target, opaque: bool, p: string, pp: string, ppp: string, p32: string, p64: string) string {

@@ -227,7 +227,7 @@ pub {
     }
 
     func newProgram(a: *mem.Arena, filename: string, src: string) *Program {
-        p := arena_list.arenaAllocZeroed(a, sizeof(Program)) as *Program
+        unsafe p := arena_list.arenaAllocZeroed(a, sizeof(Program)) as *Program
         p.packageName = "Main"
         p.filename = arena_list.arenaDupStr(a, filename)
         p.source = arena_list.arenaDupStr(a, src)
@@ -279,7 +279,7 @@ pub {
     }
 
     func newAstArena(a: *mem.Arena, id: u32) *AstArena {
-        aa := arena_list.arenaAllocZeroed(a, sizeof(AstArena)) as *AstArena
+        unsafe aa := arena_list.arenaAllocZeroed(a, sizeof(AstArena)) as *AstArena
         aa.arena = a
         aa.arenaId = id
         aa.exprs = arena_list.newArenaList(a, 32)
@@ -306,27 +306,27 @@ pub {
 
     func newExprIdList(a: *mem.Arena, initialCap: usize) *ExprIdList {
         let c: usize = if initialCap > 0 : initialCap ? 4
-        el := arena_list.arenaAllocZeroed(a, sizeof(ExprIdList)) as *ExprIdList
+        unsafe el := arena_list.arenaAllocZeroed(a, sizeof(ExprIdList)) as *ExprIdList
         el.arena = a
         el.cap = c
         el.count = 0
-        el.data = arena_list.arenaAllocZeroed(a, c * sizeof(ExprId)) as *ExprId
+        unsafe el.data = arena_list.arenaAllocZeroed(a, c * sizeof(ExprId)) as *ExprId
         el
     }
 
     func pushExprId(el: *ExprIdList, id: ExprId) {
         if el.count >= el.cap {
             let nCap: usize = if el.cap > 0 : el.cap * 2 ? 4
-            nd := arena_list.arenaAllocZeroed(el.arena, nCap * sizeof(ExprId)) as *ExprId
+            unsafe nd := arena_list.arenaAllocZeroed(el.arena, nCap * sizeof(ExprId)) as *ExprId
             let i: usize = 0
             while i < el.count {
-                nd[i] = el.data[i]
+                unsafe nd[i] = el.data[i]
                 i = i + 1
             }
             el.data = nd
             el.cap = nCap
         }
-        el.data[el.count] = id
+        unsafe el.data[el.count] = id
         el.count = el.count + 1
     }
 
@@ -334,14 +334,15 @@ pub {
         if i >= el.count {
             panic("ExprIdList: index out of bounds")
         }
-        el.data[i]
+        unsafe v := el.data[i]
+        v
     }
 
     func setExprId(el: *ExprIdList, i: usize, id: ExprId) {
         if i >= el.count {
             panic("ExprIdList: index out of bounds")
         }
-        el.data[i] = id
+        unsafe el.data[i] = id
     }
 
     func exprIdListLen(el: *ExprIdList) usize {
@@ -359,27 +360,27 @@ pub {
 
     func newStmtIdList(a: *mem.Arena, initialCap: usize) *StmtIdList {
         let c: usize = if initialCap > 0 : initialCap ? 4
-        sl := arena_list.arenaAllocZeroed(a, sizeof(StmtIdList)) as *StmtIdList
+        unsafe sl := arena_list.arenaAllocZeroed(a, sizeof(StmtIdList)) as *StmtIdList
         sl.arena = a
         sl.cap = c
         sl.count = 0
-        sl.data = arena_list.arenaAllocZeroed(a, c * sizeof(StmtId)) as *StmtId
+        unsafe sl.data = arena_list.arenaAllocZeroed(a, c * sizeof(StmtId)) as *StmtId
         sl
     }
 
     func pushStmtId(sl: *StmtIdList, id: StmtId) {
         if sl.count >= sl.cap {
             let nCap: usize = if sl.cap > 0 : sl.cap * 2 ? 4
-            nd := arena_list.arenaAllocZeroed(sl.arena, nCap * sizeof(StmtId)) as *StmtId
+            unsafe nd := arena_list.arenaAllocZeroed(sl.arena, nCap * sizeof(StmtId)) as *StmtId
             let i: usize = 0
             while i < sl.count {
-                nd[i] = sl.data[i]
+                unsafe nd[i] = sl.data[i]
                 i = i + 1
             }
             sl.data = nd
             sl.cap = nCap
         }
-        sl.data[sl.count] = id
+        unsafe sl.data[sl.count] = id
         sl.count = sl.count + 1
     }
 
@@ -387,7 +388,8 @@ pub {
         if i >= sl.count {
             panic("StmtIdList: index out of bounds")
         }
-        sl.data[i]
+        unsafe v := sl.data[i]
+        v
     }
 
     func stmtIdListLen(sl: *StmtIdList) usize {
@@ -405,27 +407,27 @@ pub {
 
     func newTypeIdList(a: *mem.Arena, initialCap: usize) *TypeIdList {
         let c: usize = if initialCap > 0 : initialCap ? 4
-        tl := arena_list.arenaAllocZeroed(a, sizeof(TypeIdList)) as *TypeIdList
+        unsafe tl := arena_list.arenaAllocZeroed(a, sizeof(TypeIdList)) as *TypeIdList
         tl.arena = a
         tl.cap = c
         tl.count = 0
-        tl.data = arena_list.arenaAllocZeroed(a, c * sizeof(TypeId)) as *TypeId
+        unsafe tl.data = arena_list.arenaAllocZeroed(a, c * sizeof(TypeId)) as *TypeId
         tl
     }
 
     func pushTypeId(tl: *TypeIdList, id: TypeId) {
         if tl.count >= tl.cap {
             let nCap: usize = if tl.cap > 0 : tl.cap * 2 ? 4
-            nd := arena_list.arenaAllocZeroed(tl.arena, nCap * sizeof(TypeId)) as *TypeId
+            unsafe nd := arena_list.arenaAllocZeroed(tl.arena, nCap * sizeof(TypeId)) as *TypeId
             let i: usize = 0
             while i < tl.count {
-                nd[i] = tl.data[i]
+                unsafe nd[i] = tl.data[i]
                 i = i + 1
             }
             tl.data = nd
             tl.cap = nCap
         }
-        tl.data[tl.count] = id
+        unsafe tl.data[tl.count] = id
         tl.count = tl.count + 1
     }
 
@@ -433,7 +435,8 @@ pub {
         if i >= tl.count {
             panic("TypeIdList: index out of bounds")
         }
-        tl.data[i]
+        unsafe v := tl.data[i]
+        v
     }
 
     func typeIdListLen(tl: *TypeIdList) usize {
@@ -446,7 +449,7 @@ pub {
         while arenas.len() <= idx {
             arenas.push(null as *u8)
         }
-        arenas.set(idx, aa as *u8)
+        unsafe arenas.set(idx, aa as *u8)
     }
 
     func lookupAstArena(arenas: *arena_list.ArenaList, arenaId: u32) ?*AstArena {
@@ -455,7 +458,7 @@ pub {
         if idx >= arenas.len() { return null }
         p := arenas.get(idx)
         if p == null { return null }
-        aa := p as *AstArena
+        unsafe aa := p as *AstArena
         if aa.arenaId != arenaId { return null }
         aa
     }
@@ -526,20 +529,20 @@ pub {
 
     func pushExpr(aa: *AstArena, n: *ExprNode) ExprId {
         idx := u32(aa.exprs.len())
-        aa.exprs.push(n as *u8)
+        unsafe aa.exprs.push(n as *u8)
         aa.exprTypes.push(null as *u8)
         ExprId { idx: idx, arenaId: aa.arenaId }
     }
 
     func pushStmt(aa: *AstArena, n: *StmtNode) StmtId {
         idx := u32(aa.stmts.len())
-        aa.stmts.push(n as *u8)
+        unsafe aa.stmts.push(n as *u8)
         StmtId { idx: idx, arenaId: aa.arenaId }
     }
 
     func pushType(aa: *AstArena, n: *TypeNode) TypeId {
         idx := u32(aa.types.len())
-        aa.types.push(n as *u8)
+        unsafe aa.types.push(n as *u8)
         TypeId { idx: idx, arenaId: aa.arenaId }
     }
 
@@ -553,7 +556,8 @@ pub {
         if usize(id.idx) >= aa.exprs.len() {
             panic("ExprId out of bounds or sentinel")
         }
-        aa.exprs.get(usize(id.idx)) as *ExprNode
+        unsafe n := aa.exprs.get(usize(id.idx)) as *ExprNode
+        n
     }
 
     func getStmt(aa: *AstArena, id: StmtId) *StmtNode {
@@ -566,7 +570,8 @@ pub {
         if usize(id.idx) >= aa.stmts.len() {
             panic("StmtId out of bounds or sentinel")
         }
-        aa.stmts.get(usize(id.idx)) as *StmtNode
+        unsafe n := aa.stmts.get(usize(id.idx)) as *StmtNode
+        n
     }
 
     func getType(aa: *AstArena, id: TypeId) *TypeNode {
@@ -579,6 +584,7 @@ pub {
         if usize(id.idx) >= aa.types.len() {
             panic("TypeId out of bounds or sentinel")
         }
-        aa.types.get(usize(id.idx)) as *TypeNode
+        unsafe n := aa.types.get(usize(id.idx)) as *TypeNode
+        n
     }
 }

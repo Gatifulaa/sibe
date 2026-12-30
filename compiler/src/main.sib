@@ -56,7 +56,7 @@ func checkGttFile(scratch: *mem.Arena, path: string, stats: *CheckStats) {
         io.writeStderr("\n")
         stats.totalErrors = stats.totalErrors + 1
     }
-    scratch.reset()
+    unsafe scratch.reset()
 }
 
 func checkSibFile(scratch: *mem.Arena, path: string, stats: *CheckStats) {
@@ -67,7 +67,7 @@ func checkSibFile(scratch: *mem.Arena, path: string, stats: *CheckStats) {
         io.writeStderr(path)
         io.writeStderr("\n")
         stats.totalErrors = stats.totalErrors + 1
-        scratch.reset()
+        unsafe scratch.reset()
         return
     }
     prog := parser.parseProgram(scratch, res.text, path)
@@ -78,7 +78,7 @@ func checkSibFile(scratch: *mem.Arena, path: string, stats: *CheckStats) {
     if prog.errors.len() > 0 {
         let i: usize = 0
         while i < prog.errors.len() {
-            pe := prog.errors.get(i) as *ast.ParseError
+            unsafe pe := prog.errors.get(i) as *ast.ParseError
             eb := arena_list.newArenaBuf(scratch, 128)
             eb.appendStr(pe.filename)
             eb.push(':')
@@ -92,7 +92,7 @@ func checkSibFile(scratch: *mem.Arena, path: string, stats: *CheckStats) {
             i = i + 1
         }
     }
-    scratch.reset()
+    unsafe scratch.reset()
 }
 
 func checkDirRecursive(scratch: *mem.Arena, dirPath: string, stats: *CheckStats) {
@@ -263,11 +263,11 @@ func cmdCheck(ws: *mem.Arena, args: *list.StrList) i32 {
             }
         } else {
             println("error: target not found: {}", targetArg)
-            scratch.destroy()
+            unsafe scratch.destroy()
             return 1
         }
 
-        scratch.destroy()
+        unsafe scratch.destroy()
         if stats.totalErrors > 0 {
             println("Syntax check failed: {} error(s) across {} .sib file(s) and {} .gtt manifest(s)",
                 stats.totalErrors, stats.filesChecked, stats.gttChecked)
@@ -282,7 +282,7 @@ func cmdCheck(ws: *mem.Arena, args: *list.StrList) i32 {
     rt := resolve.resolveTarget(ws, targetArg, "")
     if !rt.ok {
         println("error: {}", rt.err)
-        scratch.destroy()
+        unsafe scratch.destroy()
         return 1
     }
     let ok: bool = false
@@ -306,7 +306,7 @@ func cmdCheck(ws: *mem.Arena, args: *list.StrList) i32 {
         sc = chk.structsCount
         ec = chk.enumsCount
     }
-    scratch.destroy()
+    unsafe scratch.destroy()
     if !ok {
         println("error: {}", errMsg)
         return 1
@@ -339,13 +339,13 @@ func looksLikeRunTarget(a: *mem.Arena, arg: string) bool {
 func applyResolvedToConfig(a: *mem.Arena, cfg: *driver.BuildConfig, rt: *resolve.ResolvedTarget, targetArg: string, profileName: string, optOverride: i32, cliVerify: bool) {
     let i: usize = 0
     while i < rt.depRoots.len() {
-        dr := rt.depRoots.get(i) as *resolve.DepRoot
-        cfg.depRoots.set(dr.name, __str_to_ptr(dr.dir))
+        unsafe dr := rt.depRoots.get(i) as *resolve.DepRoot
+        unsafe cfg.depRoots.set(dr.name, __str_to_ptr(dr.dir))
         i = i + 1
     }
     if bytes.strLen(rt.projectDir) > 0 {
-        cfg.extraRoots.push(__str_to_ptr(arena_list.arenaDupStr(a, rt.projectDir)))
-        cfg.extraRoots.push(__str_to_ptr(arena_list.arenaDupStr(a, os.joinPath(rt.projectDir, "src"))))
+        unsafe cfg.extraRoots.push(__str_to_ptr(arena_list.arenaDupStr(a, rt.projectDir)))
+        unsafe cfg.extraRoots.push(__str_to_ptr(arena_list.arenaDupStr(a, os.joinPath(rt.projectDir, "src"))))
     }
 
     if bytes.strLen(rt.manifestPath) > 0 && io.fileExists(rt.manifestPath) {
@@ -369,15 +369,15 @@ func applyResolvedToConfig(a: *mem.Arena, cfg: *driver.BuildConfig, rt: *resolve
                 lowSpec := target.toLowerAscii(a, dep.spec)
                 if lowName == "llvm" || lowName == "llvm-c" {
                     if lowSpec == "static" {
-                        cfg.linkLibs.push(__str_to_ptr("llvm:static"))
+                        unsafe cfg.linkLibs.push(__str_to_ptr("llvm:static"))
                     } else {
-                        cfg.linkLibs.push(__str_to_ptr("LLVM-C"))
+                        unsafe cfg.linkLibs.push(__str_to_ptr("LLVM-C"))
                     }
                 } else if bytes.strEndsWith(lowSpec, ".lib") || bytes.strEndsWith(lowSpec, ".a") ||
                           bytes.strEndsWith(lowSpec, ".so") || bytes.strEndsWith(lowSpec, ".dylib") || bytes.strEndsWith(lowSpec, ".dll") {
-                    cfg.linkLibs.push(__str_to_ptr(dep.spec))
+                    unsafe cfg.linkLibs.push(__str_to_ptr(dep.spec))
                 } else {
-                    cfg.linkLibs.push(__str_to_ptr(dep.name))
+                    unsafe cfg.linkLibs.push(__str_to_ptr(dep.name))
                 }
             }
             di = di + 1
@@ -489,7 +489,7 @@ func cmdBuildOrRun(ws: *mem.Arena, cmd: string, args: *list.StrList) i32 {
                 return 1
             }
             i = i + 1
-            linkInputs.push(__str_to_ptr(args.get(i)))
+            unsafe linkInputs.push(__str_to_ptr(args.get(i)))
         } else if a == "-O" {
             if i + 1 >= args.len() {
                 println("error: missing optimization level after -O (expected 0..3)")
@@ -560,7 +560,7 @@ func cmdBuildOrRun(ws: *mem.Arena, cmd: string, args: *list.StrList) i32 {
         cfg.strip = strip
         cfg.forceRebuild = forceRebuild
         if staticLlvm {
-            cfg.linkLibs.push(__str_to_ptr("llvm:static"))
+            unsafe cfg.linkLibs.push(__str_to_ptr("llvm:static"))
         }
         let li: usize = 0
         while li < linkInputs.len() {
@@ -598,7 +598,7 @@ func cmdBuildOrRun(ws: *mem.Arena, cmd: string, args: *list.StrList) i32 {
             }
         }
     }
-    scratch.destroy()
+    unsafe scratch.destroy()
     if bytes.strLen(errMsg) > 0 {
         println("error: {}", errMsg)
     }
@@ -658,7 +658,7 @@ func walkTestFilesRec(a: *mem.Arena, dir: string, inTestsFolder: bool, out: *are
                 }
             } else if bytes.strEndsWith(name, ".sib") || bytes.strEndsWith(name, ".SIB") {
                 if inTestsFolder || isStandaloneTestName(name) {
-                    out.push(__str_to_ptr(full))
+                    unsafe out.push(__str_to_ptr(full))
                 }
             }
         }
@@ -758,22 +758,22 @@ func cmdTest(ws: *mem.Arena, args: *list.StrList) i32 {
             println("error: unknown option for 'sibe test': {}", a)
             return 1
         } else {
-            posArgs.push(__str_to_ptr(a))
+            unsafe posArgs.push(__str_to_ptr(a))
         }
         i = i + 1
     }
 
     if posArgs.len() >= 1 {
-        p0 := __ptr_to_str(posArgs.get(0))
+        unsafe p0 := __ptr_to_str(posArgs.get(0))
         if isTestPathArg(p0) {
             targetArg = p0.copy()
             if posArgs.len() >= 2 && bytes.strLen(filterStr) == 0 {
-                filterStr = __ptr_to_str(posArgs.get(1))
+                unsafe filterStr = __ptr_to_str(posArgs.get(1))
             }
         } else if bytes.strLen(filterStr) == 0 {
             filterStr = p0.copy()
             if posArgs.len() >= 2 {
-                targetArg = __ptr_to_str(posArgs.get(1))
+                unsafe targetArg = __ptr_to_str(posArgs.get(1))
             }
         } else {
             targetArg = p0.copy()
@@ -806,7 +806,7 @@ func cmdTest(ws: *mem.Arena, args: *list.StrList) i32 {
                 errMsg = arena_list.arenaDupStr(ws, localErr)
             }
         }
-        scratch.destroy()
+        unsafe scratch.destroy()
         if bytes.strLen(errMsg) > 0 {
             println("error: {}", errMsg)
         }
@@ -830,7 +830,7 @@ func cmdTest(ws: *mem.Arena, args: *list.StrList) i32 {
             if foundFiles.len() > 0 {
                 handledFallback = true
                 cfg := driver.newBuildConfig(sa)
-                cfg.inputFile = arena_list.arenaDupStr(sa, __ptr_to_str(foundFiles.get(0)))
+                unsafe cfg.inputFile = arena_list.arenaDupStr(sa, __ptr_to_str(foundFiles.get(0)))
                 cfg.outputFile = arena_list.arenaDupStr(sa, outputFile)
                 cfg.targetSpec = arena_list.arenaDupStr(sa, targetSpec)
                 cfg.nativeCpu = nativeCpu
@@ -848,7 +848,7 @@ func cmdTest(ws: *mem.Arena, args: *list.StrList) i32 {
                     mDir := arena_list.arenaDupStr(sa, os.dirName(mPath))
                     m := gtt.loadManifest(sa, mPath)
                     if m.ok {
-                        rtMock := arena_list.arenaAllocZeroed(sa, sizeof(resolve.ResolvedTarget)) as *resolve.ResolvedTarget
+                        unsafe rtMock := arena_list.arenaAllocZeroed(sa, sizeof(resolve.ResolvedTarget)) as *resolve.ResolvedTarget
                         rtMock.ok = true
                         rtMock.projectDir = arena_list.arenaDupStr(sa, mDir)
                         rtMock.manifestPath = arena_list.arenaDupStr(sa, mPath)
@@ -858,12 +858,12 @@ func cmdTest(ws: *mem.Arena, args: *list.StrList) i32 {
                         while di < m.deps.len() {
                             dep := m.deps.get(di)
                             if dep.isLocal && !dep.isNative {
-                                dr := arena_list.arenaAllocZeroed(sa, sizeof(resolve.DepRoot)) as *resolve.DepRoot
+                                unsafe dr := arena_list.arenaAllocZeroed(sa, sizeof(resolve.DepRoot)) as *resolve.DepRoot
                                 dr.name = arena_list.arenaDupStr(sa, dep.name)
                                 joinedDep := os.joinPath(mDir, dep.spec)
                                 cleanedDep := os.cleanPath(joinedDep)
                                 dr.dir = arena_list.arenaDupStr(sa, cleanedDep)
-                                rtMock.depRoots.push(dr as *u8)
+                                unsafe rtMock.depRoots.push(dr as *u8)
                             }
                             di = di + 1
                         }
@@ -877,7 +877,7 @@ func cmdTest(ws: *mem.Arena, args: *list.StrList) i32 {
                 }
             }
         }
-        scratch.destroy()
+        unsafe scratch.destroy()
         if handledFallback {
             if bytes.strLen(errMsg) > 0 {
                 println("error: {}", errMsg)
@@ -910,7 +910,7 @@ func cleanupOldExe(argv0: string) {
     if io.fileExists(oldPath) {
         _ := os.removeFile(oldPath)
     }
-    sc.destroy()
+    unsafe sc.destroy()
 }
 
 func mapArchAsset(arch: string) string {
@@ -1174,7 +1174,7 @@ func main() {
         printHelp()
         code = 1
     }
-    ws.destroy()
+    unsafe ws.destroy()
     if code != 0 {
         os.exit(code)
     }

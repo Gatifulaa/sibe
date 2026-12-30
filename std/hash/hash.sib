@@ -5,7 +5,8 @@ func rotr32(x: u32, n: u32) u32 {
 }
 
 func readBe32(p: *u8, off: usize) u32 {
-    (u32(p[off]) << 24) | (u32(p[off + 1]) << 16) | (u32(p[off + 2]) << 8) | u32(p[off + 3])
+    unsafe v := (u32(p[off]) << 24) | (u32(p[off + 1]) << 16) | (u32(p[off + 2]) << 8) | u32(p[off + 3])
+    v
 }
 
 func sha256Compress(state: *u32, block: *u8, kTable: *u32) {
@@ -29,20 +30,31 @@ func sha256Compress(state: *u32, block: *u8, kTable: *u32) {
         t = t + 1
     }
 
-    let a: u32 = state[0]
-    let b: u32 = state[1]
-    let c: u32 = state[2]
-    let d: u32 = state[3]
-    let e: u32 = state[4]
-    let f: u32 = state[5]
-    let g: u32 = state[6]
-    let h: u32 = state[7]
+    let a: u32 = 0
+    let b: u32 = 0
+    let c: u32 = 0
+    let d: u32 = 0
+    let e: u32 = 0
+    let f: u32 = 0
+    let g: u32 = 0
+    let h: u32 = 0
+    unsafe {
+        a = state[0]
+        b = state[1]
+        c = state[2]
+        d = state[3]
+        e = state[4]
+        f = state[5]
+        g = state[6]
+        h = state[7]
+    }
 
     let i: usize = 0
     while i < 64 {
         bigS1 := rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25)
         ch := (e & f) ^ ((~e) & g)
-        temp1 := h + bigS1 + ch + kTable[i] + w[i]
+        unsafe kt := kTable[i]
+        temp1 := h + bigS1 + ch + kt + w[i]
         bigS0 := rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22)
         maj := (a & b) ^ (a & c) ^ (b & c)
         temp2 := bigS0 + maj
@@ -58,14 +70,16 @@ func sha256Compress(state: *u32, block: *u8, kTable: *u32) {
         i = i + 1
     }
 
-    state[0] = state[0] + a
-    state[1] = state[1] + b
-    state[2] = state[2] + c
-    state[3] = state[3] + d
-    state[4] = state[4] + e
-    state[5] = state[5] + f
-    state[6] = state[6] + g
-    state[7] = state[7] + h
+    unsafe {
+        state[0] = state[0] + a
+        state[1] = state[1] + b
+        state[2] = state[2] + c
+        state[3] = state[3] + d
+        state[4] = state[4] + e
+        state[5] = state[5] + f
+        state[6] = state[6] + g
+        state[7] = state[7] + h
+    }
 }
 
 pub {
@@ -73,14 +87,16 @@ pub {
         let h: u64 = 0xcbf2_9ce4_8422_2325
         let i: usize = 0
         while i < len {
-            h = (h ^ u64(data[i])) * 0x0100_0000_01b3
+            unsafe b := u64(data[i])
+            h = (h ^ b) * 0x0100_0000_01b3
             i = i + 1
         }
         h
     }
 
     func fnv1a64(s: string) u64 {
-        fnv1a64Bytes(__str_to_ptr(s), __str_len(s))
+        unsafe p := __str_to_ptr(s)
+        fnv1a64Bytes(p, __str_len(s))
     }
 
     func sha256Bytes(data: *u8, len: usize) string {
@@ -102,7 +118,7 @@ pub {
         let fullBlocks: usize = len / 64
         let bi: usize = 0
         while bi < fullBlocks {
-            sha256Compress(&state[0], __ptr_add(data, bi * 64), &kTable[0])
+            unsafe sha256Compress(&state[0], __ptr_add(data, bi * 64), &kTable[0])
             bi = bi + 1
         }
 
@@ -116,7 +132,7 @@ pub {
         let ti: usize = 0
         baseOff := fullBlocks * 64
         while ti < rem {
-            tail[ti] = data[baseOff + ti]
+            unsafe tail[ti] = data[baseOff + ti]
             ti = ti + 1
         }
         tail[rem] = 0x80
@@ -157,6 +173,7 @@ pub {
     }
 
     func sha256(s: string) string {
-        sha256Bytes(__str_to_ptr(s), __str_len(s))
+        unsafe p := __str_to_ptr(s)
+        sha256Bytes(p, __str_len(s))
     }
 }

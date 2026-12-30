@@ -49,7 +49,7 @@ func test_node_id_distinct_types_and_sentinel_zero() {
     an := sema.newAnalyzer(a, "Main")
     sema.analyzeProgram(an, prog)
     assert(an.errors.len() >= 1, "mixing ExprId and StmtId must fail")
-    assert(bytes.strContains(__ptr_to_str(an.errors.get(0)), "E0202"), "expected E0202")
+    unsafe assert(bytes.strContains(__ptr_to_str(an.errors.get(0)), "E0202"), "expected E0202")
 
     // Size verification: ExprId with arenaId is 8 bytes (idx: u32 + arenaId: u32)
     assertEq(sizeof(ast.ExprId), usize(8))
@@ -68,7 +68,7 @@ func test_node_id_distinct_types_and_sentinel_zero() {
     assertEq(sum, i64(100000))
     assert(time.nowMs() - t0 < 2000, "100k arenaId-checked lookups should be fast")
 
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -86,28 +86,28 @@ func test_arena_id_unique_across_threads() {
         let r: mem.Arena = mem.createScratchArena()
         ar := ast.newAstArena(&r, __next_arena_id())
         *p0 = ar.arenaId
-        r.destroy()
+        unsafe r.destroy()
         0
     })
     h1 := thread.spawn(func() i64 {
         let r: mem.Arena = mem.createScratchArena()
         ar := ast.newAstArena(&r, __next_arena_id())
         *p1 = ar.arenaId
-        r.destroy()
+        unsafe r.destroy()
         0
     })
     h2 := thread.spawn(func() i64 {
         let r: mem.Arena = mem.createScratchArena()
         ar := ast.newAstArena(&r, __next_arena_id())
         *p2 = ar.arenaId
-        r.destroy()
+        unsafe r.destroy()
         0
     })
     h3 := thread.spawn(func() i64 {
         let r: mem.Arena = mem.createScratchArena()
         ar := ast.newAstArena(&r, __next_arena_id())
         *p3 = ar.arenaId
-        r.destroy()
+        unsafe r.destroy()
         0
     })
     h0.join()
@@ -161,7 +161,7 @@ func test_type_id_generic_func_and_cross_package() {
     assert(ast.isNoType(noTid), "NO_TYPE sentinel must be recognized")
     assert(ast.isNoType(ast.noType(progA.astArena.arenaId)), "NO_TYPE with any arenaId is still NO_TYPE")
 
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -192,7 +192,7 @@ func test_info_consts_stmt_id_cross_package_and_transitive() {
     while ai < anB.astArenas.len() {
         depAa := anB.astArenas.get(ai)
         if depAa != null {
-            ast.registerAstArena(anC.astArenas, depAa as *ast.AstArena)
+            unsafe ast.registerAstArena(anC.astArenas, depAa as *ast.AstArena)
         }
         ai = ai + 1
     }
@@ -200,7 +200,7 @@ func test_info_consts_stmt_id_cross_package_and_transitive() {
     assertEq(stFromC.name, "ANSWER")
     assertEq(sidA.arenaId, progA.astArena.arenaId)
 
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -214,7 +214,7 @@ func test_expr_id_no_expr_cross_package_and_same_index_arenas() {
     assertEq(progOpt.errors.len(), usize(0))
     let fnDecl: *ast.FuncDecl = progOpt.funcs.get(0)
     let bodyStmt: *ast.StmtNode = ast.getStmt(progOpt.astArena, fnDecl.body)
-    let retStmt: *ast.StmtNode = ast.getStmt(progOpt.astArena, ast.getStmtId(bodyStmt.stmts as *ast.StmtIdList, 0))
+    unsafe let retStmt: *ast.StmtNode = ast.getStmt(progOpt.astArena, ast.getStmtId(bodyStmt.stmts as *ast.StmtIdList, 0))
     assert(ast.isNoExpr(retStmt.expr), "bare return should have NO_EXPR")
     assert(ast.isNoExpr(ast.noExpr(progOpt.astArena.arenaId)), "NO_EXPR with any arenaId is still NO_EXPR")
 
@@ -241,8 +241,8 @@ func test_expr_id_no_expr_cross_package_and_same_index_arenas() {
     // Store distinct type pointers by ExprId into each arena's exprTypes
     let tag1: usize = 1001
     let tag2: usize = 2002
-    ast.setExprType(an.astArenas, id1, tag1 as *u8)
-    ast.setExprType(an.astArenas, id2, tag2 as *u8)
+    unsafe ast.setExprType(an.astArenas, id1, tag1 as *u8)
+    unsafe ast.setExprType(an.astArenas, id2, tag2 as *u8)
 
     gotE1 := ast.getExprFromArenas(an.astArenas, id1)
     gotE2 := ast.getExprFromArenas(an.astArenas, id2)
@@ -263,5 +263,5 @@ func test_expr_id_no_expr_cross_package_and_same_index_arenas() {
     assertEq(exprFromOtherPkg.text, "777")
     assertEq(stA.expr.arenaId, progA.astArena.arenaId)
 
-    a.destroy()
+    unsafe a.destroy()
 }

@@ -8,12 +8,11 @@ import {
 
 func normalizeLf(s: string) string {
     let n: usize = bytes.strLen(s)
-    let p: *u8 = __str_to_ptr(s)
     let out: bytes.Bytes = bytes.withCap(n + 1)
     let i: usize = 0
     while i < n {
-        let ch: u8 = p[i]
-        if ch == '\r' && i + 1 < n && p[i + 1] == '\n' {
+        let ch: u8 = s.byteAt(i)
+        if ch == '\r' && i + 1 < n && s.byteAt(i + 1) == '\n' {
             i = i + 1
             continue
         }
@@ -31,11 +30,9 @@ func findFirstDiff(a: string, b: string) isize {
     let la: usize = bytes.strLen(a)
     let lb: usize = bytes.strLen(b)
     let minLen: usize = if la < lb : la ? lb
-    let pa: *u8 = __str_to_ptr(a)
-    let pb: *u8 = __str_to_ptr(b)
     let i: usize = 0
     while i < minLen {
-        if pa[i] != pb[i] {
+        if a.byteAt(i) != b.byteAt(i) {
             return isize(i)
         }
         i = i + 1
