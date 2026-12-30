@@ -1,7 +1,10 @@
 import {
     std/bytes
+    std/io
     std/json
     std/mem
+    std/os
+    driver/driver
     frontend/parser
     sema/sema
 }
@@ -264,6 +267,74 @@ func test_string_borrow_e0620_e0602_e0622_e0605() {
 
     // E0605: return localJson.get(k).asStr()
     assertErrAndVerifyTry(a, "struct Node { pub s: string }\nimpl Node {\n    func get(self: *Node, k: string) ?*Node { self }\n    func asStr(self: *Node) string { self.s }\n}\nfunc bad(k: string) string {\n    localNode := Node { s: format(\"x\") }\n    child := localNode.get(k)\n    if child == null { return \"\" }\n    return child.asStr()\n}\n", "e0605_ret_local_node_str.sib", "E0605", true)
+
+    a.destroy()
+}
+
+func checkViaDriver(a: *mem.Arena, tag: string, src: string) *driver.GraphResult {
+    td := os.tempDir()
+    srcName := bytes.strConcat("sibe_borrow_drv_", bytes.strConcat(tag, ".sib"))
+    srcPath := os.joinPath(td, srcName)
+    assert(io.writeFile(srcPath, src), "failed to write temp source file")
+
+    cfg := driver.newBuildConfig(a)
+    cfg.inputFile = srcPath.copy()
+    cfg.quiet = true
+    res := driver.loadPackageGraph(a, cfg)
+    _ := os.removeFile(srcPath)
+    res
+}
+
+@test
+func test_blocker_arena_string_uaf_compiles_today() {
+    // Registered blocker for automatic `free` and 0.2.0:
+    // Strings allocated from an Arena (`a.dupStr`, `arenaDupStr`, `arenaConcat`,
+    // `ArenaBuf.toString`) are NOT lifetime-bound to the arena yet, so using them
+    // after `a.reset()` or `a.destroy()` still passes `sibe check` today.
+    // Check-only (DO NOT execute the UAF at runtime).
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    let src: string = "import std/bytes\nimport std/mem\nfunc arenaDupStr(ar: *mem.Arena, s: string) string {\n    r := ar.dupStr(s)\n    if r == null : panic(\"oom\")\n    r\n}\nfunc arenaConcat(ar: *mem.Arena, s1: string, s2: string) string {\n    l1 := bytes.strLen(s1)\n    l2 := bytes.strLen(s2)\n    p := ar.alloc(l1 + l2 + 1)\n    if p == null : panic(\"oom\")\n    let buf: *u8 = p\n    if l1 > 0 { __memcpy(buf, __str_to_ptr(s1), l1) }\n    if l2 > 0 { __memcpy(__ptr_add(buf, l1), __str_to_ptr(s2), l2) }\n    buf[l1 + l2] = '\\0'\n    __ptr_len_to_str(buf, l1 + l2)\n}\nfunc caseDupReset() {\n    let ar: mem.Arena = mem.createScratchArena()\n    let sOpt: ?string = ar.dupStr(\"hello\")\n    if sOpt == null { return }\n    let s: string = sOpt\n    ar.reset()\n    println(s)\n}\nfunc caseDupDestroy() {\n    let ar: mem.Arena = mem.createScratchArena()\n    s1 := arenaDupStr(&ar, \"hello\")\n    ar.destroy()\n    println(s1)\n}\nfunc caseConcatDestroy() {\n    let ar: mem.Arena = mem.createScratchArena()\n    s2 := arenaConcat(&ar, \"a\", \"b\")\n    ar.destroy()\n    println(s2)\n}\nfunc caseArenaBufResetDestroy() {\n    let ar: mem.Arena = mem.createScratchArena()\n    let b: mem.ArenaBuf = mem.newArenaBuf(&ar, 16)\n    b.appendStr(\"buf\")\n    s := b.toString()\n    ar.reset()\n    println(s)\n    ar.destroy()\n    println(s)\n}\nfunc main() {\n    caseDupReset()\n    caseDupDestroy()\n    caseConcatDestroy()\n    caseArenaBufResetDestroy()\n}\n"
+    res := checkViaDriver(a, "arena_uaf_blocker", src)
+    assert(res.ok, bytes.strConcat("expected arena string UAF blocker to compile today, got: ", res.err))
+
+    a.destroy()
+}
+
+@test
+func test_borrowed_param_return_edge_cases() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // 1. Direct and mutual recursion
+    assertOk(a, "func rec(s: string, n: i32) string {\n    if n <= 0 { return s }\n    return rec(s, n - 1)\n}\n", "rec_param_ok.sib")
+    assertErrAndVerifyTry(a, "func rec(s: string, n: i32) string {\n    if n <= 0 { return s }\n    return rec(s, n - 1)\n}\nfunc leak() string {\n    local := format(\"hi\")\n    return rec(local, 3)\n}\n", "rec_local_e0605.sib", "E0605", true)
+    assertErrAndVerifyTry(a, "func f(s: string, n: i32) string {\n    if n <= 0 { return s }\n    return g(s, n - 1)\n}\nfunc g(s: string, n: i32) string {\n    return f(s, n)\n}\nfunc leak() string {\n    local := format(\"hi\")\n    return f(local, 2)\n}\n", "mutual_rec_local_e0605.sib", "E0605", true)
+
+    // 2. Function-value call (origin unprovable -> denied without .copy())
+    assertErrAndVerifyTry(a, "func id(s: string) string { return s }\nfunc bad(s: string) string {\n    f := id\n    return f(s)\n}\n", "fnval_param_e0605.sib", "E0605", true)
+    assertErrAndVerifyTry(a, "func apply(f: func(string) string, s: string) string {\n    return f(s)\n}\n", "fnval_arg_e0605.sib", "E0605", true)
+    assertErrAndVerifyTry(a, "func id(s: string) string { return s }\nfunc bad() string {\n    f := id\n    local := format(\"hi\")\n    return f(local)\n}\n", "fnval_local_e0605.sib", "E0605", true)
+
+    // 3. Closure call (origin unprovable -> denied without .copy())
+    assertErrAndVerifyTry(a, "func bad(s: string) string {\n    fn := func(x: string) string { return x }\n    return fn(s)\n}\n", "closure_param_e0605.sib", "E0605", true)
+    assertErrAndVerifyTry(a, "func bad() string {\n    fn := func(x: string) string { return x }\n    local := format(\"hi\")\n    return fn(local)\n}\n", "closure_local_e0605.sib", "E0605", true)
+
+    // 4. Cross-package methods (std/list and std/json via real driver graph)
+    rList1 := checkViaDriver(a, "xpkg_list_local", "import std/list\nfunc bad() string {\n    let xs: list.StrList = list.newStrList()\n    xs.push(format(\"hi\"))\n    return xs.get(0)\n}\nfunc main() { _ := bad() }\n")
+    assert(!rList1.ok && bytes.strContains(rList1.err, "semantic analysis failed"), "expected std/list local get(0) return to fail")
+
+    rList2 := checkViaDriver(a, "xpkg_list_helper", "import std/list\nfunc first(xs: *list.StrList) string { return xs.get(0) }\nfunc bad() string {\n    let xs: list.StrList = list.newStrList()\n    xs.push(format(\"hi\"))\n    return first(&xs)\n}\nfunc main() { _ := bad() }\n")
+    assert(!rList2.ok && bytes.strContains(rList2.err, "semantic analysis failed"), "expected std/list helper return of local to fail")
+
+    rJson := checkViaDriver(a, "xpkg_json_local", "import std/json\nfunc bad() ?string {\n    jp := json.parse(\"{\\\"k\\\":\\\"v\\\"}\")\n    if !jp.ok { return null }\n    return jp.value.getStr(\"k\")\n}\nfunc main() { _ := bad() }\n")
+    assert(!rJson.ok && bytes.strContains(rJson.err, "semantic analysis failed"), "expected std/json local getStr return to fail")
+
+    // 5. Generics (List<string>, Map<string>)
+    assertOk(a, "func first(xs: List<string>) string {\n    return xs.get(0)\n}\nfunc firstMap(m: Map<string>) ?string {\n    return m.get(\"k\")\n}\n", "generic_param_ok.sib")
+    assertErrAndVerifyTry(a, "func first(xs: List<string>) string {\n    return xs.get(0)\n}\nfunc leak() string {\n    let xs: List<string> = []\n    xs.push(format(\"a\"))\n    return first(xs)\n}\n", "generic_list_leak_e0605.sib", "E0605", true)
+    assertErrAndVerifyTry(a, "func firstMap(m: Map<string>) ?string {\n    return m.get(\"k\")\n}\nfunc leakMap() ?string {\n    let m: Map<string> = []\n    m.set(\"k\", format(\"v\"))\n    return firstMap(m)\n}\n", "generic_map_leak_e0605.sib", "E0605", false)
 
     a.destroy()
 }

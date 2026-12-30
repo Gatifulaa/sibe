@@ -1471,11 +1471,15 @@ impl Analyzer {
             let isMethod: bool = false
             fnOpt := a.resolveCalleeFuncInfo(cal, &defPkg, &isMethod)
             if fnOpt == null {
-                // Unknown callee or closure call: fail-closed -> treat as borrowed from args if any
-                return false
+                // Unknown callee, function value, or closure call: fail-closed -> origin cannot be proved.
+                *hasTempOut = true
+                return true
             }
             let fnd: *ast.FuncDecl = fnOpt as *ast.FuncDecl
-            if fnd.isExtern || ast.isNoStmt(fnd.body) { return false }
+            if fnd.isExtern || ast.isNoStmt(fnd.body) {
+                *hasTempOut = true
+                return true
+            }
             let argCnt: usize = if e.exprItems != null : ast.exprIdListLen(e.exprItems) ? 0
             let hasImplicitRecv: bool = false
             if isMethod && fnd.params.len() > 0 && argCnt + 1 == fnd.params.len() {
@@ -3947,7 +3951,7 @@ impl Analyzer {
     // Option A (conservative): decide whether a method call returning a non-Copy value
     // borrows from its receiver by analyzing the method body's return/tail expressions.
     func exprBorrowsFromParam(a: *Analyzer, eid: ast.ExprId, selfName: string, methodName: string, methodPkg: string, tainted: *arena_map.ArenaStrMap, depth: i32) bool {
-        if depth > 12 || ast.isNoExpr(eid) { return true }
+        if depth > 8 || ast.isNoExpr(eid) { return true }
         e := ast.getExprFromArenas(a.astArenas, eid)
         if e.kind == ast.EXPR_INT || e.kind == ast.EXPR_FLOAT || e.kind == ast.EXPR_BOOL ||
            e.kind == ast.EXPR_CHAR || e.kind == ast.EXPR_STRING || e.kind == ast.EXPR_NULL {
@@ -3959,12 +3963,12 @@ impl Analyzer {
         }
         if e.kind == ast.EXPR_FIELD || e.kind == ast.EXPR_UNARY {
             if e.kind == ast.EXPR_UNARY && !ast.isNoExpr(e.right) {
-                return a.exprBorrowsFromParam(e.right, selfName, methodName, methodPkg, tainted, depth + 1)
+                return a.exprBorrowsFromParam(e.right, selfName, methodName, methodPkg, tainted, depth)
             }
-            return a.exprBorrowsFromParam(e.left, selfName, methodName, methodPkg, tainted, depth + 1)
+            return a.exprBorrowsFromParam(e.left, selfName, methodName, methodPkg, tainted, depth)
         }
         if e.kind == ast.EXPR_INDEX || e.kind == ast.EXPR_CAST {
-            return a.exprBorrowsFromParam(e.left, selfName, methodName, methodPkg, tainted, depth + 1)
+            return a.exprBorrowsFromParam(e.left, selfName, methodName, methodPkg, tainted, depth)
         }
         if e.kind == ast.EXPR_STRUCT_LIT {
             if e.items != null {
@@ -3972,7 +3976,7 @@ impl Analyzer {
                 let i: usize = 0
                 while i < items.len() {
                     fi := items.get(i) as *ast.FieldInitNode
-                    if a.exprBorrowsFromParam(fi.val, selfName, methodName, methodPkg, tainted, depth + 1) {
+                    if a.exprBorrowsFromParam(fi.val, selfName, methodName, methodPkg, tainted, depth) {
                         return true
                     }
                     i = i + 1
@@ -3985,7 +3989,7 @@ impl Analyzer {
                 items := e.exprItems as *ast.ExprIdList
                 let i: usize = 0
                 while i < ast.exprIdListLen(items) {
-                    if a.exprBorrowsFromParam(ast.getExprId(items, i), selfName, methodName, methodPkg, tainted, depth + 1) {
+                    if a.exprBorrowsFromParam(ast.getExprId(items, i), selfName, methodName, methodPkg, tainted, depth) {
                         return true
                     }
                     i = i + 1
@@ -3997,8 +4001,8 @@ impl Analyzer {
             return false
         }
         if e.kind == ast.EXPR_IF {
-            if !ast.isNoExpr(e.left) && a.exprBorrowsFromParam(e.left, selfName, methodName, methodPkg, tainted, depth + 1) { return true }
-            if !ast.isNoExpr(e.right) && a.exprBorrowsFromParam(e.right, selfName, methodName, methodPkg, tainted, depth + 1) { return true }
+            if !ast.isNoExpr(e.left) && a.exprBorrowsFromParam(e.left, selfName, methodName, methodPkg, tainted, depth) { return true }
+            if !ast.isNoExpr(e.right) && a.exprBorrowsFromParam(e.right, selfName, methodName, methodPkg, tainted, depth) { return true }
             return false
         }
         if e.kind == ast.EXPR_CALL && !ast.isNoExpr(e.left) {
@@ -4015,7 +4019,7 @@ impl Analyzer {
                 }
                 if cal.text == "__ptr_len_to_str" || cal.text == "__ptr_to_str" {
                     if e.exprItems != null && ast.exprIdListLen(e.exprItems) > 0 {
-                        return a.exprBorrowsFromParam(ast.getExprId(e.exprItems, 0), selfName, methodName, methodPkg, tainted, depth + 1)
+                        return a.exprBorrowsFromParam(ast.getExprId(e.exprItems, 0), selfName, methodName, methodPkg, tainted, depth)
                     }
                     return true
                 }
@@ -4045,9 +4049,11 @@ impl Analyzer {
                             if i < fnd.params.len() {
                                 let pd: *ast.ParamDecl = fnd.params.get(i) as *ast.ParamDecl
                                 let pTy: *types.Type = a.resolveAstTypeInPkg(pd.ty, methodPkg)
-                                if types.isCopyType(pTy) { paramIsCopy = true }
+                                if pTy.kind == types.KIND_INT || pTy.kind == types.KIND_FLOAT || pTy.kind == types.KIND_BOOL || pTy.kind == types.KIND_CHAR || pTy.kind == types.KIND_VOID {
+                                    paramIsCopy = true
+                                }
                             }
-                            if !paramIsCopy && a.exprBorrowsFromParam(ast.getExprId(args, i), selfName, methodName, methodPkg, tainted, depth + 1) {
+                            if !paramIsCopy && a.exprBorrowsFromParam(ast.getExprId(args, i), selfName, methodName, methodPkg, tainted, depth) {
                                 return true
                             }
                             i = i + 1
@@ -4078,7 +4084,7 @@ impl Analyzer {
                                     let argCnt: usize = if e.exprItems != null : ast.exprIdListLen(e.exprItems) ? 0
                                     let hasImplicitRecv: bool = fnd.params.len() > 0 && argCnt + 1 == fnd.params.len()
                                     if hasImplicitRecv {
-                                        if a.exprBorrowsFromParam(cal.left, selfName, methodName, methodPkg, tainted, depth + 1) {
+                                        if a.exprBorrowsFromParam(cal.left, selfName, methodName, methodPkg, tainted, depth) {
                                             let p0: *ast.ParamDecl = fnd.params.get(0) as *ast.ParamDecl
                                             let rtTaint: *arena_map.ArenaStrMap = arena_map.newArenaStrMap(a.arena, 16)
                                             if a.stmtBorrowsFromParam(fnd.body, p0.name, fnd.name, mPkg, rtTaint, true, depth + 1) {
@@ -4095,7 +4101,7 @@ impl Analyzer {
                                                 let pd: *ast.ParamDecl = fnd.params.get(pIdx) as *ast.ParamDecl
                                                 let pTy: *types.Type = a.resolveAstTypeInPkg(pd.ty, mPkg)
                                                 if pTy.kind != types.KIND_INT && pTy.kind != types.KIND_FLOAT && pTy.kind != types.KIND_BOOL && pTy.kind != types.KIND_CHAR {
-                                                    if a.exprBorrowsFromParam(ast.getExprId(argsChk, ai), selfName, methodName, methodPkg, tainted, depth + 1) {
+                                                    if a.exprBorrowsFromParam(ast.getExprId(argsChk, ai), selfName, methodName, methodPkg, tainted, depth) {
                                                         let argTaint: *arena_map.ArenaStrMap = arena_map.newArenaStrMap(a.arena, 16)
                                                         if a.stmtBorrowsFromParam(fnd.body, pd.name, fnd.name, mPkg, argTaint, true, depth + 1) {
                                                             return true
@@ -4112,7 +4118,7 @@ impl Analyzer {
                         }
                     }
                 }
-                if a.exprBorrowsFromParam(cal.left, selfName, methodName, methodPkg, tainted, depth + 1) {
+                if a.exprBorrowsFromParam(cal.left, selfName, methodName, methodPkg, tainted, depth) {
                     return true
                 }
             }
@@ -4120,7 +4126,7 @@ impl Analyzer {
                 args := e.exprItems as *ast.ExprIdList
                 let i: usize = 0
                 while i < ast.exprIdListLen(args) {
-                    if a.exprBorrowsFromParam(ast.getExprId(args, i), selfName, methodName, methodPkg, tainted, depth + 1) {
+                    if a.exprBorrowsFromParam(ast.getExprId(args, i), selfName, methodName, methodPkg, tainted, depth) {
                         return true
                     }
                     i = i + 1
@@ -4132,14 +4138,15 @@ impl Analyzer {
     }
 
     func stmtBorrowsFromParam(a: *Analyzer, sid: ast.StmtId, selfName: string, methodName: string, methodPkg: string, tainted: *arena_map.ArenaStrMap, isTail: bool, depth: i32) bool {
-        if depth > 12 || ast.isNoStmt(sid) { return false }
+        if ast.isNoStmt(sid) { return false }
+        if depth > 8 { return true }
         st := ast.getStmtFromArenas(a.astArenas, sid)
         if st.kind == ast.STMT_RETURN {
             if ast.isNoExpr(st.expr) { return false }
-            return a.exprBorrowsFromParam(st.expr, selfName, methodName, methodPkg, tainted, depth + 1)
+            return a.exprBorrowsFromParam(st.expr, selfName, methodName, methodPkg, tainted, depth)
         }
         if st.kind == ast.STMT_LET {
-            if !ast.isNoExpr(st.expr) && a.exprBorrowsFromParam(st.expr, selfName, methodName, methodPkg, tainted, depth + 1) {
+            if !ast.isNoExpr(st.expr) && a.exprBorrowsFromParam(st.expr, selfName, methodName, methodPkg, tainted, depth) {
                 tainted.set(st.name, __str_to_ptr("1"))
             }
             return false
@@ -4147,7 +4154,7 @@ impl Analyzer {
         if st.kind == ast.STMT_ASSIGN {
             if !ast.isNoExpr(st.target) && !ast.isNoExpr(st.expr) {
                 lhs := ast.getExprFromArenas(a.astArenas, st.target)
-                if lhs.kind == ast.EXPR_IDENT && a.exprBorrowsFromParam(st.expr, selfName, methodName, methodPkg, tainted, depth + 1) {
+                if lhs.kind == ast.EXPR_IDENT && a.exprBorrowsFromParam(st.expr, selfName, methodName, methodPkg, tainted, depth) {
                     tainted.set(lhs.text, __str_to_ptr("1"))
                 }
             }
@@ -4160,7 +4167,7 @@ impl Analyzer {
             let i: usize = 0
             while i < n {
                 last := isTail && (i + 1 == n)
-                if a.stmtBorrowsFromParam(ast.getStmtId(items, i), selfName, methodName, methodPkg, tainted, last, depth + 1) {
+                if a.stmtBorrowsFromParam(ast.getStmtId(items, i), selfName, methodName, methodPkg, tainted, last, depth) {
                     return true
                 }
                 i = i + 1
@@ -4168,12 +4175,12 @@ impl Analyzer {
             return false
         }
         if st.kind == ast.STMT_IF {
-            if a.stmtBorrowsFromParam(st.body, selfName, methodName, methodPkg, tainted, isTail, depth + 1) { return true }
-            if a.stmtBorrowsFromParam(st.elseBody, selfName, methodName, methodPkg, tainted, isTail, depth + 1) { return true }
+            if a.stmtBorrowsFromParam(st.body, selfName, methodName, methodPkg, tainted, isTail, depth) { return true }
+            if a.stmtBorrowsFromParam(st.elseBody, selfName, methodName, methodPkg, tainted, isTail, depth) { return true }
             return false
         }
         if st.kind == ast.STMT_WHILE {
-            return a.stmtBorrowsFromParam(st.body, selfName, methodName, methodPkg, tainted, false, depth + 1)
+            return a.stmtBorrowsFromParam(st.body, selfName, methodName, methodPkg, tainted, false, depth)
         }
         if st.kind == ast.STMT_EXPR && isTail {
             if ast.isNoExpr(st.expr) { return false }
@@ -4183,14 +4190,14 @@ impl Analyzer {
                 let ai: usize = 0
                 while ai < arms.len() {
                     arm := arms.get(ai) as *ast.MatchArmNode
-                    if !ast.isNoStmt(arm.body) && a.stmtBorrowsFromParam(arm.body, selfName, methodName, methodPkg, tainted, true, depth + 1) {
+                    if !ast.isNoStmt(arm.body) && a.stmtBorrowsFromParam(arm.body, selfName, methodName, methodPkg, tainted, true, depth) {
                         return true
                     }
                     ai = ai + 1
                 }
                 return false
             }
-            return a.exprBorrowsFromParam(st.expr, selfName, methodName, methodPkg, tainted, depth + 1)
+            return a.exprBorrowsFromParam(st.expr, selfName, methodName, methodPkg, tainted, depth)
         }
         false
     }
