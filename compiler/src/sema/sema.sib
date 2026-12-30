@@ -18,6 +18,12 @@ pub {
         pub isMut: bool
     }
 
+    struct ClosureExprInfo {
+        pub isMoveOnly: bool,
+        pub isSendSafe: bool,
+        pub nonSendReason: string
+    }
+
     struct ClosureFrame {
         pub outerDepth: i32,
         pub captures: *arena_list.ArenaList,
@@ -50,6 +56,7 @@ pub {
         pub loopDepth: i32,
         pub unsafeDepth: i32,
         pub closureStack: *arena_list.ArenaList,
+        pub closureExprInfo: *arena_map.ArenaPtrMap,
         pub pendingErrSym: ?*null_own.Symbol,
         pub pendingErrType: ?*types.Type,
         pub pendingErrRawType: ?*types.Type,
@@ -109,6 +116,7 @@ pub {
         an.own = null_own.newOwnershipTracker(a)
         an.nullEnv = null_own.newNullEnv(a)
         an.closureStack = arena_list.newArenaList(a, 4)
+        an.closureExprInfo = arena_map.newArenaPtrMap(a, 16)
         an.autoPropStmts = arena_map.newArenaPtrMap(a, 16)
         an.errCheckIfs = arena_map.newArenaPtrMap(a, 16)
         an
@@ -245,6 +253,41 @@ func isOwnedStrCallIdent(nm: string) bool {
     nm == "__argv" || nm == "__sys_getenv" || nm == "__sys_getcwd" ||
     nm == "__sys_dir_next" || nm == "__sys_exec_io" || nm == "__sys_exec_io_len" ||
     nm == "__alloc" || nm == "__str_concat_len" || nm == "__arena_alloc"
+}
+
+func isStdNamedType(t: *types.Type, curPkg: string, wantPkg: string, wantName: string) bool {
+    if t.name != wantName { return false }
+    if t.pkg == wantPkg { return true }
+    bytes.strLen(t.pkg) == 0 && curPkg == wantPkg
+}
+
+func isEncapsulatedStdHandle(t: *types.Type, curPkg: string) bool {
+    if t.kind != types.KIND_STRUCT { return false }
+    isStdNamedType(t, curPkg, "atomic", "AtomicI64") ||
+    isStdNamedType(t, curPkg, "atomic", "AtomicBool") ||
+    isStdNamedType(t, curPkg, "bytes", "Bytes") ||
+    isStdNamedType(t, curPkg, "list", "StrList") ||
+    isStdNamedType(t, curPkg, "list", "I64List") ||
+    isStdNamedType(t, curPkg, "list", "U8List") ||
+    isStdNamedType(t, curPkg, "map", "StrMap") ||
+    isStdNamedType(t, curPkg, "http", "Server") ||
+    isStdNamedType(t, curPkg, "http", "Request") ||
+    isStdNamedType(t, curPkg, "http", "Response") ||
+    isStdNamedType(t, curPkg, "net", "TcpListener") ||
+    isStdNamedType(t, curPkg, "net", "TcpStream") ||
+    isStdNamedType(t, curPkg, "random", "Rng") ||
+    isStdNamedType(t, curPkg, "thread", "Thread")
+}
+
+func isCopyStdHandle(t: *types.Type, curPkg: string) bool {
+    if t.kind != types.KIND_STRUCT { return false }
+    isStdNamedType(t, curPkg, "atomic", "AtomicI64") ||
+    isStdNamedType(t, curPkg, "atomic", "AtomicBool")
+}
+
+func typeVisitKey(a: *mem.Arena, t: *types.Type, curPkg: string) string {
+    p := if bytes.strLen(t.pkg) == 0 : curPkg ? t.pkg
+    arena_list.arenaConcat(a, p, arena_list.arenaConcat(a, "::", t.name))
 }
 
 func addBorrowSrcList(out: *arena_list.ArenaList, sym: *null_own.Symbol) {
@@ -2386,6 +2429,245 @@ impl Analyzer {
         types.makeFuncType(a.arena, ptypes, rt)
     }
 
+    func isCapturedOuterSym(a: *Analyzer, sym: *null_own.Symbol) bool {
+        if a.closureStack.len() == 0 { return false }
+        if sym.scopeDepth <= 1 { return false }
+        if sym.kind == null_own.SYM_FUNC || sym.kind == null_own.SYM_STRUCT ||
+           sym.kind == null_own.SYM_ENUM || sym.kind == null_own.SYM_TYPE {
+            return false
+        }
+        unsafe fr := a.closureStack.get(a.closureStack.len() - 1) as *ClosureFrame
+        sym.scopeDepth <= fr.outerDepth
+    }
+
+    func emitCapturedMutError(a: *Analyzer, sym: *null_own.Symbol, line: usize, col: usize) {
+        msg := arena_list.arenaConcat(a.arena, "cannot assign to captured variable '", arena_list.arenaConcat(a.arena, sym.name, "' inside a closure"))
+        note := "note: closures capture outer variables by value or move; copy into a local variable inside the closure or use 'atomic.AtomicI64' for shared mutable state"
+        if sym.line >= 1 {
+            a.addDiagCtx(line, col, sym.line, sym.col, "captured variable declared here", "E0204", "mutability", msg, "captured variables are immutable inside closures", note)
+        } else {
+            a.addDiag(line, col, "E0204", "mutability", msg, "captured variables are immutable inside closures", note)
+        }
+    }
+
+    func containsPointerType(a: *Analyzer, tOpt: ?*types.Type, visited: *arena_map.ArenaStrMap) bool {
+        if tOpt == null { return false }
+        let t: *types.Type = tOpt
+        if t.kind == types.KIND_POINTER { return true }
+        if t.kind == types.KIND_OPTIONAL || t.kind == types.KIND_FALLIBLE || t.kind == types.KIND_ARRAY || t.kind == types.KIND_GENERIC {
+            return a.containsPointerType(t.elem, visited)
+        }
+        if t.kind == types.KIND_STRUCT {
+            if isEncapsulatedStdHandle(t, a.pkgName) { return false }
+            key := typeVisitKey(a.arena, t, a.pkgName)
+            if visited.has(key) { return false }
+            unsafe visited.set(key, t as *u8)
+            sdOpt := a.lookupStructDecl(t)
+            if sdOpt == null { return false }
+            let sd: *ast.StructDecl = sdOpt
+            dp := if bytes.strLen(t.pkg) == 0 : a.pkgName ? t.pkg
+            let fi: usize = 0
+            while fi < sd.fields.len() {
+                fd := sd.fields.get(fi)
+                ft := a.resolveAstTypeInPkg(fd.ty, dp)
+                if a.containsPointerType(ft, visited) { return true }
+                fi = fi + 1
+            }
+            return false
+        }
+        if t.kind == types.KIND_ENUM {
+            key := typeVisitKey(a.arena, t, a.pkgName)
+            if visited.has(key) { return false }
+            unsafe visited.set(key, t as *u8)
+            edOpt := a.lookupEnumDecl(t)
+            if edOpt == null { return false }
+            let ed: *ast.EnumDecl = edOpt
+            dp := if bytes.strLen(t.pkg) == 0 : a.pkgName ? t.pkg
+            let vi: usize = 0
+            while vi < ed.variants.len() {
+                vd := ed.variants.get(vi)
+                let fi: usize = 0
+                while fi < vd.fields.len() {
+                    fd := vd.fields.get(fi)
+                    ft := a.resolveAstTypeInPkg(fd.ty, dp)
+                    if a.containsPointerType(ft, visited) { return true }
+                    fi = fi + 1
+                }
+                vi = vi + 1
+            }
+            return false
+        }
+        false
+    }
+
+    func isCopyCaptureType(a: *Analyzer, tOpt: ?*types.Type, visited: *arena_map.ArenaStrMap) bool {
+        if tOpt == null { return true }
+        let t: *types.Type = tOpt
+        if t.kind == types.KIND_INT || t.kind == types.KIND_FLOAT || t.kind == types.KIND_BOOL ||
+           t.kind == types.KIND_VOID || t.kind == types.KIND_NEVER || t.kind == types.KIND_NULL ||
+           t.kind == types.KIND_RANGE {
+            return true
+        }
+        if t.kind == types.KIND_STRING || t.kind == types.KIND_GENERIC ||
+           t.kind == types.KIND_FALLIBLE || t.kind == types.KIND_ERROR ||
+           t.kind == types.KIND_POINTER || t.kind == types.KIND_UNKNOWN {
+            return false
+        }
+        if t.kind == types.KIND_FUNC {
+            return !t.isMoveOnly
+        }
+        if t.kind == types.KIND_OPTIONAL || t.kind == types.KIND_ARRAY {
+            return a.isCopyCaptureType(t.elem, visited)
+        }
+        if t.kind == types.KIND_STRUCT {
+            if isCopyStdHandle(t, a.pkgName) { return true }
+            if isEncapsulatedStdHandle(t, a.pkgName) { return false }
+            key := typeVisitKey(a.arena, t, a.pkgName)
+            if visited.has(key) { return true }
+            unsafe visited.set(key, t as *u8)
+            sdOpt := a.lookupStructDecl(t)
+            if sdOpt == null { return false }
+            let sd: *ast.StructDecl = sdOpt
+            dp := if bytes.strLen(t.pkg) == 0 : a.pkgName ? t.pkg
+            let fi: usize = 0
+            while fi < sd.fields.len() {
+                fd := sd.fields.get(fi)
+                ft := a.resolveAstTypeInPkg(fd.ty, dp)
+                if !a.isCopyCaptureType(ft, visited) { return false }
+                fi = fi + 1
+            }
+            return true
+        }
+        if t.kind == types.KIND_ENUM {
+            key := typeVisitKey(a.arena, t, a.pkgName)
+            if visited.has(key) { return true }
+            unsafe visited.set(key, t as *u8)
+            edOpt := a.lookupEnumDecl(t)
+            if edOpt == null { return false }
+            let ed: *ast.EnumDecl = edOpt
+            dp := if bytes.strLen(t.pkg) == 0 : a.pkgName ? t.pkg
+            let vi: usize = 0
+            while vi < ed.variants.len() {
+                vd := ed.variants.get(vi)
+                let fi: usize = 0
+                while fi < vd.fields.len() {
+                    fd := vd.fields.get(fi)
+                    ft := a.resolveAstTypeInPkg(fd.ty, dp)
+                    if !a.isCopyCaptureType(ft, visited) { return false }
+                    fi = fi + 1
+                }
+                vi = vi + 1
+            }
+            return true
+        }
+        false
+    }
+
+    func isSendSafeType(a: *Analyzer, tOpt: ?*types.Type, visited: *arena_map.ArenaStrMap) bool {
+        if tOpt == null { return false }
+        let t: *types.Type = tOpt
+        if t.kind == types.KIND_INT || t.kind == types.KIND_FLOAT || t.kind == types.KIND_BOOL ||
+           t.kind == types.KIND_VOID || t.kind == types.KIND_NEVER || t.kind == types.KIND_NULL ||
+           t.kind == types.KIND_RANGE || t.kind == types.KIND_STRING {
+            return true
+        }
+        if t.kind == types.KIND_OPTIONAL || t.kind == types.KIND_FALLIBLE ||
+           t.kind == types.KIND_ARRAY || t.kind == types.KIND_GENERIC {
+            return a.isSendSafeType(t.elem, visited)
+        }
+        if t.kind == types.KIND_STRUCT {
+            if isEncapsulatedStdHandle(t, a.pkgName) { return true }
+            key := typeVisitKey(a.arena, t, a.pkgName)
+            if visited.has(key) { return true }
+            unsafe visited.set(key, t as *u8)
+            sdOpt := a.lookupStructDecl(t)
+            if sdOpt == null { return false }
+            let sd: *ast.StructDecl = sdOpt
+            dp := if bytes.strLen(t.pkg) == 0 : a.pkgName ? t.pkg
+            let fi: usize = 0
+            while fi < sd.fields.len() {
+                fd := sd.fields.get(fi)
+                ft := a.resolveAstTypeInPkg(fd.ty, dp)
+                if !a.isSendSafeType(ft, visited) { return false }
+                fi = fi + 1
+            }
+            return true
+        }
+        if t.kind == types.KIND_ENUM {
+            key := typeVisitKey(a.arena, t, a.pkgName)
+            if visited.has(key) { return true }
+            unsafe visited.set(key, t as *u8)
+            edOpt := a.lookupEnumDecl(t)
+            if edOpt == null { return false }
+            let ed: *ast.EnumDecl = edOpt
+            dp := if bytes.strLen(t.pkg) == 0 : a.pkgName ? t.pkg
+            let vi: usize = 0
+            while vi < ed.variants.len() {
+                vd := ed.variants.get(vi)
+                let fi: usize = 0
+                while fi < vd.fields.len() {
+                    fd := vd.fields.get(fi)
+                    ft := a.resolveAstTypeInPkg(fd.ty, dp)
+                    if !a.isSendSafeType(ft, visited) { return false }
+                    fi = fi + 1
+                }
+                vi = vi + 1
+            }
+            return true
+        }
+        false
+    }
+
+    func checkThreadSpawnArg(a: *Analyzer, argId: ast.ExprId, line: usize, col: usize) {
+        if ast.isNoExpr(argId) { return }
+        let arg: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, argId)
+        note := "note: only Send-safe types (primitives, owned strings, collections, atomics, and structs or enums made of them) may be captured by 'thread.spawn'"
+        if arg.kind == ast.EXPR_FUNC {
+            unsafe infoOpt := a.closureExprInfo.get(arg as *u8)
+            if infoOpt != null {
+                unsafe info := infoOpt as *ClosureExprInfo
+                if !info.isSendSafe {
+                    msg := arena_list.arenaConcat(a.arena, "cannot send ", arena_list.arenaConcat(a.arena, info.nonSendReason, " to another thread"))
+                    a.addDiag(arg.line, arg.col, "E0624", "ownership", msg, "captured value is not allowed across threads", note)
+                }
+            }
+            return
+        }
+        if arg.kind == ast.EXPR_IDENT {
+            sOpt := a.scope.resolve(arg.text)
+            if sOpt == null { return }
+            let sym: *null_own.Symbol = sOpt
+            if sym.kind == null_own.SYM_FUNC { return }
+            unsafe vOpt := a.own.vars.get(sym as *u8)
+            if vOpt != null {
+                unsafe vo := vOpt as *null_own.VarOwnership
+                if vo.hasClosureInfo {
+                    if !vo.isSendSafeClosure {
+                        msg := arena_list.arenaConcat(a.arena, "cannot send ", arena_list.arenaConcat(a.arena, vo.nonSendReason, " to another thread"))
+                        a.addDiag(arg.line, arg.col, "E0624", "ownership", msg, "captured value is not allowed across threads", note)
+                    }
+                    return
+                }
+            }
+            msg := arena_list.arenaConcat(a.arena, "cannot send unverified function value '", arena_list.arenaConcat(a.arena, sym.name, "' to another thread"))
+            a.addDiag(arg.line, arg.col, "E0624", "ownership", msg, "function value captures cannot be proven Send-safe", note)
+            return
+        }
+        if arg.kind == ast.EXPR_FIELD {
+            tOpt := ast.getExprType(a.astArenas, argId)
+            if tOpt != null {
+                unsafe t := tOpt as *types.Type
+                if t.kind == types.KIND_FUNC && !ast.isNoExpr(arg.left) {
+                    let obj: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, arg.left)
+                    if obj.kind == ast.EXPR_IDENT && a.importedPkgs.has(obj.text) && a.scope.resolve(obj.text) == null {
+                        return
+                    }
+                }
+            }
+        }
+        a.addDiag(arg.line, arg.col, "E0624", "ownership", "cannot send unverified function expression to another thread", "function value captures cannot be proven Send-safe", note)
+    }
+
     func recordClosureCapture(a: *Analyzer, sym: *null_own.Symbol, bt: *types.Type) {
         if a.closureStack.len() == 0 { return }
         if sym.scopeDepth <= 1 { return }
@@ -2440,7 +2722,7 @@ impl Analyzer {
         a.scope = lamScope
         a.curFunc = fn
         prevUnsafe := a.unsafeDepth
-        if fn.isUnsafe { a.unsafeDepth = a.unsafeDepth + 1 }
+        a.unsafeDepth = if fn.isUnsafe : 1 ? 0
         a.curRetType = retType
         a.nullEnv = null_own.newNullEnv(a.arena)
         a.own.enterScope()
@@ -2479,17 +2761,38 @@ impl Analyzer {
 
         a.own.exitScope()
         _ := a.closureStack.pop()
+        a.unsafeDepth = prevUnsafe
         a.scope = prevScope
         a.curFunc = prevFunc
         a.curRetType = prevRet
         a.nullEnv = prevEnv
+        let hasNonCopyCap: bool = false
+        let allCapsSendSafe: bool = true
+        let firstNonSendDesc: string = ""
+        astCaps := arena_list.newArenaList(a.arena, fr.captures.len())
         let cci: usize = 0
         while cci < fr.captures.len() {
             unsafe cc := fr.captures.get(cci) as *ClosureCapture
-            if isStringLikeType(cc.ty) {
-                csOpt := fr.seen.get(cc.name)
-                if csOpt != null {
-                    unsafe let cs: *null_own.Symbol = csOpt as *null_own.Symbol
+            unsafe astCaps.push(ast.newClosureCapture(a.arena, cc.name, cc.isMut) as *u8)
+            csOpt := fr.seen.get(cc.name)
+            if csOpt != null {
+                unsafe let cs: *null_own.Symbol = csOpt as *null_own.Symbol
+                vPtr := arena_map.newArenaStrMap(a.arena, 8)
+                vCopy := arena_map.newArenaStrMap(a.arena, 8)
+                vSend := arena_map.newArenaStrMap(a.arena, 8)
+                if a.containsPointerType(cc.ty, vPtr) {
+                    msg := arena_list.arenaConcat(a.arena, "cannot capture pointer '", arena_list.arenaConcat(a.arena, cs.name, "' in a closure"))
+                    note := "note: pass an owned value or use 'atomic.AtomicI64' or 'atomic.AtomicBool' instead of capturing a pointer"
+                    if cs.line >= 1 {
+                        a.addDiagCtx(ex.line, ex.col, cs.line, cs.col, "declared here", "E0624", "ownership", msg, "captured pointers may outlive the scope they point to", note)
+                    } else {
+                        a.addDiag(ex.line, ex.col, "E0624", "ownership", msg, "captured pointers may outlive the scope they point to", note)
+                    }
+                    allCapsSendSafe = false
+                    if bytes.strLen(firstNonSendDesc) == 0 {
+                        firstNonSendDesc = arena_list.arenaConcat(a.arena, "'", arena_list.arenaConcat(a.arena, cs.name, arena_list.arenaConcat(a.arena, "' of type '", arena_list.arenaConcat(a.arena, types.typeString(a.arena, cc.ty), "'"))))
+                    }
+                } else if isStringLikeType(cc.ty) {
                     if a.own.isBorrowedStrVar(cs) || cs.kind == null_own.SYM_FIELD {
                         msg := arena_list.arenaConcat(a.arena, "cannot capture borrowed string '", arena_list.arenaConcat(a.arena, cs.name, "' in a closure"))
                         note := "note: bind a copy with 'let sCopy := s.copy()' before the closure and capture 'sCopy'"
@@ -2502,13 +2805,32 @@ impl Analyzer {
                         a.own.markStrMoved(cs, "closure", cs.name, ex.line, ex.col)
                         a.flushOwnErrors()
                     }
+                    hasNonCopyCap = true
+                } else {
+                    if !a.isCopyCaptureType(cc.ty, vCopy) {
+                        a.own.markMovedByClosure(cs, ex.line, ex.col)
+                        a.flushOwnErrors()
+                        hasNonCopyCap = true
+                    }
+                    if !a.isSendSafeType(cc.ty, vSend) {
+                        allCapsSendSafe = false
+                        if bytes.strLen(firstNonSendDesc) == 0 {
+                            firstNonSendDesc = arena_list.arenaConcat(a.arena, "'", arena_list.arenaConcat(a.arena, cs.name, arena_list.arenaConcat(a.arena, "' of type '", arena_list.arenaConcat(a.arena, types.typeString(a.arena, cc.ty), "'"))))
+                        }
+                    }
                 }
             }
             cci = cci + 1
         }
 
-        ex.captures = fr.captures
+        ex.captures = astCaps
         fnType := types.makeFuncType(a.arena, ptypes, retType)
+        fnType.isMoveOnly = hasNonCopyCap
+        unsafe cInfo := arena_list.arenaAllocZeroed(a.arena, sizeof(ClosureExprInfo)) as *ClosureExprInfo
+        cInfo.isMoveOnly = hasNonCopyCap
+        cInfo.isSendSafe = allCapsSendSafe
+        cInfo.nonSendReason = arena_list.arenaDupStr(a.arena, firstNonSendDesc)
+        unsafe a.closureExprInfo.set(ex as *u8, cInfo as *u8)
         unsafe a.nodeTypes.set(ex as *u8, fnType as *u8)
         unsafe a.nodeTypes.set(fn as *u8, retType as *u8)
         fnType
@@ -2582,8 +2904,12 @@ impl Analyzer {
                         return a.unknownType()
                     }
                     let sym: *null_own.Symbol = symOpt
-                    a.own.checkBorrow(sym, sym.isMut, pe.line, pe.col)
-                    a.flushOwnErrors()
+                    if a.isCapturedOuterSym(sym) {
+                        a.emitCapturedMutError(sym, pe.line, pe.col)
+                    } else {
+                        a.own.checkBorrow(sym, sym.isMut, pe.line, pe.col)
+                        a.flushOwnErrors()
+                    }
                     let bt: *types.Type = if sym.resolvedType != null : sym.resolvedType ? a.unknownType()
                     unsafe a.nodeTypes.set(r as *u8, bt as *u8)
                     if sym.isMut { a.nullEnv.invalidateSymbol(sym) }
@@ -2597,8 +2923,12 @@ impl Analyzer {
                 symOpt := a.scope.resolve(id.text)
                 if symOpt != null {
                     let sym: *null_own.Symbol = symOpt
-                    a.own.checkBorrow(sym, sym.isMut, pe.line, pe.col)
-                    a.flushOwnErrors()
+                    if a.isCapturedOuterSym(sym) {
+                        a.emitCapturedMutError(sym, pe.line, pe.col)
+                    } else {
+                        a.own.checkBorrow(sym, sym.isMut, pe.line, pe.col)
+                        a.flushOwnErrors()
+                    }
                     if sym.isMut { a.nullEnv.invalidateSymbol(sym) }
                 }
             }
@@ -3152,6 +3482,17 @@ impl Analyzer {
                 } else {
                     arg := ast.getExprFromArenas(a.astArenas, slotId)
                     argType := a.analyzeExpr(slotId, moveArg)
+                    if pkg == "thread" && fn.name == "spawn" && si == 0 {
+                        a.checkThreadSpawnArg(slotId, arg.line, arg.col)
+                    }
+                    if arg.kind == ast.EXPR_IDENT {
+                        mSymOpt := a.scope.resolve(arg.text)
+                        if mSymOpt != null {
+                            let mSym: *null_own.Symbol = mSymOpt
+                            a.own.markMoveOnlyClosureMoved(mSym, fn.name, arg.line, arg.col)
+                            a.flushOwnErrors()
+                        }
+                    }
                     if !fn.isExtern && isPtrOrOptPtr(pt) {
                         a.checkRawPtrToRef(slotId, pt, arg.line, arg.col)
                     }
@@ -4602,6 +4943,34 @@ impl Analyzer {
             }
             a.own.setVerifiedRef(sym, a.isVerifiedRefExpr(st.expr))
         }
+        if !ast.isNoExpr(st.expr) && finalT.kind == types.KIND_FUNC {
+            let rhsCl: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, st.expr)
+            if rhsCl.kind == ast.EXPR_FUNC {
+                unsafe ciOpt := a.closureExprInfo.get(rhsCl as *u8)
+                if ciOpt != null {
+                    unsafe ci := ciOpt as *ClosureExprInfo
+                    a.own.setClosureInfo(sym, ci.isMoveOnly, ci.isSendSafe, ci.nonSendReason)
+                }
+            } else if rhsCl.kind == ast.EXPR_IDENT {
+                rSymOpt := a.scope.resolve(rhsCl.text)
+                if rSymOpt != null {
+                    let rSym: *null_own.Symbol = rSymOpt
+                    if rSym.kind == null_own.SYM_FUNC {
+                        a.own.setClosureInfo(sym, false, true, "")
+                    } else {
+                        unsafe rvOpt := a.own.vars.get(rSym as *u8)
+                        if rvOpt != null {
+                            unsafe rvo := rvOpt as *null_own.VarOwnership
+                            if rvo.hasClosureInfo {
+                                a.own.setClosureInfo(sym, rvo.isMoveOnlyClosure, rvo.isSendSafeClosure, rvo.nonSendReason)
+                                a.own.markMoveOnlyClosureMoved(rSym, sym.name, st.line, st.col)
+                                a.flushOwnErrors()
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if !ast.isNoExpr(st.expr) && a.scope.depth <= 1 && a.isVerifiedRefExpr(st.expr) {
             a.addDiag(st.line, st.col, "E0624", "ownership", arena_list.arenaConcat(a.arena, "cannot store a borrowed reference in global variable '", arena_list.arenaConcat(a.arena, sym.name, "'")), "borrowed references cannot be stored in globals", "copy the value or store an owned value instead")
         }
@@ -4736,7 +5105,9 @@ impl Analyzer {
                 return
             }
             let sym: *null_own.Symbol = sOpt
-            if !sym.isMut {
+            if a.isCapturedOuterSym(sym) {
+                a.emitCapturedMutError(sym, st.line, st.col)
+            } else if !sym.isMut {
                 msg := arena_list.arenaConcat(a.arena, "cannot assign to constant '", arena_list.arenaConcat(a.arena, sym.name, "'"))
                 note := arena_list.arenaConcat(a.arena, "note: declare '", arena_list.arenaConcat(a.arena, sym.name, "' with 'let' or ':=' if it needs to change"))
                 if sym.line >= 1 {
@@ -4888,6 +5259,34 @@ impl Analyzer {
                 }
             }
             if aliases.len() > 0 { a.own.setAliases(sym, aliases) }
+            if !ast.isNoExpr(st.expr) && dt.kind == types.KIND_FUNC {
+                let rhsClA: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, st.expr)
+                if rhsClA.kind == ast.EXPR_FUNC {
+                    unsafe ciOpt := a.closureExprInfo.get(rhsClA as *u8)
+                    if ciOpt != null {
+                        unsafe ci := ciOpt as *ClosureExprInfo
+                        a.own.setClosureInfo(sym, ci.isMoveOnly, ci.isSendSafe, ci.nonSendReason)
+                    }
+                } else if rhsClA.kind == ast.EXPR_IDENT {
+                    rSymOpt := a.scope.resolve(rhsClA.text)
+                    if rSymOpt != null {
+                        let rSym: *null_own.Symbol = rSymOpt
+                        if rSym.kind == null_own.SYM_FUNC {
+                            a.own.setClosureInfo(sym, false, true, "")
+                        } else {
+                            unsafe rvOpt := a.own.vars.get(rSym as *u8)
+                            if rvOpt != null {
+                                unsafe rvo := rvOpt as *null_own.VarOwnership
+                                if rvo.hasClosureInfo {
+                                    a.own.setClosureInfo(sym, rvo.isMoveOnlyClosure, rvo.isSendSafeClosure, rvo.nonSendReason)
+                                    a.own.markMoveOnlyClosureMoved(rSym, sym.name, st.line, st.col)
+                                    a.flushOwnErrors()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             a.nullEnv.invalidateSymbol(sym)
             if dt.kind == types.KIND_OPTIONAL {
                 let nst: i32 = null_own.NULL_MAYBE
@@ -4901,6 +5300,19 @@ impl Analyzer {
         }
 
         // Field / Index / Deref target
+        if tgt.kind == ast.EXPR_FIELD || tgt.kind == ast.EXPR_INDEX {
+            let capRid: ast.ExprId = rootIdent(a.astArenas, st.target)
+            if !ast.isNoExpr(capRid) {
+                let capRN: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, capRid)
+                capSymOpt := a.scope.resolve(capRN.text)
+                if capSymOpt != null {
+                    let capSym: *null_own.Symbol = capSymOpt
+                    if a.isCapturedOuterSym(capSym) {
+                        a.emitCapturedMutError(capSym, st.line, st.col)
+                    }
+                }
+            }
+        }
         let targetType: *types.Type = a.unknownType()
         if tgt.kind == ast.EXPR_PREFIX && tgt.op == "*" {
             rt := a.analyzeExpr(tgt.right, true)

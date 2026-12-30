@@ -404,9 +404,8 @@ pub {
             unsafe caps := ex.captures as *arena_list.ArenaList
             let ci: usize = 0
             while ci < caps.len() {
-                // ClosureCapture starts with name: string
-                capPtr := caps.get(ci)
-                unsafe cName := arena_list.arenaDupStr(cg.arena, __ptr_to_str(*(capPtr as *usize) as *u8))
+                unsafe cap := caps.get(ci) as *ast.ClosureCapture
+                cName := arena_list.arenaDupStr(cg.arena, cap.name)
                 lvOpt := savedFunc.lookupLocal(cName)
                 if lvOpt != null {
                     let lv: *codegen_types.LocalVar = lvOpt
@@ -462,6 +461,22 @@ pub {
             b3.appendStr(sz)
             b3.push(')')
             cg.pushInstr(cg.curBB(), b3.toString())
+
+            envNull := cg.newTemp()
+            enb := arena_list.newArenaBuf(cg.arena, 48)
+            enb.appendStr(envNull)
+            enb.appendStr(" = icmp eq ptr ")
+            enb.appendStr(envPtrReg)
+            enb.appendStr(", null")
+            cg.pushInstr(cg.curBB(), enb.toString())
+            oomBB := cg.newBasicBlock("closure.oom")
+            okBB := cg.newBasicBlock("closure.ok")
+            cg.emitCondBr(cg.curBB(), envNull, oomBB.name, okBB.name)
+            unsafe savedFunc.blocks.push(oomBB as *u8)
+            savedFunc.currentBB = oomBB
+            emitGenericOobPanic(cg, "panic: closure environment allocation failed\n")
+            unsafe savedFunc.blocks.push(okBB as *u8)
+            savedFunc.currentBB = okBB
 
             let gi: usize = 0
             while gi < capNames.len() {

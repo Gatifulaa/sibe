@@ -1,0 +1,233 @@
+import {
+    std/atomic
+    std/bytes
+    std/http
+    std/io
+    std/mem
+    std/os
+    std/thread
+    backend/syscalls_thread
+    backend/target
+    codegen/codegen
+    codegen/codegen_types
+    driver/driver
+    frontend/ast
+    frontend/parser
+    sema/sema
+    support/arena_list
+}
+
+func assertSemaErr(a: *mem.Arena, src: string, name: string, code: string) {
+    prog := parser.parseProgram(a, src, name)
+    if prog.errors.len() != 0 {
+        unsafe pe := prog.errors.get(0) as *ast.ParseError
+        panic("parse error in {}: {}", name, pe.msg)
+    }
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    if an.errors.len() == 0 {
+        panic("expected {} in {}, got 0 errors", code, name)
+    }
+    unsafe msg := __ptr_to_str(an.errors.get(0))
+    if !bytes.strContains(msg, code) {
+        panic("expected {} in {}, got: {}", code, name, msg)
+    }
+}
+
+func assertSemaErrHasNote(a: *mem.Arena, src: string, name: string, code: string) {
+    prog := parser.parseProgram(a, src, name)
+    if prog.errors.len() != 0 {
+        unsafe pe := prog.errors.get(0) as *ast.ParseError
+        panic("parse error in {}: {}", name, pe.msg)
+    }
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    if an.errors.len() == 0 {
+        panic("expected {} in {}, got 0 errors", code, name)
+    }
+    unsafe msg := __ptr_to_str(an.errors.get(0))
+    if !bytes.strContains(msg, code) {
+        panic("expected {} in {}, got: {}", code, name, msg)
+    }
+    if !bytes.strContains(msg, "note:") {
+        panic("expected note: in {} ({}), got: {}", name, code, msg)
+    }
+}
+
+func checkDriverFailContains(a: *mem.Arena, tag: string, src: string, wantSub: string) {
+    td := os.tempDir()
+    p := os.joinPath(td, bytes.strConcat("sibe_ct_", bytes.strConcat(tag, ".sib"))).copy()
+    assert(io.writeFile(p, src), "write temp source")
+    cfg := driver.newBuildConfig(a)
+    cfg.inputFile = p.copy()
+    cfg.quiet = true
+    res := driver.loadPackageGraph(a, cfg)
+    _ := os.removeFile(p)
+    assert(!res.ok, bytes.strConcat("expected failure in ", tag))
+    assert(bytes.strContains(res.err, wantSub), bytes.strConcat(tag, bytes.strConcat(": unexpected error: ", res.err)))
+}
+
+func checkDriverOk(a: *mem.Arena, tag: string, src: string) {
+    td := os.tempDir()
+    p := os.joinPath(td, bytes.strConcat("sibe_ct_ok_", bytes.strConcat(tag, ".sib"))).copy()
+    assert(io.writeFile(p, src), "write temp source")
+    cfg := driver.newBuildConfig(a)
+    cfg.inputFile = p.copy()
+    cfg.quiet = true
+    res := driver.loadPackageGraph(a, cfg)
+    _ := os.removeFile(p)
+    assert(res.ok, bytes.strConcat(tag, bytes.strConcat(": expected ok, got: ", res.err)))
+}
+
+@test
+func test_closure_pointer_capture_rejected() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // 1. Returned closure capturing *T / ?*T / &x
+    assertSemaErr(a, "func bad() func() i32 {\n    let x: i32 = 10\n    p := &x\n    return func() i32 { *p }\n}\n", "ret_ptr_closure.sib", "E0624")
+    assertSemaErr(a, "func bad(p: ?*i32) func() i32 {\n    return func() i32 {\n        if p == null { return 0 }\n        *p\n    }\n}\n", "ret_opt_ptr_closure.sib", "E0624")
+
+    // 2. Pointer captured by HTTP server handler
+    checkDriverFailContains(a, "srv_handle_ptr",
+        "import std/http\nfunc main() {\n    let count: i32 = 0\n    p := &count\n    srv := http.listen(\"127.0.0.1:0\")\n    srv.handle(\"GET\", \"/x\", func(req: http.Request) http.Response {\n        _ := *p\n        http.text(200, \"ok\")\n    })\n    srv.close()\n}\n",
+        "semantic analysis failed")
+
+    // 3. Pointer / non-Send types captured by thread.spawn
+    checkDriverFailContains(a, "spawn_ptr",
+        "import std/thread\nfunc main() {\n    let x: i64 = 0\n    p := &x\n    h := thread.spawn(func() i64 {\n        *p = 1\n        0\n    })\n    _ := h.join()\n}\n",
+        "semantic analysis failed")
+
+    checkDriverFailContains(a, "spawn_struct_ptr",
+        "import std/thread\nstruct Wrap { pub p: *i64 }\nfunc main() {\n    let x: i64 = 0\n    w := Wrap { p: &x }\n    h := thread.spawn(func() i64 {\n        *w.p\n    })\n    _ := h.join()\n}\n",
+        "semantic analysis failed")
+
+    checkDriverFailContains(a, "spawn_enum_ptr",
+        "import std/thread\nenum MaybePtr { Some { p: *i64 }, None }\nfunc main() {\n    let x: i64 = 0\n    e := MaybePtr.Some { p: &x }\n    h := thread.spawn(func() i64 {\n        match e { MaybePtr.Some { p } => *p, MaybePtr.None => 0 }\n    })\n    _ := h.join()\n}\n",
+        "semantic analysis failed")
+
+    checkDriverFailContains(a, "spawn_list_ptr",
+        "import std/mem\nimport std/thread\nfunc main() {\n    let r: mem.Arena = mem.createScratchArena()\n    let a: *mem.Arena = &r\n    unsafe p := a.alloc(sizeof(i32)) as *i32\n    let xs: List<*i32> = []\n    xs.push(p)\n    h := thread.spawn(func() i64 {\n        i64(xs.len())\n    })\n    _ := h.join()\n    unsafe a.destroy()\n}\n",
+        "semantic analysis failed")
+
+    checkDriverFailContains(a, "spawn_arena",
+        "import std/mem\nimport std/thread\nfunc main() {\n    let r: mem.Arena = mem.createScratchArena()\n    h := thread.spawn(func() i64 {\n        unsafe r.reset()\n        0\n    })\n    _ := h.join()\n    unsafe r.destroy()\n}\n",
+        "semantic analysis failed")
+
+    checkDriverFailContains(a, "srv_use_after_move",
+        "import std/http\nimport std/thread\nfunc main() {\n    srv := http.listen(\"127.0.0.1:0\")\n    h := thread.spawn(func() i64 {\n        let s: http.Server = srv\n        _ := s.acceptOnce()\n        s.close()\n        0\n    })\n    srv.close()\n    _ := h.join()\n}\n",
+        "semantic analysis failed")
+
+    checkDriverFailContains(a, "spawn_unknown_fn_param",
+        "import std/thread\nfunc run(f: func() i64) i64 {\n    h := thread.spawn(f)\n    h.join()\n}\nfunc main() { }\n",
+        "semantic analysis failed")
+
+    // 4. Private AtomicI64.inner / AtomicBool.inner rejected from user code
+    checkDriverFailContains(a, "atomic_private_inner",
+        "import std/atomic\nfunc main() {\n    x := atomic.atomicI64(1)\n    unsafe _ := *x.inner\n}\n",
+        "semantic analysis failed")
+
+    unsafe a.destroy()
+}
+
+@test
+func test_closure_immutable_captures_and_move_only_rules() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // Assigning to captured variable inside closure must fail with E0204 + note:
+    assertSemaErrHasNote(a, "func main() {\n    let x: i32 = 1\n    f := func() i32 {\n        x = 2\n        x\n    }\n    _ := f()\n}\n", "mut_cap_ident.sib", "E0204")
+    assertSemaErrHasNote(a, "struct Box { pub v: i32 }\nfunc main() {\n    let b: Box = Box { v: 1 }\n    f := func() i32 {\n        b.v = 2\n        b.v\n    }\n    _ := f()\n}\n", "mut_cap_field.sib", "E0204")
+    assertSemaErrHasNote(a, "func main() {\n    let x: i32 = 1\n    f := func() i32 {\n        _ := &x\n        x\n    }\n    _ := f()\n}\n", "addr_cap_ident.sib", "E0204")
+
+    // Use after moving non-Copy value into closure must fail with E0620
+    assertSemaErr(a, "func main() {\n    s := format(\"hi\")\n    f := func() i64 {\n        println(s)\n        0\n    }\n    println(s)\n    _ := f()\n}\n", "use_after_move_str.sib", "E0620")
+    assertSemaErr(a, "func main() {\n    let xs: List<i32> = []\n    xs.push(1)\n    f := func() i64 {\n        i64(xs.len())\n    }\n    _ := xs.len()\n    _ := f()\n}\n", "use_after_move_list.sib", "E0620")
+    assertSemaErr(a, "struct Pair { pub a: i32, pub b: string }\nfunc main() {\n    p := Pair { a: 1, b: format(\"x\") }\n    f := func() i32 {\n        p.a\n    }\n    _ := p.a\n    _ := f()\n}\n", "use_after_move_struct.sib", "E0620")
+
+    // Same move-only closure passed to two thread.spawn calls must fail
+    checkDriverFailContains(a, "move_only_two_threads",
+        "import std/thread\nfunc main() {\n    let xs: List<i32> = []\n    xs.push(42)\n    worker := func() i64 {\n        i64(xs.get(0))\n    }\n    h1 := thread.spawn(worker)\n    h2 := thread.spawn(worker)\n    _ := h1.join()\n    _ := h2.join()\n}\n",
+        "semantic analysis failed")
+
+    // Copy-only closure passed to multiple threads is allowed
+    checkDriverOk(a, "copy_two_threads",
+        "import std/atomic\nimport std/thread\nfunc main() {\n    cnt := atomic.atomicI64(0)\n    worker := func() i64 {\n        cnt.add(1)\n    }\n    h1 := thread.spawn(worker)\n    h2 := thread.spawn(worker)\n    _ := h1.join()\n    _ := h2.join()\n}\n")
+
+    unsafe a.destroy()
+}
+
+@test
+func test_closure_unsafe_depth_isolation() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // Safe closure inside unsafe { ... } must NOT inherit unsafeDepth
+    assertSemaErr(a, "func main() {\n    unsafe {\n        f := func() i32 {\n            _ := __alloc(8)\n            0\n        }\n        _ := f()\n    }\n}\n", "safe_closure_in_unsafe.sib", "E0625")
+
+    // Safe closure inside unsafe func must NOT inherit unsafeDepth
+    assertSemaErr(a, "unsafe func outer() {\n    f := func() i32 {\n        _ := __alloc(8)\n        0\n    }\n    _ := f()\n}\n", "safe_closure_in_unsafe_fn.sib", "E0625")
+
+    // Statement after closure containing unsafe must NOT inherit unsafeDepth
+    assertSemaErr(a, "func main() {\n    f := func() i32 {\n        unsafe _ := __alloc(8)\n        0\n    }\n    _ := __alloc(8)\n    _ := f()\n}\n", "after_unsafe_in_closure.sib", "E0625")
+
+    unsafe a.destroy()
+}
+
+struct CopyPt { pub x: i64, pub y: i64 }
+
+@test
+func test_closure_multi_capture_and_thread_move_runtime() {
+    // Multi-capture closure (int + Copy struct + owned string) exercises ast.ClosureCapture (no pointer punning)
+    pt := CopyPt { x: 10, y: 32 }
+    bonus := i64(5)
+    label := format("sum")
+    f := func() i64 {
+        if label == "sum" : pt.x + pt.y + bonus ? 0
+    }
+    assertEq(f(), i64(47))
+
+    // Move-only closure capturing List<i32> moved into a single thread
+    let xs: List<i32> = []
+    xs.push(11)
+    xs.push(22)
+    xs.push(33)
+    w := func() i64 {
+        i64(xs.get(0) + xs.get(1) + xs.get(2))
+    }
+    h := thread.spawn(w)
+    assertEq(h.join(), i64(66))
+
+    // Verify closure env OOM check and Windows x86 trampoline alignment in emitted IR
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    probe := "func main() {\n    k := i64(7)\n    f := func() i64 { k + 1 }\n    _ := f()\n}\n"
+    prog := parser.parseProgram(a, probe, "ct_ir_probe.sib")
+    assertEq(prog.errors.len(), usize(0))
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assertEq(an.errors.len(), usize(0))
+    let hostTgt: target.Target = target.parseSpec(a, "")
+    cg := codegen_types.newCodeGenForTarget(a, "Main", hostTgt, true)
+    let ntK: usize = 0
+    while ntK < an.nodeTypes.keys.len() {
+        kp := an.nodeTypes.keys.get(ntK)
+        vp := an.nodeTypes.get(kp)
+        if vp != null { cg.nodeTypes.set(kp, vp) }
+        ntK = ntK + 1
+    }
+    progs := arena_list.newArenaList(a, 1)
+    unsafe progs.push(prog as *u8)
+    irH := codegen.generateAll(cg, progs, prog)
+    assert(bytes.strContains(irH, "closure.oom"), "IR must include closure.oom block")
+    assert(bytes.strContains(irH, "closure environment allocation failed"), "IR must include closure OOM panic message")
+
+    let x86Tgt: target.Target = target.parseSpec(a, "windows/x86")
+    thrIR := syscalls_thread.emitThreadOps(a, x86Tgt, true, "ptr", "ptr", "ptr", "ptr")
+    assert(bytes.strContains(thrIR, "load { ptr, ptr }, ptr %ctx, align 4"), "windows/x86 trampoline must use align 4 for fnval load")
+    assert(bytes.strContains(thrIR, "store { ptr, ptr } %fnval, ptr %ctx, align 4"), "windows/x86 thread_spawn must use align 4 for fnval store")
+    assert(bytes.strContains(thrIR, "store atomic i64 %ans, ptr %rslot seq_cst, align 8"), "windows/x86 trampoline must keep align 8 on atomic i64 result")
+
+    unsafe a.destroy()
+}

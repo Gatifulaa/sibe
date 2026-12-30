@@ -73,47 +73,38 @@ func test_node_id_distinct_types_and_sentinel_zero() {
 
 @test
 func test_arena_id_unique_across_threads() {
-    let id0: u32 = 0
-    let id1: u32 = 0
-    let id2: u32 = 0
-    let id3: u32 = 0
-    let p0: *u32 = &id0
-    let p1: *u32 = &id1
-    let p2: *u32 = &id2
-    let p3: *u32 = &id3
-
     h0 := thread.spawn(func() i64 {
         let r: mem.Arena = mem.createScratchArena()
         ar := ast.newAstArena(&r, __next_arena_id())
-        *p0 = ar.arenaId
+        id := i64(ar.arenaId)
         unsafe r.destroy()
-        0
+        id
     })
     h1 := thread.spawn(func() i64 {
         let r: mem.Arena = mem.createScratchArena()
         ar := ast.newAstArena(&r, __next_arena_id())
-        *p1 = ar.arenaId
+        id := i64(ar.arenaId)
         unsafe r.destroy()
-        0
+        id
     })
     h2 := thread.spawn(func() i64 {
         let r: mem.Arena = mem.createScratchArena()
         ar := ast.newAstArena(&r, __next_arena_id())
-        *p2 = ar.arenaId
+        id := i64(ar.arenaId)
         unsafe r.destroy()
-        0
+        id
     })
     h3 := thread.spawn(func() i64 {
         let r: mem.Arena = mem.createScratchArena()
         ar := ast.newAstArena(&r, __next_arena_id())
-        *p3 = ar.arenaId
+        id := i64(ar.arenaId)
         unsafe r.destroy()
-        0
+        id
     })
-    h0.join()
-    h1.join()
-    h2.join()
-    h3.join()
+    id0 := u32(h0.join())
+    id1 := u32(h1.join())
+    id2 := u32(h2.join())
+    id3 := u32(h3.join())
 
     assert(id0 >= u32(1) && id1 >= u32(1) && id2 >= u32(1) && id3 >= u32(1), "thread arenaId >= 1")
     assert(id0 != id1 && id0 != id2 && id0 != id3, "id0 unique")

@@ -102,20 +102,14 @@ func test_random_direct_threads_and_secure_bytes() {
     assert(ri < usize(5), "direct index out of bounds")
 
     // Two threads must get distinct TLS sequences
-    let t1Out: u64 = 0
-    let t2Out: u64 = 0
-    let p1: *u64 = &t1Out
-    let p2: *u64 = &t2Out
     h1 := thread.spawn(func() i64 {
-        *p1 = random.u64()
-        0
+        i64(random.u64())
     })
     h2 := thread.spawn(func() i64 {
-        *p2 = random.u64()
-        0
+        i64(random.u64())
     })
-    assert(h1.join() == i64(0), "thread 1 join failed")
-    assert(h2.join() == i64(0), "thread 2 join failed")
+    t1Out := u64(h1.join())
+    t2Out := u64(h2.join())
     assert(t1Out != t2Out, "two threads must not repeat the same TLS random sequence")
     assert(t1Out != d0 && t2Out != d0, "worker threads must not repeat main thread sequence")
 
