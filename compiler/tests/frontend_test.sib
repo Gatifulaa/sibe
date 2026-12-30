@@ -17,9 +17,9 @@ func test_frontend_comments_and_ternary_parse() {
     prog := parser.parseProgram(a, src, "ternary.sib")
     assertEq(prog.errors.len(), usize(0))
     assertEq(prog.funcs.len(), usize(1))
-    fn := prog.funcs.get(0) as *ast.FuncDecl
+    fn := prog.funcs.get(0)
     assertEq(fn.name, "pick")
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -38,7 +38,7 @@ func test_frontend_diag_snippet_formatting() {
     assert(bytes.strContains(ctx, "^^^"), "primary caret underline missing")
     assert(bytes.strContains(ctx, "~~~"), "secondary context tilde underline missing")
     assert(bytes.strContains(ctx, "consume(buf.copy())"), "try suggestion missing")
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -55,7 +55,7 @@ func test_inline_if_elseif_else_and_nested() {
 
     badNoElse := parser.parseProgram(a, "func bad2(a: bool) i32 { x := if a : 10\n x }\n", "no_else.sib")
     assert(badNoElse.errors.len() > usize(0), "expected missing ? else branch to be rejected")
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -98,7 +98,7 @@ func test_diag_1_50_1000_errors_no_quadratic_hang() {
     }
     assert(time.nowMs() - t1000 < 2000, "1000 errs must finish in < 2000ms")
 
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -108,18 +108,18 @@ func test_diag_multispan_exact_alignment_tabs_and_utf8() {
 
     // Multi-line gap with "..." and ascending line order (E0501)
     src1 := "func add(a: i32, b: i32) i32 { a + b }\n\nfunc main() {\n    total := add(1)\n}\n"
-    sp1 := arena_list.newArenaList(a, 2)
-    sp1.push(diag.newDiagSpan(a, 4, 14, 6, true, "argument 'b' is missing") as *u8)
-    sp1.push(diag.newDiagSpan(a, 1, 18, 6, false, "'b' is declared here") as *u8)
+    let sp1: List<*diag.DiagSpan> = []
+    sp1.push(diag.newDiagSpan(a, 4, 14, 6, true, "argument 'b' is missing"))
+    sp1.push(diag.newDiagSpan(a, 1, 18, 6, false, "'b' is declared here"))
     out1 := diag.formatDiagMultiColor(a, "error", "main.sib", "E0501", 4, 14, src1, "cannot call 'add' without argument 'b'", sp1, "note: pass a value of type 'i32' for parameter 'b'", false)
     exp1 := "error[E0501]: cannot call 'add' without argument 'b'\n  > main.sib:4:14\n   |\n 1 | func add(a: i32, b: i32) i32 { a + b }\n   |                  ~~~~~~ 'b' is declared here\n  ...\n 4 |     total := add(1)\n   |              ^^^^^^ argument 'b' is missing\n  note: pass a value of type 'i32' for parameter 'b'"
     assertEq(out1, exp1)
 
     // Same-line ~~~ and ^^^ with tab and UTF-8 accent ("olá" is 5 display cols, 6 UTF-8 bytes)
     src2 := "func main() {\n\tlet x: i32 = \"olá\"\n}\n"
-    sp2 := arena_list.newArenaList(a, 2)
-    sp2.push(diag.newDiagSpan(a, 2, 9, 3, false, "") as *u8)
-    sp2.push(diag.newDiagSpan(a, 2, 15, 6, true, "this value is a 'string'") as *u8)
+    let sp2: List<*diag.DiagSpan> = []
+    sp2.push(diag.newDiagSpan(a, 2, 9, 3, false, ""))
+    sp2.push(diag.newDiagSpan(a, 2, 15, 6, true, "this value is a 'string'"))
     out2 := diag.formatDiagMultiColor(a, "error", "main.sib", "E0202", 2, 15, src2, "cannot assign a value of type 'string' to 'x' of type 'i32'", sp2, "note: use a value of type 'i32' or change the type of 'x'", false)
     exp2 := "error[E0202]: cannot assign a value of type 'string' to 'x' of type 'i32'\n  > main.sib:2:15\n   |\n 2 | \tlet x: i32 = \"olá\"\n   | \t       ~~~   ^^^^^ this value is a 'string'\n  note: use a value of type 'i32' or change the type of 'x'"
     assertEq(out2, exp2)
@@ -129,5 +129,5 @@ func test_diag_multispan_exact_alignment_tabs_and_utf8() {
     fullTry := diag.replaceSpanInLine(a, src3, 2, 12, 7, "[*i32; 2]")
     assertEq(fullTry, "let x: [*i32; 2] = [null, null]")
 
-    a.destroy()
+    unsafe a.destroy()
 }

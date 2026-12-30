@@ -135,7 +135,7 @@ func test_random_direct_threads_and_secure_bytes() {
     let diff: bool = false
     let i: usize = 0
     while i < 32 {
-        if p32a[i] != p32b[i] { diff = true }
+        unsafe if p32a[i] != p32b[i] { diff = true }
         i = i + 1
     }
     assert(diff, "consecutive secureBytes(32) calls must differ")
@@ -148,7 +148,7 @@ func test_random_direct_threads_and_secure_bytes() {
     let tailNz: bool = false
     let j: usize = 256
     while j < 512 {
-        if p512[j] != u8(0) { tailNz = true }
+        unsafe if p512[j] != u8(0) { tailNz = true }
         j = j + 1
     }
     assert(tailNz, "secureBytes(512) tail chunk must be filled")
@@ -186,5 +186,5 @@ func test_random_panics_subprocess() {
     let a: *mem.Arena = &raw
     runTinyPanicCase(a, "range", "import { std/random }\nfunc main() { _ := random.range(5, 1) }\n", "min (5) must not be greater than max (1)")
     runTinyPanicCase(a, "index", "import { std/random }\nfunc main() { _ := random.index(0) }\n", "len must be greater than 0")
-    a.destroy()
+    unsafe a.destroy()
 }

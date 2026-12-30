@@ -28,41 +28,45 @@ func test_string_s2_len_helpers_preserve_embedded_nul() {
     b3Opt := a.alloc(3)
     assert(b1Opt != null && b2Opt != null && b3Opt != null, "alloc failed")
     if b1Opt == null || b2Opt == null || b3Opt == null {
-        a.destroy()
+        unsafe a.destroy()
         return
     }
     let p1: *u8 = b1Opt
     let p2: *u8 = b2Opt
     let p3: *u8 = b3Opt
     // p1 = "a\0b", p2 = "a\0b", p3 = "a\0c"
-    p1[0] = u8('a')
-    p1[1] = u8(0)
-    p1[2] = u8('b')
-    p2[0] = u8('a')
-    p2[1] = u8(0)
-    p2[2] = u8('b')
-    p3[0] = u8('a')
-    p3[1] = u8(0)
-    p3[2] = u8('c')
+    unsafe {
+        p1[0] = u8('a')
+        p1[1] = u8(0)
+        p1[2] = u8('b')
+        p2[0] = u8('a')
+        p2[1] = u8(0)
+        p2[2] = u8('b')
+        p3[0] = u8('a')
+        p3[1] = u8(0)
+        p3[2] = u8('c')
+    }
 
-    assert(__str_eq_len(p1, 3, p2, 3), "equal strings with embedded NUL must match")
-    assert(!__str_eq_len(p1, 3, p3, 3), "strings differing after embedded NUL must not match")
-    assert(!__str_eq_len(p1, 3, p2, 1), "different lengths must not match")
+    unsafe assert(__str_eq_len(p1, 3, p2, 3), "equal strings with embedded NUL must match")
+    unsafe assert(!__str_eq_len(p1, 3, p3, 3), "strings differing after embedded NUL must not match")
+    unsafe assert(!__str_eq_len(p1, 3, p2, 1), "different lengths must not match")
 
-    let joined: *u8 = __str_concat_len(p1, 3, p3, 3)
-    assertEq(joined[0], u8('a'))
-    assertEq(joined[1], u8(0))
-    assertEq(joined[2], u8('b'))
-    assertEq(joined[3], u8('a'))
-    assertEq(joined[4], u8(0))
-    assertEq(joined[5], u8('c'))
-    assertEq(joined[6], u8(0))
+    unsafe let joined: *u8 = __str_concat_len(p1, 3, p3, 3)
+    unsafe {
+        assertEq(joined[0], u8('a'))
+        assertEq(joined[1], u8(0))
+        assertEq(joined[2], u8('b'))
+        assertEq(joined[3], u8('a'))
+        assertEq(joined[4], u8(0))
+        assertEq(joined[5], u8('c'))
+        assertEq(joined[6], u8(0))
+    }
 
-    let h1: u64 = __siphash13_len(p1, 3, 123456789, 987654321)
-    let h2: u64 = __siphash13_len(p2, 3, 123456789, 987654321)
-    let h3: u64 = __siphash13_len(p3, 3, 123456789, 987654321)
+    unsafe let h1: u64 = __siphash13_len(p1, 3, 123456789, 987654321)
+    unsafe let h2: u64 = __siphash13_len(p2, 3, 123456789, 987654321)
+    unsafe let h3: u64 = __siphash13_len(p3, 3, 123456789, 987654321)
     assertEq(h1, h2)
     assert(h1 != h3, "siphash13_len must distinguish bytes after embedded NUL")
 
-    a.destroy()
+    unsafe a.destroy()
 }

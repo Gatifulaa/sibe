@@ -7,10 +7,10 @@ import {
 func fnvHashStr(s: string) u64 {
     let h: u64 = 14695981039346656037
     n := bytes.strLen(s)
-    p := __str_to_ptr(s)
+    unsafe p := __str_to_ptr(s)
     let i: usize = 0
     while i < n {
-        b := u64(p[i])
+        unsafe b := u64(p[i])
         h = h ^ b
         h = h * 1099511628211
         i = i + 1
@@ -59,7 +59,7 @@ pub {
         while c < initCap {
             c = c * 2
         }
-        m := arena_list.arenaAllocZeroed(a, sizeof(ArenaStrMap)) as *ArenaStrMap
+        unsafe m := arena_list.arenaAllocZeroed(a, sizeof(ArenaStrMap)) as *ArenaStrMap
         m.arena = a
         m.cap = c
         m.count = 0
@@ -73,7 +73,7 @@ pub {
         while c < initCap {
             c = c * 2
         }
-        m := arena_list.arenaAllocZeroed(a, sizeof(ArenaPtrMap)) as *ArenaPtrMap
+        unsafe m := arena_list.arenaAllocZeroed(a, sizeof(ArenaPtrMap)) as *ArenaPtrMap
         m.arena = a
         m.cap = c
         m.count = 0
@@ -84,11 +84,13 @@ pub {
 }
 
 func strSlotAt(base: *u8, idx: usize) *StrMapSlot {
-    __ptr_add(base, idx * sizeof(StrMapSlot)) as *StrMapSlot
+    unsafe s := __ptr_add(base, idx * sizeof(StrMapSlot)) as *StrMapSlot
+    s
 }
 
 func ptrSlotAt(base: *u8, idx: usize) *PtrMapSlot {
-    __ptr_add(base, idx * sizeof(PtrMapSlot)) as *PtrMapSlot
+    unsafe s := __ptr_add(base, idx * sizeof(PtrMapSlot)) as *PtrMapSlot
+    s
 }
 
 pub impl ArenaStrMap {

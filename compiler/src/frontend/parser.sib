@@ -31,7 +31,7 @@ func parseImportSegmentOk(k: i32) bool {
 
 struct Parser {
     arena: *mem.Arena,
-    tokens: *arena_list.ArenaList,
+    tokens: List<*lexer.Token>,
     pos: usize,
     prog: *ast.Program,
     allowStructLit: bool,
@@ -85,17 +85,17 @@ func fmtHybridHelp(a: *mem.Arena, kw: string, name: string, shortOp: string) str
 impl Parser {
     func cur(p: *Parser) *lexer.Token {
         if p.pos >= p.tokens.len() {
-            return p.tokens.get(p.tokens.len() - 1) as *lexer.Token
+            return p.tokens.get(p.tokens.len() - 1)
         }
-        p.tokens.get(p.pos) as *lexer.Token
+        p.tokens.get(p.pos)
     }
 
     func peek(p: *Parser) *lexer.Token {
         nxt := p.pos + 1
         if nxt >= p.tokens.len() {
-            return p.tokens.get(p.tokens.len() - 1) as *lexer.Token
+            return p.tokens.get(p.tokens.len() - 1)
         }
-        p.tokens.get(nxt) as *lexer.Token
+        p.tokens.get(nxt)
     }
 
     func atKind(p: *Parser, kind: i32) bool {
@@ -115,14 +115,14 @@ impl Parser {
     }
 
     func addErrCodeHelp(p: *Parser, tok: *lexer.Token, code: string, msg: string, help: string) {
-        pe := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ParseError)) as *ast.ParseError
+        unsafe pe := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ParseError)) as *ast.ParseError
         pe.filename = arena_list.arenaDupStr(p.arena, p.prog.filename)
         pe.line = tok.line
         pe.col = tok.col
         pe.code = arena_list.arenaDupStr(p.arena, code)
         pe.msg = arena_list.arenaDupStr(p.arena, msg)
         pe.help = arena_list.arenaDupStr(p.arena, help)
-        p.prog.errors.push(pe as *u8)
+        p.prog.errors.push(pe)
     }
 
     func addErr(p: *Parser, tok: *lexer.Token, msg: string) {
@@ -203,7 +203,7 @@ impl Parser {
             p.advance()
             el := p.parseType()
             p.depth = p.depth - 1
-            tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode
+            unsafe tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode
             tn.kind = ast.TY_OPTIONAL
             tn.elem = el
             tn.line = tok.line
@@ -214,7 +214,7 @@ impl Parser {
             p.advance()
             el := p.parseType()
             p.depth = p.depth - 1
-            tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode
+            unsafe tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode
             tn.kind = ast.TY_FALLIBLE
             tn.elem = el
             tn.line = tok.line
@@ -225,7 +225,7 @@ impl Parser {
             p.advance()
             el := p.parseType()
             p.depth = p.depth - 1
-            tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode
+            unsafe tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode
             tn.kind = ast.TY_POINTER
             tn.elem = el
             tn.line = tok.line
@@ -259,7 +259,7 @@ impl Parser {
                 fullTry := diag.replaceSpanInLine(p.arena, p.prog.source, tok.line, tok.col, bytes.strLen(rawArrLen), tryTy)
                 p.addErrCodeHelp(tok, "E0101", "cannot place the array size before the element type", fullTry)
                 p.depth = p.depth - 1
-                tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode
+                unsafe tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode
                 tn.kind = ast.TY_ARRAY
                 tn.elem = el
                 tn.arrSize = -1
@@ -295,7 +295,7 @@ impl Parser {
             }
             p.expectKind(lexer.TOK_RBRACKET, "expected ']' closing array type")
             p.depth = p.depth - 1
-            tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode
+            unsafe tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode
             tn.kind = ast.TY_ARRAY
             tn.elem = el
             tn.arrSize = sz
@@ -331,7 +331,7 @@ impl Parser {
                 retTy = p.parseType()
             }
             p.depth = p.depth - 1
-            tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode
+            unsafe tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode
             tn.kind = ast.TY_FUNC
             tn.items = ptypes
             tn.elem = retTy
@@ -379,7 +379,7 @@ impl Parser {
                     }
                 }
                 p.depth = p.depth - 1
-                tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode
+                unsafe tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode
                 tn.kind = ast.TY_GENERIC
                 tn.pkg = arena_list.arenaDupStr(p.arena, pkgName)
                 tn.name = arena_list.arenaDupStr(p.arena, tyName)
@@ -393,7 +393,7 @@ impl Parser {
                 return ast.pushType(p.prog.astArena, tn)
             }
             p.depth = p.depth - 1
-            tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode
+            unsafe tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode
             tn.kind = ast.TY_NAMED
             tn.pkg = arena_list.arenaDupStr(p.arena, pkgName)
             tn.name = arena_list.arenaDupStr(p.arena, tyName)
@@ -456,7 +456,7 @@ impl Parser {
 
     func parseImportDecl(p: *Parser) *ast.ImportDecl {
         tok := p.advance() // 'import'
-        imp := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ImportDecl)) as *ast.ImportDecl
+        unsafe imp := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ImportDecl)) as *ast.ImportDecl
         imp.aliases = arena_list.newArenaList(p.arena, 4)
         imp.line = tok.line
         imp.col = tok.col
@@ -470,7 +470,7 @@ impl Parser {
                 }
                 path := p.parseImportPath()
                 if bytes.strLen(path) > 0 {
-                    imp.aliases.push(__str_to_ptr(path))
+                    unsafe imp.aliases.push(__str_to_ptr(path))
                 }
                 if p.pos == beforePos {
                     p.advance()
@@ -491,10 +491,11 @@ impl Parser {
 
     func parseStructDecl(p: *Parser, isPub: bool, doc: string) *ast.StructDecl {
         tok := p.advance() // 'struct'
-        sd := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StructDecl)) as *ast.StructDecl
+        unsafe sd := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StructDecl)) as *ast.StructDecl
         sd.isPub = isPub
         sd.doc = arena_list.arenaDupStr(p.arena, doc)
-        sd.fields = arena_list.newArenaList(p.arena, 8)
+        let sfs: List<*ast.FieldDecl> = []
+        sd.fields = sfs
         sd.line = tok.line
         sd.col = tok.col
         if p.atKind(lexer.TOK_IDENT) {
@@ -529,13 +530,13 @@ impl Parser {
                 p.advance()
                 p.parseExpr(PREC_LOWEST)
             }
-            fd := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.FieldDecl)) as *ast.FieldDecl
+            unsafe fd := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.FieldDecl)) as *ast.FieldDecl
             fd.name = arena_list.arenaDupStr(p.arena, fnTok.lexeme)
             fd.isPub = fieldPub
             fd.ty = fty
             fd.line = fnTok.line
             fd.col = fnTok.col
-            sd.fields.push(fd as *u8)
+            sd.fields.push(fd)
             if p.atKind(lexer.TOK_COMMA) || p.atKind(lexer.TOK_SEMICOLON) {
                 p.advance()
             }
@@ -546,10 +547,11 @@ impl Parser {
 
     func parseEnumDecl(p: *Parser, isPub: bool, doc: string) *ast.EnumDecl {
         tok := p.advance() // 'enum'
-        ed := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.EnumDecl)) as *ast.EnumDecl
+        unsafe ed := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.EnumDecl)) as *ast.EnumDecl
         ed.isPub = isPub
         ed.doc = arena_list.arenaDupStr(p.arena, doc)
-        ed.variants = arena_list.newArenaList(p.arena, 8)
+        let evs: List<*ast.VariantDecl> = []
+        ed.variants = evs
         ed.line = tok.line
         ed.col = tok.col
         if p.atKind(lexer.TOK_IDENT) {
@@ -570,10 +572,11 @@ impl Parser {
                 continue
             }
             vt := p.advance()
-            vd := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.VariantDecl)) as *ast.VariantDecl
+            unsafe vd := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.VariantDecl)) as *ast.VariantDecl
             vd.name = arena_list.arenaDupStr(p.arena, vt.lexeme)
             vd.tupleTypes = ast.newTypeIdList(p.arena, 4)
-            vd.fields = arena_list.newArenaList(p.arena, 4)
+            let vfs: List<*ast.FieldDecl> = []
+            vd.fields = vfs
             vd.line = vt.line
             vd.col = vt.col
             if p.atKind(lexer.TOK_LPAREN) {
@@ -604,19 +607,19 @@ impl Parser {
                     ft := p.advance()
                     p.expectKind(lexer.TOK_COLON, "expected ':' after variant field name")
                     fty := p.parseType()
-                    fd := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.FieldDecl)) as *ast.FieldDecl
+                    unsafe fd := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.FieldDecl)) as *ast.FieldDecl
                     fd.name = arena_list.arenaDupStr(p.arena, ft.lexeme)
                     fd.ty = fty
                     fd.line = ft.line
                     fd.col = ft.col
-                    vd.fields.push(fd as *u8)
+                    vd.fields.push(fd)
                     if p.atKind(lexer.TOK_COMMA) {
                         p.advance()
                     }
                 }
                 p.expectKind(lexer.TOK_RBRACE, "expected '}' closing enum struct variant")
             }
-            ed.variants.push(vd as *u8)
+            ed.variants.push(vd)
             if p.atKind(lexer.TOK_COMMA) {
                 p.advance()
             }
@@ -627,10 +630,11 @@ impl Parser {
 
     func parseFuncDecl(p: *Parser, isPub: bool, doc: string) *ast.FuncDecl {
         tok := p.advance() // 'func'
-        fn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.FuncDecl)) as *ast.FuncDecl
+        unsafe fn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.FuncDecl)) as *ast.FuncDecl
         fn.isPub = isPub
         fn.doc = arena_list.arenaDupStr(p.arena, doc)
-        fn.params = arena_list.newArenaList(p.arena, 8)
+        let fps: List<*ast.ParamDecl> = []
+        fn.params = fps
         fn.line = tok.line
         fn.col = tok.col
         if p.atKind(lexer.TOK_IDENT) {
@@ -668,14 +672,14 @@ impl Parser {
             } else if sawDefault {
                 p.addErr(pt, "required parameter cannot follow parameter with default value")
             }
-            pd := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ParamDecl)) as *ast.ParamDecl
+            unsafe pd := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ParamDecl)) as *ast.ParamDecl
             pd.name = arena_list.arenaDupStr(p.arena, pt.lexeme)
             pd.ty = pty
             pd.isOwned = isOwned
             pd.defaultVal = defVal
             pd.line = pt.line
             pd.col = pt.col
-            fn.params.push(pd as *u8)
+            fn.params.push(pd)
             if p.atKind(lexer.TOK_COMMA) {
                 p.advance()
             } else {
@@ -698,12 +702,13 @@ impl Parser {
 
     func parseExternFuncDecl(p: *Parser, isPub: bool, abi: string, doc: string) *ast.FuncDecl {
         tok := p.advance() // 'func'
-        fn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.FuncDecl)) as *ast.FuncDecl
+        unsafe fn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.FuncDecl)) as *ast.FuncDecl
         fn.isPub = isPub
         fn.isExtern = true
         fn.externAbi = arena_list.arenaDupStr(p.arena, abi)
         fn.doc = arena_list.arenaDupStr(p.arena, doc)
-        fn.params = arena_list.newArenaList(p.arena, 8)
+        let fps: List<*ast.ParamDecl> = []
+        fn.params = fps
         fn.line = tok.line
         fn.col = tok.col
         if p.atKind(lexer.TOK_IDENT) {
@@ -725,12 +730,12 @@ impl Parser {
             pt := p.advance()
             p.expectKind(lexer.TOK_COLON, "expected ':' after parameter name")
             pty := p.parseType()
-            pd := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ParamDecl)) as *ast.ParamDecl
+            unsafe pd := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ParamDecl)) as *ast.ParamDecl
             pd.name = arena_list.arenaDupStr(p.arena, pt.lexeme)
             pd.ty = pty
             pd.line = pt.line
             pd.col = pt.col
-            fn.params.push(pd as *u8)
+            fn.params.push(pd)
             if p.atKind(lexer.TOK_COMMA) {
                 p.advance()
             } else {
@@ -785,7 +790,7 @@ impl Parser {
                 }
                 if p.atKind(lexer.TOK_FUNC) {
                     fn := p.parseExternFuncDecl(itemPub, abi, itemDoc)
-                    p.prog.funcs.push(fn as *u8)
+                    p.prog.funcs.push(fn)
                 } else {
                     p.addErr(p.cur(), "expected 'func' inside extern block")
                     if p.pos == bp { p.advance() }
@@ -796,7 +801,7 @@ impl Parser {
         }
         if p.atKind(lexer.TOK_FUNC) {
             fn := p.parseExternFuncDecl(isPub, abi, doc)
-            p.prog.funcs.push(fn as *u8)
+            p.prog.funcs.push(fn)
             return
         }
         p.addErr(p.cur(), "expected 'func' or '{' after extern ABI")
@@ -804,9 +809,10 @@ impl Parser {
 
     func parseImplBlock(p: *Parser, isPub: bool) *ast.ImplBlock {
         tok := p.advance() // 'impl'
-        ib := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ImplBlock)) as *ast.ImplBlock
+        unsafe ib := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ImplBlock)) as *ast.ImplBlock
         ib.isPub = isPub
-        ib.methods = arena_list.newArenaList(p.arena, 8)
+        let ims: List<*ast.FuncDecl> = []
+        ib.methods = ims
         ib.line = tok.line
         ib.col = tok.col
         if p.atKind(lexer.TOK_IDENT) {
@@ -834,12 +840,12 @@ impl Parser {
                 }
                 fn := p.parseFuncDecl(mPub, p.cur().doc)
                 fn.isUnsafe = true
-                ib.methods.push(fn as *u8)
+                ib.methods.push(fn)
                 continue
             }
             if p.atKind(lexer.TOK_FUNC) {
                 md := p.parseFuncDecl(mPub, p.cur().doc)
-                ib.methods.push(md as *u8)
+                ib.methods.push(md)
             } else {
                 p.addErr(p.cur(), "expected 'func' inside impl block")
                 if p.pos == bp { p.advance() }
@@ -852,7 +858,7 @@ impl Parser {
     func parseBlockStmt(p: *Parser) ast.StmtId {
         tok := p.cur()
         p.expectKind(lexer.TOK_LBRACE, "expected '{'")
-        blk := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
+        unsafe blk := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
         blk.kind = ast.STMT_BLOCK
         blk.stmts = ast.newStmtIdList(p.arena, 16)
         blk.line = tok.line
@@ -878,7 +884,7 @@ impl Parser {
 
     func parseLetDeclStmt(p: *Parser, isPub: bool) ast.StmtId {
         tok := p.advance() // 'let' or 'const'
-        st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
+        unsafe st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
         st.kind = ast.STMT_LET
         st.isMut = tok.kind == lexer.TOK_LET
         st.isPub = isPub
@@ -998,7 +1004,7 @@ impl Parser {
         if k == lexer.TOK_IDENT && (p.peekKind(lexer.TOK_ASSIGN) || p.peekKind(lexer.TOK_CONST_ASSIGN)) {
             nt := p.advance()
             op := p.advance()
-            st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
+            unsafe st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
             st.kind = ast.STMT_LET
             st.name = arena_list.arenaDupStr(p.arena, nt.lexeme)
             st.isShort = true
@@ -1022,7 +1028,7 @@ impl Parser {
             hb.appendStr(nt.lexeme)
             hb.appendStr(": Type = ...'")
             p.addErrCodeHelp(nt, "E0102", "typed declaration requires 'let' or 'const'", hb.toString())
-            st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
+            unsafe st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
             st.kind = ast.STMT_LET
             st.name = arena_list.arenaDupStr(p.arena, nt.lexeme)
             st.isMut = true
@@ -1040,7 +1046,7 @@ impl Parser {
 
         if k == lexer.TOK_RETURN {
             tok := p.advance()
-            st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
+            unsafe st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
             st.kind = ast.STMT_RETURN
             st.line = tok.line
             st.col = tok.col
@@ -1062,7 +1068,7 @@ impl Parser {
 
         if k == lexer.TOK_WHILE {
             tok := p.advance()
-            st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
+            unsafe st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
             st.kind = ast.STMT_WHILE
             st.line = tok.line
             st.col = tok.col
@@ -1079,7 +1085,7 @@ impl Parser {
 
         if k == lexer.TOK_FOR {
             tok := p.advance()
-            st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
+            unsafe st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
             st.kind = ast.STMT_FOR
             st.line = tok.line
             st.col = tok.col
@@ -1103,7 +1109,7 @@ impl Parser {
 
         if k == lexer.TOK_BREAK {
             tok := p.advance()
-            st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
+            unsafe st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
             st.kind = ast.STMT_BREAK
             st.line = tok.line
             st.col = tok.col
@@ -1114,7 +1120,7 @@ impl Parser {
 
         if k == lexer.TOK_CONTINUE {
             tok := p.advance()
-            st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
+            unsafe st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
             st.kind = ast.STMT_CONTINUE
             st.line = tok.line
             st.col = tok.col
@@ -1135,7 +1141,7 @@ impl Parser {
         if p.atKind(lexer.TOK_ASSIGN_SINGLE) {
             p.advance()
             rhs := p.parseExpr(PREC_LOWEST)
-            st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
+            unsafe st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
             st.kind = ast.STMT_ASSIGN
             st.target = lhs
             st.expr = rhs
@@ -1153,7 +1159,7 @@ impl Parser {
             mb.appendStr("' for assignment")
             p.addErrCodeHelp(op, "E0102", mb.toString(), "use '=' to assign to an existing target (':=' and ':==' are only for declarations)")
             rhs := p.parseExpr(PREC_LOWEST)
-            st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
+            unsafe st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
             st.kind = ast.STMT_ASSIGN
             st.target = lhs
             st.expr = rhs
@@ -1163,7 +1169,7 @@ impl Parser {
             p.depth = p.depth - 1
             return ast.pushStmt(p.prog.astArena, st)
         }
-        st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
+        unsafe st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
         st.kind = ast.STMT_EXPR
         st.expr = lhs
         st.line = startTok.line
@@ -1175,7 +1181,7 @@ impl Parser {
 
     func parseIfStmt(p: *Parser) ast.StmtId {
         tok := p.advance() // 'if'
-        st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
+        unsafe st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
         st.kind = ast.STMT_IF
         st.line = tok.line
         st.col = tok.col
@@ -1238,12 +1244,12 @@ impl Parser {
             ft := p.advance()
             p.expectKind(lexer.TOK_COLON, "expected ':' after struct field name")
             fv := p.parseExpr(PREC_LOWEST)
-            fi := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.FieldInitNode)) as *ast.FieldInitNode
+            unsafe fi := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.FieldInitNode)) as *ast.FieldInitNode
             fi.name = arena_list.arenaDupStr(p.arena, ft.lexeme)
             fi.val = fv
             fi.line = ft.line
             fi.col = ft.col
-            fields.push(fi as *u8)
+            unsafe fields.push(fi as *u8)
             if p.atKind(lexer.TOK_COMMA) {
                 p.advance()
             } else {
@@ -1251,7 +1257,7 @@ impl Parser {
             }
         }
         p.expectKind(lexer.TOK_RBRACE, "expected '}' closing struct literal")
-        ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
+        unsafe ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
         ex.kind = ast.EXPR_STRUCT_LIT
         ex.text = arena_list.arenaDupStr(p.arena, tyName)
         ex.left = leftObj
@@ -1262,7 +1268,7 @@ impl Parser {
     }
 
     func parseInlineIfStmtBody(p: *Parser) ast.StmtId {
-        st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
+        unsafe st := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StmtNode)) as *ast.StmtNode
         st.kind = ast.STMT_IF
         st.line = p.cur().line
         st.col = p.cur().col
@@ -1294,7 +1300,7 @@ impl Parser {
         } else {
             p.addErr(p.cur(), "expected '?:' or '?' in inline if expression")
         }
-        ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
+        unsafe ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
         ex.kind = ast.EXPR_IF
         ex.cond = cond
         ex.left = thenExpr
@@ -1320,7 +1326,7 @@ impl Parser {
             } else {
                 p.addErr(p.cur(), "expected '?:' or '?' in inline if expression")
             }
-            ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
+            unsafe ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
             ex.kind = ast.EXPR_IF
             ex.cond = cond
             ex.left = thenExpr
@@ -1343,7 +1349,7 @@ impl Parser {
         } else {
             p.addErr(p.cur(), "expected ':' or '{' after if expression condition")
         }
-        ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
+        unsafe ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
         ex.kind = ast.EXPR_IF
         ex.cond = cond
         ex.line = tok.line
@@ -1356,7 +1362,7 @@ impl Parser {
         scrut := p.parseCondExpr()
         arms := arena_list.newArenaList(p.arena, 8)
         if !p.expectKind(lexer.TOK_LBRACE, "expected '{' after match expression") {
-            ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
+            unsafe ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
             ex.kind = ast.EXPR_MATCH
             ex.cond = scrut
             ex.items = arms
@@ -1366,7 +1372,7 @@ impl Parser {
         }
         while !p.atKind(lexer.TOK_RBRACE) && !p.atKind(lexer.TOK_EOF) {
             bp := p.pos
-            arm := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.MatchArmNode)) as *ast.MatchArmNode
+            unsafe arm := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.MatchArmNode)) as *ast.MatchArmNode
             arm.binds = arena_list.newArenaList(p.arena, 4)
             arm.fieldBinds = arena_list.newArenaList(p.arena, 4)
             arm.line = p.cur().line
@@ -1393,7 +1399,7 @@ impl Parser {
                         while !p.atKind(lexer.TOK_RPAREN) && !p.atKind(lexer.TOK_EOF) {
                             if p.atKind(lexer.TOK_IDENT) {
                                 bt := p.advance()
-                                arm.binds.push(__str_to_ptr(bt.lexeme))
+                                unsafe arm.binds.push(__str_to_ptr(bt.lexeme))
                             } else {
                                 p.addErr(p.cur(), "expected binding identifier in tuple pattern")
                                 p.advance()
@@ -1410,10 +1416,10 @@ impl Parser {
                                     p.advance()
                                     if p.atKind(lexer.TOK_IDENT) {
                                         bt := p.advance()
-                                        arm.fieldBinds.push(__str_to_ptr(bt.lexeme))
+                                        unsafe arm.fieldBinds.push(__str_to_ptr(bt.lexeme))
                                     }
                                 } else {
-                                    arm.fieldBinds.push(__str_to_ptr(ft.lexeme))
+                                    unsafe arm.fieldBinds.push(__str_to_ptr(ft.lexeme))
                                 }
                             } else {
                                 p.addErr(p.cur(), "expected field name in struct pattern")
@@ -1439,7 +1445,7 @@ impl Parser {
             } else {
                 arm.body = p.parseStmt()
             }
-            arms.push(arm as *u8)
+            unsafe arms.push(arm as *u8)
             if p.atKind(lexer.TOK_COMMA) {
                 p.advance()
             }
@@ -1448,7 +1454,7 @@ impl Parser {
             }
         }
         p.expectKind(lexer.TOK_RBRACE, "expected '}' closing match expression")
-        ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
+        unsafe ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
         ex.kind = ast.EXPR_MATCH
         ex.cond = scrut
         ex.items = arms
@@ -1496,7 +1502,7 @@ impl Parser {
                 p.advance()
                 ty := p.parseType()
                 p.expectKind(lexer.TOK_RPAREN, "expected ')' after sizeof type")
-                ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
+                unsafe ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
                 ex.kind = ast.EXPR_SIZEOF
                 ex.ty = ty
                 ex.line = tok.line
@@ -1506,7 +1512,7 @@ impl Parser {
             if p.allowStructLit && p.atKind(lexer.TOK_LBRACE) {
                 return p.parseStructLitAfterBrace(tok.lexeme, ast.noExpr(p.prog.astArena.arenaId), tok.line, tok.col)
             }
-            ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
+            unsafe ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
             ex.kind = ast.EXPR_IDENT
             ex.text = arena_list.arenaDupStr(p.arena, tok.lexeme)
             if k == lexer.TOK_STRING {
@@ -1521,7 +1527,7 @@ impl Parser {
         if k == lexer.TOK_INT || k == lexer.TOK_FLOAT || k == lexer.TOK_STRING || k == lexer.TOK_CHAR ||
            k == lexer.TOK_TRUE || k == lexer.TOK_FALSE || k == lexer.TOK_NULL {
             p.advance()
-            ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
+            unsafe ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
             if k == lexer.TOK_INT { ex.kind = ast.EXPR_INT }
             else if k == lexer.TOK_FLOAT { ex.kind = ast.EXPR_FLOAT }
             else if k == lexer.TOK_STRING { ex.kind = ast.EXPR_STRING }
@@ -1542,7 +1548,7 @@ impl Parser {
            k == lexer.TOK_ASTERISK || k == lexer.TOK_TILDE || k == lexer.TOK_PLUS {
             p.advance()
             rhs := p.parseExpr(PREC_PREFIX)
-            ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
+            unsafe ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
             ex.kind = ast.EXPR_PREFIX
             ex.op = arena_list.arenaDupStr(p.arena, tok.lexeme)
             ex.right = rhs
@@ -1576,7 +1582,7 @@ impl Parser {
                 }
             }
             p.expectKind(lexer.TOK_RBRACKET, "expected ']' closing array literal")
-            ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
+            unsafe ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
             ex.kind = ast.EXPR_ARRAY
             ex.exprItems = items
             ex.line = tok.line
@@ -1594,8 +1600,9 @@ impl Parser {
 
         if k == lexer.TOK_FUNC {
             p.advance()
-            fn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.FuncDecl)) as *ast.FuncDecl
-            fn.params = arena_list.newArenaList(p.arena, 4)
+            unsafe fn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.FuncDecl)) as *ast.FuncDecl
+            let lps: List<*ast.ParamDecl> = []
+            fn.params = lps
             fn.line = tok.line
             fn.col = tok.col
             p.expectKind(lexer.TOK_LPAREN, "expected '(' in function expression")
@@ -1615,13 +1622,13 @@ impl Parser {
                     p.expectKind(lexer.TOK_COLON, "expected ':' or '::' after parameter name")
                 }
                 pty := p.parseType()
-                pd := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ParamDecl)) as *ast.ParamDecl
+                unsafe pd := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ParamDecl)) as *ast.ParamDecl
                 pd.name = arena_list.arenaDupStr(p.arena, pt.lexeme)
                 pd.ty = pty
                 pd.isOwned = isOwned
                 pd.line = pt.line
                 pd.col = pt.col
-                fn.params.push(pd as *u8)
+                fn.params.push(pd)
                 if p.atKind(lexer.TOK_COMMA) {
                     p.advance()
                 } else {
@@ -1637,7 +1644,7 @@ impl Parser {
             } else {
                 p.addErr(p.cur(), "expected '{' beginning lambda body")
             }
-            ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
+            unsafe ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
             ex.kind = ast.EXPR_FUNC
             ex.fnDecl = fn
             ex.line = tok.line
@@ -1647,7 +1654,7 @@ impl Parser {
 
         if k == lexer.TOK_PANIC {
             p.advance()
-            ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
+            unsafe ex := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
             ex.kind = ast.EXPR_PANIC
             ex.line = tok.line
             ex.col = tok.col
@@ -1679,7 +1686,7 @@ impl Parser {
             opTok := p.cur()
             okKind := opTok.kind
             if p.pos > 0 {
-                prevTok := p.tokens.get(p.pos - 1) as *lexer.Token
+                prevTok := p.tokens.get(p.pos - 1)
                 if opTok.line > prevTok.line {
                     if okKind == lexer.TOK_ASTERISK || okKind == lexer.TOK_MINUS ||
                        okKind == lexer.TOK_AMPERSAND || okKind == lexer.TOK_TILDE ||
@@ -1694,7 +1701,7 @@ impl Parser {
                 p.advance()
                 args := p.parseArgListOpts(lexer.TOK_RPAREN, true)
                 p.expectKind(lexer.TOK_RPAREN, "expected ')' closing call arguments")
-                call := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
+                unsafe call := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
                 call.kind = ast.EXPR_CALL
                 call.left = ast.ExprId { idx: left.idx, arenaId: left.arenaId }
                 call.exprItems = args
@@ -1714,7 +1721,7 @@ impl Parser {
                 p.advance()
                 idx := p.parseExpr(PREC_LOWEST)
                 p.expectKind(lexer.TOK_RBRACKET, "expected ']' closing index expression")
-                ix := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
+                unsafe ix := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
                 ix.kind = ast.EXPR_INDEX
                 ix.left = ast.ExprId { idx: left.idx, arenaId: left.arenaId }
                 ix.right = idx
@@ -1737,7 +1744,7 @@ impl Parser {
                     left = p.parseStructLitAfterBrace(fname, ast.ExprId { idx: left.idx, arenaId: left.arenaId }, opTok.line, opTok.col)
                     continue
                 }
-                fa := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
+                unsafe fa := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
                 fa.kind = ast.EXPR_FIELD
                 fa.left = ast.ExprId { idx: left.idx, arenaId: left.arenaId }
                 fa.text = arena_list.arenaDupStr(p.arena, fname)
@@ -1750,7 +1757,7 @@ impl Parser {
             if okKind == lexer.TOK_AS {
                 p.advance()
                 ty := p.parseType()
-                cx := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
+                unsafe cx := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
                 cx.kind = ast.EXPR_CAST
                 cx.left = ast.ExprId { idx: left.idx, arenaId: left.arenaId }
                 cx.ty = ty
@@ -1764,7 +1771,7 @@ impl Parser {
             opPrec := precedenceOf(okKind)
             p.advance()
             rhs := p.parseExpr(opPrec)
-            inf := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
+            unsafe inf := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ExprNode)) as *ast.ExprNode
             inf.kind = if okKind == lexer.TOK_DOTDOT : ast.EXPR_RANGE ? ast.EXPR_INFIX
             inf.op = arena_list.arenaDupStr(p.arena, opTok.lexeme)
             inf.left = ast.ExprId { idx: left.idx, arenaId: left.arenaId }
@@ -1813,17 +1820,17 @@ impl Parser {
         k := p.cur().kind
         if k == lexer.TOK_STRUCT {
             sd := p.parseStructDecl(isPub, doc)
-            p.prog.structs.push(sd as *u8)
+            p.prog.structs.push(sd)
             return
         }
         if k == lexer.TOK_ENUM {
             ed := p.parseEnumDecl(isPub, doc)
-            p.prog.enums.push(ed as *u8)
+            p.prog.enums.push(ed)
             return
         }
         if k == lexer.TOK_IMPL {
             ib := p.parseImplBlock(isPub)
-            p.prog.impls.push(ib as *u8)
+            p.prog.impls.push(ib)
             return
         }
         if k == lexer.TOK_UNSAFE {
@@ -1835,12 +1842,12 @@ impl Parser {
             }
             fn := p.parseFuncDecl(isPub, doc)
             fn.isUnsafe = true
-            p.prog.funcs.push(fn as *u8)
+            p.prog.funcs.push(fn)
             return
         }
         if k == lexer.TOK_FUNC {
             fn := p.parseFuncDecl(isPub, doc)
-            p.prog.funcs.push(fn as *u8)
+            p.prog.funcs.push(fn)
             return
         }
         if k == lexer.TOK_EXTERN {
@@ -1871,7 +1878,7 @@ impl Parser {
             fn.isTest = true
             fn.testLine = atTok.line
             fn.testCol = atTok.col
-            p.prog.funcs.push(fn as *u8)
+            p.prog.funcs.push(fn)
             return
         }
         if k == lexer.TOK_LET || k == lexer.TOK_CONST {
@@ -1911,13 +1918,13 @@ pub {
 
         let li: usize = 0
         while li < lexRes.errors.len() {
-            le := lexRes.errors.get(li) as *lexer.LexError
-            pe := arena_list.arenaAllocZeroed(a, sizeof(ast.ParseError)) as *ast.ParseError
+            le := lexRes.errors.get(li)
+            unsafe pe := arena_list.arenaAllocZeroed(a, sizeof(ast.ParseError)) as *ast.ParseError
             pe.filename = arena_list.arenaDupStr(a, le.filename)
             pe.line = le.line
             pe.col = le.col
             pe.msg = arena_list.arenaDupStr(a, le.msg)
-            prog.errors.push(pe as *u8)
+            prog.errors.push(pe)
             li = li + 1
         }
 
@@ -1933,7 +1940,7 @@ pub {
         while p.atKind(lexer.TOK_IMPORT) {
             bp := p.pos
             imp := p.parseImportDecl()
-            prog.imports.push(imp as *u8)
+            prog.imports.push(imp)
             if p.pos == bp { p.advance() }
         }
 
@@ -1962,13 +1969,13 @@ func test_parser_decls_extern_and_test_attr() {
     assertEq(prog.errors.len(), usize(0))
     assertEq(prog.structs.len(), usize(1))
     assertEq(prog.funcs.len(), usize(3))
-    f0 := prog.funcs.get(0) as *ast.FuncDecl
-    f1 := prog.funcs.get(1) as *ast.FuncDecl
-    f2 := prog.funcs.get(2) as *ast.FuncDecl
+    f0 := prog.funcs.get(0)
+    f1 := prog.funcs.get(1)
+    f2 := prog.funcs.get(2)
     assert(f0.isExtern && f0.externAbi == "C", "expected extern C on puts")
     assert(f1.isExtern && f1.isPub, "expected pub extern C on strlen")
     assert(f2.isTest && f2.name == "smoke", "expected @test attr on smoke")
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -1979,7 +1986,7 @@ func test_parser_error_recovery() {
     prog := parseProgram(a, src, "recover.sib")
     assert(prog.errors.len() > 0, "expected syntax errors on broken decl")
     assertEq(prog.funcs.len(), usize(2))
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -2003,10 +2010,10 @@ func test_parser_declaration_syntax_enforcement() {
     while i < usize(6) {
         bp := parseProgram(a, badCases[i], "decl_bad.sib")
         assert(bp.errors.len() > 0, "expected declaration syntax error")
-        pe := bp.errors.get(0) as *ast.ParseError
+        pe := bp.errors.get(0)
         assertEq(pe.code, "E0102")
         assert(bytes.strLen(pe.help) > 0, "expected help hint on E0102")
         i = i + 1
     }
-    a.destroy()
+    unsafe a.destroy()
 }

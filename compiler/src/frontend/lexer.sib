@@ -103,8 +103,8 @@ pub {
     }
 
     struct LexResult {
-        pub tokens: *arena_list.ArenaList,
-        pub errors: *arena_list.ArenaList
+        pub tokens: List<*Token>,
+        pub errors: List<*LexError>
     }
 }
 
@@ -159,39 +159,41 @@ func lookupKeyword(s: string) i32 {
     TOK_IDENT
 }
 
-func pushLexError(a: *mem.Arena, errs: *arena_list.ArenaList, filename: string, line: usize, col: usize, msg:: string) {
-    e := arena_list.arenaAllocZeroed(a, sizeof(LexError)) as *LexError
-    e.filename = arena_list.arenaDupStr(a, filename)
-    e.line = line
-    e.col = col
-    e.msg = msg
-    errs.push(e as *u8)
-}
+impl LexResult {
+    func pushLexError(res: *LexResult, a: *mem.Arena, filename: string, line: usize, col: usize, msg:: string) {
+        unsafe e := arena_list.arenaAllocZeroed(a, sizeof(LexError)) as *LexError
+        e.filename = arena_list.arenaDupStr(a, filename)
+        e.line = line
+        e.col = col
+        e.msg = msg
+        res.errors.push(e)
+    }
 
-func pushStringToken(a: *mem.Arena, toks: *arena_list.ArenaList, lex:: string, rawPtr: *u8, rawLen: usize, start: usize, end: usize, line: usize, col: usize, doc:: string) {
-    t := arena_list.arenaAllocZeroed(a, sizeof(Token)) as *Token
-    t.kind = TOK_STRING
-    t.lexeme = lex
-    t.strBytes = rawPtr
-    t.strLen = rawLen
-    t.start = start
-    t.end = end
-    t.line = line
-    t.col = col
-    t.doc = doc
-    toks.push(t as *u8)
-}
+    func pushStringToken(res: *LexResult, a: *mem.Arena, lex:: string, rawPtr: *u8, rawLen: usize, start: usize, end: usize, line: usize, col: usize, doc:: string) {
+        unsafe t := arena_list.arenaAllocZeroed(a, sizeof(Token)) as *Token
+        t.kind = TOK_STRING
+        t.lexeme = lex
+        t.strBytes = rawPtr
+        t.strLen = rawLen
+        t.start = start
+        t.end = end
+        t.line = line
+        t.col = col
+        t.doc = doc
+        res.tokens.push(t)
+    }
 
-func pushToken(a: *mem.Arena, toks: *arena_list.ArenaList, kind: i32, lex:: string, start: usize, end: usize, line: usize, col: usize, doc:: string) {
-    t := arena_list.arenaAllocZeroed(a, sizeof(Token)) as *Token
-    t.kind = kind
-    t.lexeme = lex
-    t.start = start
-    t.end = end
-    t.line = line
-    t.col = col
-    t.doc = doc
-    toks.push(t as *u8)
+    func pushToken(res: *LexResult, a: *mem.Arena, kind: i32, lex:: string, start: usize, end: usize, line: usize, col: usize, doc:: string) {
+        unsafe t := arena_list.arenaAllocZeroed(a, sizeof(Token)) as *Token
+        t.kind = kind
+        t.lexeme = lex
+        t.start = start
+        t.end = end
+        t.line = line
+        t.col = col
+        t.doc = doc
+        res.tokens.push(t)
+    }
 }
 
 pub {
@@ -227,10 +229,11 @@ pub {
     }
 
     func tokenize(a: *mem.Arena, src: string, filename: string) LexResult {
-        toks := arena_list.newArenaList(a, 256)
-        errs := arena_list.newArenaList(a, 16)
+        let initToks: List<*Token> = []
+        let initErrs: List<*LexError> = []
+        let res: LexResult = LexResult{tokens: initToks, errors: initErrs}
         slen := __str_len(src)
-        sp := __str_to_ptr(src)
+        unsafe sp := __str_to_ptr(src)
         docBuf := arena_list.newArenaBuf(a, 128)
 
         let pos: usize = 0
@@ -242,7 +245,9 @@ pub {
             let skipped: bool = true
             while skipped && pos < slen {
                 skipped = false
-                ch := sp[pos]
+                unsafe ch := sp[pos]
+                let nxtC: u8 = 0
+                if pos + 1 < slen { unsafe nxtC = sp[pos + 1] }
                 if ch == ' ' || ch == '\t' || ch == '\r' {
                     pos = pos + 1
                     skipped = true
@@ -251,49 +256,60 @@ pub {
                     line = line + 1
                     lineStart = pos
                     skipped = true
-                } else if ch == '/' && pos + 1 < slen && sp[pos + 1] == '/' {
-                    let isDoc: bool = pos + 2 < slen && sp[pos + 2] == '/'
+                } else if ch == '/' && nxtC == '/' {
+                    let isDoc: bool = false
+                    if pos + 2 < slen {
+                        unsafe { isDoc = sp[pos + 2] == '/' }
+                    }
                     pos = pos + 2
                     if isDoc {
                         pos = pos + 1
-                        if pos < slen && sp[pos] == ' ' {
-                            pos = pos + 1
+                        if pos < slen {
+                            unsafe {
+                                if sp[pos] == ' ' { pos = pos + 1 }
+                            }
                         }
                     }
                     cStart := pos
-                    while pos < slen && sp[pos] != '\n' && sp[pos] != '\r' {
+                    while pos < slen {
+                        unsafe cc := sp[pos]
+                        if cc == '\n' || cc == '\r' { break }
                         pos = pos + 1
                     }
                     if isDoc {
                         if docBuf.len() > 0 { docBuf.push('\n') }
                         if pos > cStart {
-                            docBuf.appendRaw(__ptr_add(sp, cStart), pos - cStart)
+                            unsafe docBuf.appendRaw(__ptr_add(sp, cStart), pos - cStart)
                         }
                     }
                     skipped = true
-                } else if ch == '/' && pos + 1 < slen && sp[pos + 1] == '*' {
+                } else if ch == '/' && nxtC == '*' {
                     docBuf.clear()
                     bLine := line
                     bCol := (pos - lineStart) + 1
                     pos = pos + 2
                     let closed: bool = false
                     while pos < slen {
-                        cch := sp[pos]
+                        unsafe cch := sp[pos]
                         if cch == '\n' {
                             line = line + 1
                             lineStart = pos + 1
                             pos = pos + 1
                             continue
                         }
-                        if cch == '*' && pos + 1 < slen && sp[pos + 1] == '/' {
-                            pos = pos + 2
-                            closed = true
-                            break
+                        if cch == '*' && pos + 1 < slen {
+                            unsafe {
+                                if sp[pos + 1] == '/' {
+                                    pos = pos + 2
+                                    closed = true
+                                    break
+                                }
+                            }
                         }
                         pos = pos + 1
                     }
                     if !closed {
-                        pushLexError(a, errs, filename, bLine, bCol, "unterminated block comment '/*'")
+                        res.pushLexError(a, filename, bLine, bCol, "unterminated block comment '/*'")
                     }
                     skipped = true
                 }
@@ -305,7 +321,7 @@ pub {
 
             start := pos
             col := (pos - lineStart) + 1
-            ch := sp[pos]
+            unsafe ch := sp[pos]
             let curDoc: string = ""
             if docBuf.len() > 0 {
                 docRaw := docBuf.toString()
@@ -316,11 +332,13 @@ pub {
             // Identifiers & keywords
             if isIdentStart(ch) {
                 pos = pos + 1
-                while pos < slen && isIdentCont(sp[pos]) {
+                while pos < slen {
+                    unsafe ic := sp[pos]
+                    if !isIdentCont(ic) { break }
                     pos = pos + 1
                 }
                 lex := arena_list.arenaSlicePtr(a, sp, slen, start, pos)
-                pushToken(a, toks, lookupKeyword(lex), lex, start, pos, line, col, curDoc)
+                res.pushToken(a, lookupKeyword(lex), lex, start, pos, line, col, curDoc)
                 continue
             }
 
@@ -328,46 +346,64 @@ pub {
             if ch >= '0' && ch <= '9' {
                 let kind: i32 = TOK_INT
                 if ch == '0' && pos + 1 < slen {
-                    nxt := sp[pos + 1]
+                    unsafe nxt := sp[pos + 1]
                     if nxt == 'x' || nxt == 'X' {
                         pos = pos + 2
-                        while pos < slen && (isHexChar(sp[pos]) >= 0 || sp[pos] == '_') {
+                        while pos < slen {
+                            unsafe hc := sp[pos]
+                            if isHexChar(hc) < 0 && hc != '_' { break }
                             pos = pos + 1
                         }
                         lex := arena_list.arenaSlicePtr(a, sp, slen, start, pos)
-                        pushToken(a, toks, kind, lex, start, pos, line, col, curDoc)
+                        res.pushToken(a, kind, lex, start, pos, line, col, curDoc)
                         continue
                     } else if nxt == 'b' || nxt == 'B' {
                         pos = pos + 2
-                        while pos < slen && isBinChar(sp[pos]) {
+                        while pos < slen {
+                            unsafe bc := sp[pos]
+                            if !isBinChar(bc) { break }
                             pos = pos + 1
                         }
                         lex := arena_list.arenaSlicePtr(a, sp, slen, start, pos)
-                        pushToken(a, toks, kind, lex, start, pos, line, col, curDoc)
+                        res.pushToken(a, kind, lex, start, pos, line, col, curDoc)
                         continue
                     } else if nxt == 'o' || nxt == 'O' {
                         pos = pos + 2
-                        while pos < slen && isOctChar(sp[pos]) {
+                        while pos < slen {
+                            unsafe oc := sp[pos]
+                            if !isOctChar(oc) { break }
                             pos = pos + 1
                         }
                         lex := arena_list.arenaSlicePtr(a, sp, slen, start, pos)
-                        pushToken(a, toks, kind, lex, start, pos, line, col, curDoc)
+                        res.pushToken(a, kind, lex, start, pos, line, col, curDoc)
                         continue
                     }
                 }
-                while pos < slen && ((sp[pos] >= '0' && sp[pos] <= '9') || sp[pos] == '_') {
+                while pos < slen {
+                    unsafe dc := sp[pos]
+                    if !((dc >= '0' && dc <= '9') || dc == '_') { break }
                     pos = pos + 1
                 }
                 // Check float dot: only when '.' is followed by digit (not '..')
-                if pos + 1 < slen && sp[pos] == '.' && sp[pos + 1] >= '0' && sp[pos + 1] <= '9' {
+                let isFloatDot: bool = false
+                if pos + 1 < slen {
+                    unsafe {
+                        if sp[pos] == '.' && sp[pos + 1] >= '0' && sp[pos + 1] <= '9' {
+                            isFloatDot = true
+                        }
+                    }
+                }
+                if isFloatDot {
                     kind = TOK_FLOAT
                     pos = pos + 1
-                    while pos < slen && ((sp[pos] >= '0' && sp[pos] <= '9') || sp[pos] == '_') {
+                    while pos < slen {
+                        unsafe dc := sp[pos]
+                        if !((dc >= '0' && dc <= '9') || dc == '_') { break }
                         pos = pos + 1
                     }
                 }
                 lex := arena_list.arenaSlicePtr(a, sp, slen, start, pos)
-                pushToken(a, toks, kind, lex, start, pos, line, col, curDoc)
+                res.pushToken(a, kind, lex, start, pos, line, col, curDoc)
                 continue
             }
 
@@ -377,7 +413,7 @@ pub {
                 sbuf := arena_list.newArenaBuf(a, 64)
                 let closed: bool = false
                 while pos < slen {
-                    sc := sp[pos]
+                    unsafe sc := sp[pos]
                     if sc == '\n' || sc == '\r' {
                         break
                     }
@@ -389,7 +425,7 @@ pub {
                     if sc == '\\' {
                         pos = pos + 1
                         if pos >= slen { break }
-                        esc := sp[pos]
+                        unsafe esc := sp[pos]
                         if esc == 'n' { sbuf.push('\n') }
                         else if esc == 't' { sbuf.push('\t') }
                         else if esc == 'r' { sbuf.push('\r') }
@@ -399,19 +435,19 @@ pub {
                         else if esc == '0' { sbuf.push('\0') }
                         else if esc == 'x' {
                             if pos + 2 < slen {
-                                h1 := isHexChar(sp[pos + 1])
-                                h2 := isHexChar(sp[pos + 2])
+                                unsafe h1 := isHexChar(sp[pos + 1])
+                                unsafe h2 := isHexChar(sp[pos + 2])
                                 if h1 >= 0 && h2 >= 0 {
                                     sbuf.push(u8(h1 * 16 + h2))
                                     pos = pos + 2
                                 } else {
-                                    pushLexError(a, errs, filename, line, col, "invalid hex escape in string literal")
+                                    res.pushLexError(a, filename, line, col, "invalid hex escape in string literal")
                                 }
                             } else {
-                                pushLexError(a, errs, filename, line, col, "truncated hex escape in string literal")
+                                res.pushLexError(a, filename, line, col, "truncated hex escape in string literal")
                             }
                         } else {
-                            pushLexError(a, errs, filename, line, col, "invalid escape sequence in string literal")
+                            res.pushLexError(a, filename, line, col, "invalid escape sequence in string literal")
                         }
                         pos = pos + 1
                         continue
@@ -420,18 +456,18 @@ pub {
                     pos = pos + 1
                 }
                 if !closed {
-                    pushLexError(a, errs, filename, line, col, "unterminated string literal")
+                    res.pushLexError(a, filename, line, col, "unterminated string literal")
                 }
                 let rawLen: usize = sbuf.len()
                 let rawCopyOpt: ?*u8 = a.alloc(rawLen + 1)
                 let rawCopy: *u8 = if rawCopyOpt != null : rawCopyOpt ? sbuf.dataPtr()
                 if rawCopyOpt != null {
                     if rawLen > 0 {
-                        __memcpy(rawCopy, sbuf.dataPtr(), rawLen)
+                        unsafe __memcpy(rawCopy, sbuf.dataPtr(), rawLen)
                     }
-                    rawCopy[rawLen] = 0
+                    unsafe rawCopy[rawLen] = 0
                 }
-                pushStringToken(a, toks, sbuf.toString(), rawCopy, rawLen, start, pos, line, col, curDoc)
+                res.pushStringToken(a, sbuf.toString(), rawCopy, rawLen, start, pos, line, col, curDoc)
                 continue
             }
 
@@ -440,10 +476,12 @@ pub {
                 pos = pos + 1
                 let cbuf: *mem.ArenaBuf = arena_list.newArenaBuf(a, 8)
                 let closed: bool = false
-                if pos < slen && sp[pos] == '\\' {
+                let curCh: u8 = 0
+                if pos < slen { unsafe curCh = sp[pos] }
+                if pos < slen && curCh == '\\' {
                     pos = pos + 1
                     if pos < slen {
-                        esc := sp[pos]
+                        unsafe esc := sp[pos]
                         if esc == 'n' { cbuf.push('\n') }
                         else if esc == 't' { cbuf.push('\t') }
                         else if esc == 'r' { cbuf.push('\r') }
@@ -452,8 +490,8 @@ pub {
                         else if esc == '"' { cbuf.push('"') }
                         else if esc == '0' { cbuf.push('\0') }
                         else if esc == 'x' && pos + 2 < slen {
-                            h1 := isHexChar(sp[pos + 1])
-                            h2 := isHexChar(sp[pos + 2])
+                            unsafe h1 := isHexChar(sp[pos + 1])
+                            unsafe h2 := isHexChar(sp[pos + 2])
                             if h1 >= 0 && h2 >= 0 {
                                 cbuf.push(u8(h1 * 16 + h2))
                                 pos = pos + 2
@@ -461,221 +499,228 @@ pub {
                         }
                         pos = pos + 1
                     }
-                } else if pos < slen && sp[pos] != '\'' && sp[pos] != '\n' {
-                    cbuf.push(sp[pos])
+                } else if pos < slen && curCh != '\'' && curCh != '\n' {
+                    cbuf.push(curCh)
                     pos = pos + 1
                 }
-                if pos < slen && sp[pos] == '\'' {
-                    pos = pos + 1
-                    closed = true
+                if pos < slen {
+                    unsafe {
+                        if sp[pos] == '\'' {
+                            pos = pos + 1
+                            closed = true
+                        }
+                    }
                 }
                 if !closed {
-                    pushLexError(a, errs, filename, line, col, "unterminated or invalid character literal")
+                    res.pushLexError(a, filename, line, col, "unterminated or invalid character literal")
                 }
-                pushToken(a, toks, TOK_CHAR, cbuf.toString(), start, pos, line, col, curDoc)
+                res.pushToken(a, TOK_CHAR, cbuf.toString(), start, pos, line, col, curDoc)
                 continue
             }
 
             // Two/three-char and single-char operators
-            nxt := if pos + 1 < slen : sp[pos + 1] ? u8(0)
+            let nxt: u8 = 0
+            if pos + 1 < slen { unsafe nxt = sp[pos + 1] }
             if ch == ':' {
                 if nxt == ':' {
                     pos = pos + 2
-                    pushToken(a, toks, TOK_COLONCOLON, "::", start, pos, line, col, curDoc)
+                    res.pushToken(a, TOK_COLONCOLON, "::", start, pos, line, col, curDoc)
                 } else if nxt == '=' {
-                    if pos + 2 < slen && sp[pos + 2] == '=' {
+                    let isConstAssign: bool = false
+                    if pos + 2 < slen { unsafe { isConstAssign = sp[pos + 2] == '=' } }
+                    if isConstAssign {
                         pos = pos + 3
-                        pushToken(a, toks, TOK_CONST_ASSIGN, ":==", start, pos, line, col, curDoc)
+                        res.pushToken(a, TOK_CONST_ASSIGN, ":==", start, pos, line, col, curDoc)
                     } else {
                         pos = pos + 2
-                        pushToken(a, toks, TOK_ASSIGN, ":=", start, pos, line, col, curDoc)
+                        res.pushToken(a, TOK_ASSIGN, ":=", start, pos, line, col, curDoc)
                     }
                 } else {
                     pos = pos + 1
-                    pushToken(a, toks, TOK_COLON, ":", start, pos, line, col, curDoc)
+                    res.pushToken(a, TOK_COLON, ":", start, pos, line, col, curDoc)
                 }
                 continue
             }
             if ch == '?' {
                 if nxt == ':' {
                     pos = pos + 2
-                    pushToken(a, toks, TOK_ELVIS, "?:", start, pos, line, col, curDoc)
+                    res.pushToken(a, TOK_ELVIS, "?:", start, pos, line, col, curDoc)
                 } else {
                     pos = pos + 1
-                    pushToken(a, toks, TOK_QUESTION, "?", start, pos, line, col, curDoc)
+                    res.pushToken(a, TOK_QUESTION, "?", start, pos, line, col, curDoc)
                 }
                 continue
             }
             if ch == '=' {
                 if nxt == '=' {
                     pos = pos + 2
-                    pushToken(a, toks, TOK_EQ, "==", start, pos, line, col, curDoc)
+                    res.pushToken(a, TOK_EQ, "==", start, pos, line, col, curDoc)
                 } else if nxt == '>' {
                     pos = pos + 2
-                    pushToken(a, toks, TOK_FAT_ARROW, "=>", start, pos, line, col, curDoc)
+                    res.pushToken(a, TOK_FAT_ARROW, "=>", start, pos, line, col, curDoc)
                 } else {
                     pos = pos + 1
-                    pushToken(a, toks, TOK_ASSIGN_SINGLE, "=", start, pos, line, col, curDoc)
+                    res.pushToken(a, TOK_ASSIGN_SINGLE, "=", start, pos, line, col, curDoc)
                 }
                 continue
             }
             if ch == '!' {
                 if nxt == '=' {
                     pos = pos + 2
-                    pushToken(a, toks, TOK_NOT_EQ, "!=", start, pos, line, col, curDoc)
+                    res.pushToken(a, TOK_NOT_EQ, "!=", start, pos, line, col, curDoc)
                 } else {
                     pos = pos + 1
-                    pushToken(a, toks, TOK_BANG, "!", start, pos, line, col, curDoc)
+                    res.pushToken(a, TOK_BANG, "!", start, pos, line, col, curDoc)
                 }
                 continue
             }
             if ch == '|' {
                 if nxt == '|' {
                     pos = pos + 2
-                    pushToken(a, toks, TOK_OR, "||", start, pos, line, col, curDoc)
+                    res.pushToken(a, TOK_OR, "||", start, pos, line, col, curDoc)
                 } else {
                     pos = pos + 1
-                    pushToken(a, toks, TOK_PIPE, "|", start, pos, line, col, curDoc)
+                    res.pushToken(a, TOK_PIPE, "|", start, pos, line, col, curDoc)
                 }
                 continue
             }
             if ch == '&' {
                 if nxt == '&' {
                     pos = pos + 2
-                    pushToken(a, toks, TOK_AND, "&&", start, pos, line, col, curDoc)
+                    res.pushToken(a, TOK_AND, "&&", start, pos, line, col, curDoc)
                 } else {
                     pos = pos + 1
-                    pushToken(a, toks, TOK_AMPERSAND, "&", start, pos, line, col, curDoc)
+                    res.pushToken(a, TOK_AMPERSAND, "&", start, pos, line, col, curDoc)
                 }
                 continue
             }
             if ch == '<' {
                 if nxt == '=' {
                     pos = pos + 2
-                    pushToken(a, toks, TOK_LTE, "<=", start, pos, line, col, curDoc)
+                    res.pushToken(a, TOK_LTE, "<=", start, pos, line, col, curDoc)
                 } else if nxt == '<' {
                     pos = pos + 2
-                    pushToken(a, toks, TOK_SHL, "<<", start, pos, line, col, curDoc)
+                    res.pushToken(a, TOK_SHL, "<<", start, pos, line, col, curDoc)
                 } else {
                     pos = pos + 1
-                    pushToken(a, toks, TOK_LT, "<", start, pos, line, col, curDoc)
+                    res.pushToken(a, TOK_LT, "<", start, pos, line, col, curDoc)
                 }
                 continue
             }
             if ch == '>' {
                 if nxt == '=' {
                     pos = pos + 2
-                    pushToken(a, toks, TOK_GTE, ">=", start, pos, line, col, curDoc)
+                    res.pushToken(a, TOK_GTE, ">=", start, pos, line, col, curDoc)
                 } else if nxt == '>' {
                     pos = pos + 2
-                    pushToken(a, toks, TOK_SHR, ">>", start, pos, line, col, curDoc)
+                    res.pushToken(a, TOK_SHR, ">>", start, pos, line, col, curDoc)
                 } else {
                     pos = pos + 1
-                    pushToken(a, toks, TOK_GT, ">", start, pos, line, col, curDoc)
+                    res.pushToken(a, TOK_GT, ">", start, pos, line, col, curDoc)
                 }
                 continue
             }
             if ch == '.' {
                 if nxt == '.' {
                     pos = pos + 2
-                    pushToken(a, toks, TOK_DOTDOT, "..", start, pos, line, col, curDoc)
+                    res.pushToken(a, TOK_DOTDOT, "..", start, pos, line, col, curDoc)
                 } else {
                     pos = pos + 1
-                    pushToken(a, toks, TOK_DOT, ".", start, pos, line, col, curDoc)
+                    res.pushToken(a, TOK_DOT, ".", start, pos, line, col, curDoc)
                 }
                 continue
             }
 
             if ch == '+' {
                 pos = pos + 1
-                pushToken(a, toks, TOK_PLUS, "+", start, pos, line, col, curDoc)
+                res.pushToken(a, TOK_PLUS, "+", start, pos, line, col, curDoc)
                 continue
             }
             if ch == '-' {
                 pos = pos + 1
-                pushToken(a, toks, TOK_MINUS, "-", start, pos, line, col, curDoc)
+                res.pushToken(a, TOK_MINUS, "-", start, pos, line, col, curDoc)
                 continue
             }
             if ch == '*' {
                 pos = pos + 1
-                pushToken(a, toks, TOK_ASTERISK, "*", start, pos, line, col, curDoc)
+                res.pushToken(a, TOK_ASTERISK, "*", start, pos, line, col, curDoc)
                 continue
             }
             if ch == '/' {
                 pos = pos + 1
-                pushToken(a, toks, TOK_SLASH, "/", start, pos, line, col, curDoc)
+                res.pushToken(a, TOK_SLASH, "/", start, pos, line, col, curDoc)
                 continue
             }
             if ch == '%' {
                 pos = pos + 1
-                pushToken(a, toks, TOK_PERCENT, "%", start, pos, line, col, curDoc)
+                res.pushToken(a, TOK_PERCENT, "%", start, pos, line, col, curDoc)
                 continue
             }
             if ch == '~' {
                 pos = pos + 1
-                pushToken(a, toks, TOK_TILDE, "~", start, pos, line, col, curDoc)
+                res.pushToken(a, TOK_TILDE, "~", start, pos, line, col, curDoc)
                 continue
             }
             if ch == '^' {
                 pos = pos + 1
-                pushToken(a, toks, TOK_CARET, "^", start, pos, line, col, curDoc)
+                res.pushToken(a, TOK_CARET, "^", start, pos, line, col, curDoc)
                 continue
             }
             if ch == '(' {
                 pos = pos + 1
-                pushToken(a, toks, TOK_LPAREN, "(", start, pos, line, col, curDoc)
+                res.pushToken(a, TOK_LPAREN, "(", start, pos, line, col, curDoc)
                 continue
             }
             if ch == ')' {
                 pos = pos + 1
-                pushToken(a, toks, TOK_RPAREN, ")", start, pos, line, col, curDoc)
+                res.pushToken(a, TOK_RPAREN, ")", start, pos, line, col, curDoc)
                 continue
             }
             if ch == '{' {
                 pos = pos + 1
-                pushToken(a, toks, TOK_LBRACE, "{", start, pos, line, col, curDoc)
+                res.pushToken(a, TOK_LBRACE, "{", start, pos, line, col, curDoc)
                 continue
             }
             if ch == '}' {
                 pos = pos + 1
-                pushToken(a, toks, TOK_RBRACE, "}", start, pos, line, col, curDoc)
+                res.pushToken(a, TOK_RBRACE, "}", start, pos, line, col, curDoc)
                 continue
             }
             if ch == '[' {
                 pos = pos + 1
-                pushToken(a, toks, TOK_LBRACKET, "[", start, pos, line, col, curDoc)
+                res.pushToken(a, TOK_LBRACKET, "[", start, pos, line, col, curDoc)
                 continue
             }
             if ch == ']' {
                 pos = pos + 1
-                pushToken(a, toks, TOK_RBRACKET, "]", start, pos, line, col, curDoc)
+                res.pushToken(a, TOK_RBRACKET, "]", start, pos, line, col, curDoc)
                 continue
             }
             if ch == ',' {
                 pos = pos + 1
-                pushToken(a, toks, TOK_COMMA, ",", start, pos, line, col, curDoc)
+                res.pushToken(a, TOK_COMMA, ",", start, pos, line, col, curDoc)
                 continue
             }
             if ch == ';' {
                 pos = pos + 1
-                pushToken(a, toks, TOK_SEMICOLON, ";", start, pos, line, col, curDoc)
+                res.pushToken(a, TOK_SEMICOLON, ";", start, pos, line, col, curDoc)
                 continue
             }
             if ch == '@' {
                 pos = pos + 1
-                pushToken(a, toks, TOK_AT, "@", start, pos, line, col, curDoc)
+                res.pushToken(a, TOK_AT, "@", start, pos, line, col, curDoc)
                 continue
             }
 
             pos = pos + 1
             lex := arena_list.arenaSlicePtr(a, sp, slen, start, pos)
-            pushLexError(a, errs, filename, line, col, arena_list.arenaConcat(a, "unexpected character: ", lex))
-            pushToken(a, toks, TOK_ILLEGAL, lex, start, pos, line, col, curDoc)
+            res.pushLexError(a, filename, line, col, arena_list.arenaConcat(a, "unexpected character: ", lex))
+            res.pushToken(a, TOK_ILLEGAL, lex, start, pos, line, col, curDoc)
         }
 
         eofCol := (pos - lineStart) + 1
-        pushToken(a, toks, TOK_EOF, "", slen, slen, line, eofCol, "")
-        LexResult{tokens: toks, errors: errs}
+        res.pushToken(a, TOK_EOF, "", slen, slen, line, eofCol, "")
+        res
     }
 }
 
@@ -687,18 +732,18 @@ func test_lexer_tokens_and_comments() {
     res := tokenize(a, src, "test.sib")
     assertEq(res.errors.len(), usize(0))
     assert(res.tokens.len() >= 12, "expected full token stream")
-    t0 := res.tokens.get(0) as *Token
-    t1 := res.tokens.get(1) as *Token
-    t2 := res.tokens.get(2) as *Token
-    t3 := res.tokens.get(3) as *Token
-    t4 := res.tokens.get(4) as *Token
+    t0 := res.tokens.get(0)
+    t1 := res.tokens.get(1)
+    t2 := res.tokens.get(2)
+    t3 := res.tokens.get(3)
+    t4 := res.tokens.get(4)
     assertEq(t0.kind, TOK_AT)
     assertEq(t1.kind, TOK_IDENT)
     assertEq(t1.lexeme, "test")
     assertEq(t2.kind, TOK_EXTERN)
     assertEq(t3.kind, TOK_STRING)
     assertEq(t4.kind, TOK_FUNC)
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -707,5 +752,5 @@ func test_lexer_unterminated_block_comment() {
     let a: *mem.Arena = &raw
     res := tokenize(a, "let x := 1 /* never closed", "bad.sib")
     assert(res.errors.len() > 0, "expected error for unterminated block comment")
-    a.destroy()
+    unsafe a.destroy()
 }

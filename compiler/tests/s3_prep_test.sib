@@ -19,11 +19,11 @@ func assertErrCodeAndNote(src: string, name: string, code: string) {
     an := sema.newAnalyzer(a, "Main")
     sema.analyzeProgram(an, prog)
     assert(an.errors.len() >= 1, name)
-    msg := __ptr_to_str(an.errors.get(0))
+    unsafe msg := __ptr_to_str(an.errors.get(0))
     assert(bytes.strContains(msg, code), name)
     assert(bytes.strContains(msg, "note:"), "diagnostic must use note: instead of non-compilable try:")
     assert(!bytes.strContains(msg, "try:"), "diagnostic must not emit non-compilable try:")
-    a.destroy()
+    unsafe a.destroy()
 }
 
 func assertStrMapVal(m: *map.StrMap, k: string, expected: string) {
@@ -44,12 +44,12 @@ func test_string_literal_embedded_nul_ir_and_no_collision() {
     assertEq(an.errors.len(), usize(0))
     cg := codegen_types.newCodeGenForTarget(a, "Main", target.parseSpec(a, ""), true)
     let progs: *arena_list.ArenaList = arena_list.newArenaList(a, 2)
-    progs.push(prog as *u8)
+    unsafe progs.push(prog as *u8)
     ir := codegen.generateAll(cg, progs, prog)
     assert(bytes.strContains(ir, "@.str.0 = private unnamed_addr constant [4 x i8] c\"a\\00b\\00\""), "IR must preserve embedded NUL in a\\0b")
     assert(bytes.strContains(ir, "@.str.1 = private unnamed_addr constant [4 x i8] c\"a\\00c\\00\""), "IR must preserve embedded NUL in a\\0c without collision")
     assert(bytes.strContains(ir, "@.str.2 = private unnamed_addr constant [10 x i8] c\"\\01esc:a\\000b\\00\""), "IR must keep literal imitating old prefix distinct from a\\0b")
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test

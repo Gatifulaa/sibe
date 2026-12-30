@@ -51,7 +51,7 @@ pub {
     }
 
     func newSyscallGen(arena: *mem.Arena, tgt: target.Target, opaquePtrs: bool) *SyscallGen {
-        g := arena_list.arenaAllocZeroed(arena, sizeof(SyscallGen)) as *SyscallGen
+        unsafe g := arena_list.arenaAllocZeroed(arena, sizeof(SyscallGen)) as *SyscallGen
         g.arena = arena
         g.target = tgt
         g.opaquePtrs = opaquePtrs
@@ -176,8 +176,10 @@ pub impl SyscallGen {
                 syscalls_exec.appendSubst(b1, "declare {P} @opendir({P})", p, "", "", "", "", "")
                 s1 := b1.toString()
                 if !seen.has(s1) {
-                    seen.set(s1, __str_to_ptr(s1))
-                    decls.push(__str_to_ptr(s1))
+                    unsafe {
+                        seen.set(s1, __str_to_ptr(s1))
+                        decls.push(__str_to_ptr(s1))
+                    }
                 }
                 let rdPat: string = if g.target.os == "darwin" && g.target.arch == "amd64" :
                     "declare {P} @\"readdir$INODE64\"({P})" ? "declare {P} @readdir({P})"
@@ -185,15 +187,19 @@ pub impl SyscallGen {
                 syscalls_exec.appendSubst(b2, rdPat, p, "", "", "", "", "")
                 s2 := b2.toString()
                 if !seen.has(s2) {
-                    seen.set(s2, __str_to_ptr(s2))
-                    decls.push(__str_to_ptr(s2))
+                    unsafe {
+                        seen.set(s2, __str_to_ptr(s2))
+                        decls.push(__str_to_ptr(s2))
+                    }
                 }
                 b3 := arena_list.newArenaBuf(g.arena, 64)
                 syscalls_exec.appendSubst(b3, "declare i32 @closedir({P})", p, "", "", "", "", "")
                 s3 := b3.toString()
                 if !seen.has(s3) {
-                    seen.set(s3, __str_to_ptr(s3))
-                    decls.push(__str_to_ptr(s3))
+                    unsafe {
+                        seen.set(s3, __str_to_ptr(s3))
+                        decls.push(__str_to_ptr(s3))
+                    }
                 }
             }
             if g.needExec {
@@ -202,13 +208,17 @@ pub impl SyscallGen {
                 syscalls_exec.appendSubst(bP, pollDecl, p, "", "", "", "", "")
                 sP := bP.toString()
                 if !seen.has(sP) {
-                    seen.set(sP, __str_to_ptr(sP))
-                    decls.push(__str_to_ptr(sP))
+                    unsafe {
+                        seen.set(sP, __str_to_ptr(sP))
+                        decls.push(__str_to_ptr(sP))
+                    }
                 }
                 sF := "declare i32 @fcntl(i32, i32, ...)"
                 if !seen.has(sF) {
-                    seen.set(sF, __str_to_ptr(sF))
-                    decls.push(__str_to_ptr(sF))
+                    unsafe {
+                        seen.set(sF, __str_to_ptr(sF))
+                        decls.push(__str_to_ptr(sF))
+                    }
                 }
             }
             if g.needNet {
@@ -216,15 +226,19 @@ pub impl SyscallGen {
                 syscalls_exec.appendSubst(bG1, "declare i32 @getaddrinfo({P}, {P}, {P}, {PP})", p, "", "", pp, "", "")
                 sG1 := bG1.toString()
                 if !seen.has(sG1) {
-                    seen.set(sG1, __str_to_ptr(sG1))
-                    decls.push(__str_to_ptr(sG1))
+                    unsafe {
+                        seen.set(sG1, __str_to_ptr(sG1))
+                        decls.push(__str_to_ptr(sG1))
+                    }
                 }
                 bG2 := arena_list.newArenaBuf(g.arena, 64)
                 syscalls_exec.appendSubst(bG2, "declare void @freeaddrinfo({P})", p, "", "", pp, "", "")
                 sG2 := bG2.toString()
                 if !seen.has(sG2) {
-                    seen.set(sG2, __str_to_ptr(sG2))
-                    decls.push(__str_to_ptr(sG2))
+                    unsafe {
+                        seen.set(sG2, __str_to_ptr(sG2))
+                        decls.push(__str_to_ptr(sG2))
+                    }
                 }
             }
             // OS entropy declaration (always emitted with runtime module)
@@ -238,21 +252,25 @@ pub impl SyscallGen {
             }
             sEnt := bEnt.toString()
             if !seen.has(sEnt) {
-                seen.set(sEnt, __str_to_ptr(sEnt))
-                decls.push(__str_to_ptr(sEnt))
+                unsafe {
+                    seen.set(sEnt, __str_to_ptr(sEnt))
+                    decls.push(__str_to_ptr(sEnt))
+                }
             }
             if g.needThread {
-                posixRaw := arena_list.newArenaList(g.arena, 8)
+                posixRaw := arena_list.newArenaStrList(g.arena, 8)
                 syscalls_thread.pushThreadExternalDecls(posixRaw, g.target)
                 let pi: usize = 0
                 while pi < posixRaw.len() {
-                    pat := __ptr_to_str(posixRaw.get(pi))
+                    pat := posixRaw.get(pi)
                     sb := arena_list.newArenaBuf(g.arena, 128)
                     syscalls_exec.appendSubstEx(sb, pat, p, p32, p64, pp, "", "", "")
                     line := sb.toString()
                     if !seen.has(line) {
-                        seen.set(line, __str_to_ptr(line))
-                        decls.push(__str_to_ptr(line))
+                        unsafe {
+                            seen.set(line, __str_to_ptr(line))
+                            decls.push(__str_to_ptr(line))
+                        }
                     }
                     pi = pi + 1
                 }
@@ -261,109 +279,111 @@ pub impl SyscallGen {
         }
         isWinX86 := g.target.arch == "x86"
         wcc := if isWinX86 : "x86_stdcallcc " ? ""
-        raw := arena_list.newArenaList(g.arena, 32)
+        raw := arena_list.newArenaStrList(g.arena, 32)
         if g.needWrite || g.needFileIO {
-            raw.push(__str_to_ptr("declare {WCC}{P} @GetStdHandle(i32)"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @WriteFile({P}, {P}, i32, {P32}, {P})"))
+            raw.push("declare {WCC}{P} @GetStdHandle(i32)")
+            raw.push("declare {WCC}i32 @WriteFile({P}, {P}, i32, {P32}, {P})")
         }
         if g.needExit {
-            raw.push(__str_to_ptr("declare {WCC}void @ExitProcess(i32) noreturn"))
+            raw.push("declare {WCC}void @ExitProcess(i32) noreturn")
         }
         if g.needAlloc {
             if isWinX86 {
-                raw.push(__str_to_ptr("declare {WCC}{P} @VirtualAlloc({P}, i32, i32, i32)"))
+                raw.push("declare {WCC}{P} @VirtualAlloc({P}, i32, i32, i32)")
             } else {
-                raw.push(__str_to_ptr("declare {P} @VirtualAlloc({P}, i64, i32, i32)"))
+                raw.push("declare {P} @VirtualAlloc({P}, i64, i32, i32)")
             }
         }
         if g.needMemArena {
             if isWinX86 {
-                raw.push(__str_to_ptr("declare {WCC}i32 @VirtualFree({P}, i32, i32)"))
+                raw.push("declare {WCC}i32 @VirtualFree({P}, i32, i32)")
             } else {
-                raw.push(__str_to_ptr("declare i32 @VirtualFree({P}, i64, i32)"))
+                raw.push("declare i32 @VirtualFree({P}, i64, i32)")
             }
         }
         if g.needFileIO {
-            raw.push(__str_to_ptr("declare {WCC}{P} @CreateFileA({P}, i32, i32, {P}, i32, i32, {P})"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @ReadFile({P}, {P}, i32, {P32}, {P})"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @CloseHandle({P})"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @GetFileSizeEx({P}, {P64})"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @SetFilePointerEx({P}, i64, {P64}, i32)"))
+            raw.push("declare {WCC}{P} @CreateFileA({P}, i32, i32, {P}, i32, i32, {P})")
+            raw.push("declare {WCC}i32 @ReadFile({P}, {P}, i32, {P32}, {P})")
+            raw.push("declare {WCC}i32 @CloseHandle({P})")
+            raw.push("declare {WCC}i32 @GetFileSizeEx({P}, {P64})")
+            raw.push("declare {WCC}i32 @SetFilePointerEx({P}, i64, {P64}, i32)")
         }
         if g.needFS {
-            raw.push(__str_to_ptr("declare {WCC}i32 @CreateDirectoryA({P}, {P})"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @DeleteFileA({P})"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @RemoveDirectoryA({P})"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @MoveFileExA({P}, {P}, i32)"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @GetCurrentDirectoryA(i32, {P})"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @SetCurrentDirectoryA({P})"))
+            raw.push("declare {WCC}i32 @CreateDirectoryA({P}, {P})")
+            raw.push("declare {WCC}i32 @DeleteFileA({P})")
+            raw.push("declare {WCC}i32 @RemoveDirectoryA({P})")
+            raw.push("declare {WCC}i32 @MoveFileExA({P}, {P}, i32)")
+            raw.push("declare {WCC}i32 @GetCurrentDirectoryA(i32, {P})")
+            raw.push("declare {WCC}i32 @SetCurrentDirectoryA({P})")
         }
         if g.needStat {
-            raw.push(__str_to_ptr("declare {WCC}i32 @GetFileAttributesExA({P}, i32, {P})"))
+            raw.push("declare {WCC}i32 @GetFileAttributesExA({P}, i32, {P})")
         }
         if g.needIsDir {
-            raw.push(__str_to_ptr("declare {WCC}i32 @GetFileAttributesA({P})"))
+            raw.push("declare {WCC}i32 @GetFileAttributesA({P})")
         }
         if g.needDir {
-            raw.push(__str_to_ptr("declare {WCC}{P} @FindFirstFileA({P}, {P})"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @FindNextFileA({P}, {P})"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @FindClose({P})"))
+            raw.push("declare {WCC}{P} @FindFirstFileA({P}, {P})")
+            raw.push("declare {WCC}i32 @FindNextFileA({P}, {P})")
+            raw.push("declare {WCC}i32 @FindClose({P})")
         }
         if g.needPid {
-            raw.push(__str_to_ptr("declare {WCC}i32 @GetCurrentProcessId()"))
+            raw.push("declare {WCC}i32 @GetCurrentProcessId()")
         }
         if g.needClock || g.needStdinPoll {
-            raw.push(__str_to_ptr("declare {WCC}i64 @GetTickCount64()"))
+            raw.push("declare {WCC}i64 @GetTickCount64()")
         }
         if g.needClock {
-            raw.push(__str_to_ptr("declare {WCC}i32 @QueryPerformanceCounter({P64})"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @QueryPerformanceFrequency({P64})"))
-            raw.push(__str_to_ptr("declare {WCC}void @Sleep(i32)"))
+            raw.push("declare {WCC}i32 @QueryPerformanceCounter({P64})")
+            raw.push("declare {WCC}i32 @QueryPerformanceFrequency({P64})")
+            raw.push("declare {WCC}void @Sleep(i32)")
         }
         if g.needNet {
             syscalls_net.pushNetExternalDecls(raw, g.target)
         }
-        raw.push(__str_to_ptr("declare {WCC}i32 @BCryptGenRandom({P}, {P}, i32, i32)"))
+        raw.push("declare {WCC}i32 @BCryptGenRandom({P}, {P}, i32, i32)")
         if g.needThread {
             syscalls_thread.pushThreadExternalDecls(raw, g.target)
         }
         if g.needStdinPoll {
-            raw.push(__str_to_ptr("declare {WCC}{P} @GetStdHandle(i32)"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @PeekNamedPipe({P}, {P}, i32, {P32}, {P32}, {P32})"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @WaitForSingleObject({P}, i32)"))
-            raw.push(__str_to_ptr("declare {WCC}void @Sleep(i32)"))
+            raw.push("declare {WCC}{P} @GetStdHandle(i32)")
+            raw.push("declare {WCC}i32 @PeekNamedPipe({P}, {P}, i32, {P32}, {P32}, {P32})")
+            raw.push("declare {WCC}i32 @WaitForSingleObject({P}, i32)")
+            raw.push("declare {WCC}void @Sleep(i32)")
         }
         if g.needEnv {
-            raw.push(__str_to_ptr("declare {WCC}i32 @GetEnvironmentVariableA({P}, {P}, i32)"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @SetEnvironmentVariableA({P}, {P})"))
+            raw.push("declare {WCC}i32 @GetEnvironmentVariableA({P}, {P}, i32)")
+            raw.push("declare {WCC}i32 @SetEnvironmentVariableA({P}, {P})")
         }
         if g.needExec {
-            raw.push(__str_to_ptr("declare {WCC}i32 @CreatePipe({PP}, {PP}, {P}, i32)"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @SetHandleInformation({P}, i32, i32)"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @CreateProcessA({P}, {P}, {P}, {P}, i32, i32, {P}, {P}, {P}, {P})"))
+            raw.push("declare {WCC}i32 @CreatePipe({PP}, {PP}, {P}, i32)")
+            raw.push("declare {WCC}i32 @SetHandleInformation({P}, i32, i32)")
+            raw.push("declare {WCC}i32 @CreateProcessA({P}, {P}, {P}, {P}, i32, i32, {P}, {P}, {P}, {P})")
             if g.target.arch == "x86" {
-                raw.push(__str_to_ptr("declare {WCC}{P} @CreateThread({P}, i32, {P}, {P}, i32, {P32})"))
+                raw.push("declare {WCC}{P} @CreateThread({P}, i32, {P}, {P}, i32, {P32})")
             } else {
-                raw.push(__str_to_ptr("declare {WCC}{P} @CreateThread({P}, i64, {P}, {P}, i32, {P32})"))
+                raw.push("declare {WCC}{P} @CreateThread({P}, i64, {P}, {P}, i32, {P32})")
             }
-            raw.push(__str_to_ptr("declare {WCC}i32 @PeekNamedPipe({P}, {P}, i32, {P32}, {P32}, {P32})"))
-            raw.push(__str_to_ptr("declare {WCC}void @Sleep(i32)"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @WriteFile({P}, {P}, i32, {P32}, {P})"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @ReadFile({P}, {P}, i32, {P32}, {P})"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @WaitForSingleObject({P}, i32)"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @GetExitCodeProcess({P}, {P32})"))
-            raw.push(__str_to_ptr("declare {WCC}i32 @CloseHandle({P})"))
+            raw.push("declare {WCC}i32 @PeekNamedPipe({P}, {P}, i32, {P32}, {P32}, {P32})")
+            raw.push("declare {WCC}void @Sleep(i32)")
+            raw.push("declare {WCC}i32 @WriteFile({P}, {P}, i32, {P32}, {P})")
+            raw.push("declare {WCC}i32 @ReadFile({P}, {P}, i32, {P32}, {P})")
+            raw.push("declare {WCC}i32 @WaitForSingleObject({P}, i32)")
+            raw.push("declare {WCC}i32 @GetExitCodeProcess({P}, {P32})")
+            raw.push("declare {WCC}i32 @CloseHandle({P})")
         }
 
         let i: usize = 0
         while i < raw.len() {
-            pat := __ptr_to_str(raw.get(i))
+            pat := raw.get(i)
             sb := arena_list.newArenaBuf(g.arena, 128)
             syscalls_exec.appendSubstEx(sb, pat, p, p32, p64, pp, "", "", wcc)
             line := sb.toString()
             if !seen.has(line) {
-                seen.set(line, __str_to_ptr(line))
-                decls.push(__str_to_ptr(line))
+                unsafe {
+                    seen.set(line, __str_to_ptr(line))
+                    decls.push(__str_to_ptr(line))
+                }
             }
             i = i + 1
         }
@@ -3210,7 +3230,7 @@ pub impl SyscallGen {
             lgStr := lgOut.toString()
             lgFinal := arena_list.newArenaBuf(g.arena, 2048)
             nlg := bytes.strLen(lgStr)
-            lgPtr := __str_to_ptr(lgStr)
+            unsafe lgPtr := __str_to_ptr(lgStr)
             let li: usize = 0
             while li < nlg {
                 if li + 7 <= nlg && bytes.strSlice(lgStr, li, li + 7) == "ptr4096" {
@@ -3223,7 +3243,7 @@ pub impl SyscallGen {
                     lgFinal.appendStr(p8)
                     li = li + 4
                 } else {
-                    lgFinal.push(lgPtr[li])
+                    unsafe lgFinal.push(lgPtr[li])
                     li = li + 1
                 }
             }
@@ -3837,7 +3857,7 @@ pub impl SyscallGen {
         decls := g.externalDecls()
         let i: usize = 0
         while i < decls.len() {
-            out.appendLine(__ptr_to_str(decls.get(i)))
+            unsafe out.appendLine(__ptr_to_str(decls.get(i)))
             i = i + 1
         }
         if decls.len() > 0 { out.push('\n') }

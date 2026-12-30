@@ -36,7 +36,7 @@ pub {
         pub astArenas: *arena_list.ArenaList,
         pub structTypes: *arena_map.ArenaStrMap,
         pub enumTypes: *arena_map.ArenaStrMap,
-        pub funcDecls: *arena_map.ArenaStrMap,
+        pub funcDecls: Map<*ast.FuncDecl>,
         pub impls: *arena_map.ArenaStrMap,
         pub nodeTypes: *arena_map.ArenaPtrMap,
         pub formatPlans: *arena_map.ArenaPtrMap,
@@ -74,23 +74,23 @@ pub {
     func mergeImpl(arena: *mem.Arena, implMap: *arena_map.ArenaStrMap, key: string, ib: *ast.ImplBlock) {
         let i: usize = 0
         if implMap.get(key) != null {
-            let exList: *arena_list.ArenaList = implMap.get(key) as *arena_list.ArenaList
+            unsafe let exList: *arena_list.ArenaList = implMap.get(key) as *arena_list.ArenaList
             while i < ib.methods.len() {
-                exList.push(ib.methods.get(i))
+                unsafe exList.push(ib.methods.get(i) as *u8)
                 i = i + 1
             }
             return
         }
         let mList: *arena_list.ArenaList = arena_list.newArenaList(arena, 4)
-        implMap.set(key, mList as *u8)
+        unsafe implMap.set(key, mList as *u8)
         while i < ib.methods.len() {
-            mList.push(ib.methods.get(i))
+            unsafe mList.push(ib.methods.get(i) as *u8)
             i = i + 1
         }
     }
 
     func newAnalyzer(a: *mem.Arena, pkgName: string) *Analyzer {
-        an := arena_list.arenaAllocZeroed(a, sizeof(Analyzer)) as *Analyzer
+        unsafe an := arena_list.arenaAllocZeroed(a, sizeof(Analyzer)) as *Analyzer
         an.arena = a
         an.pkgName = arena_list.arenaDupStr(a, if bytes.strLen(pkgName) == 0 : "Main" ? pkgName)
         an.scope = null_own.newScope(a, null, an.pkgName)
@@ -100,7 +100,8 @@ pub {
         an.astArenas = arena_list.newArenaList(a, 8)
         an.structTypes = arena_map.newArenaStrMap(a, 32)
         an.enumTypes = arena_map.newArenaStrMap(a, 16)
-        an.funcDecls = arena_map.newArenaStrMap(a, 64)
+        let initFds: Map<*ast.FuncDecl> = []
+        an.funcDecls = initFds
         an.impls = arena_map.newArenaStrMap(a, 32)
         an.nodeTypes = arena_map.newArenaPtrMap(a, 256)
         an.formatPlans = arena_map.newArenaPtrMap(a, 32)
@@ -195,6 +196,40 @@ func isCopyExprKind(arenas: *arena_list.ArenaList, eId: ast.ExprId) bool {
     (e.kind == ast.EXPR_PREFIX && e.op == "-")
 }
 
+func isPtrOrOptPtr(t: *types.Type) bool {
+    if t.kind == types.KIND_POINTER { return true }
+    t.kind == types.KIND_OPTIONAL && t.elem != null && (t.elem as *types.Type).kind == types.KIND_POINTER
+}
+
+func isUnsafeIntrinsic(name: string) bool {
+    name == "__alloc" || name == "__usize_to_ptr" || name == "__cast_i64_ptr" ||
+    name == "__cast_ptr_usize" || name == "__cast_ptr_i64" || name == "__cast_ptr_u64" ||
+    name == "__ptr_to_usize" || name == "__ptr_to_str" || name == "__ptr_len_to_str" ||
+    name == "__str_to_ptr" || name == "__ptr_add" || name == "__memcpy" || name == "__memzero" ||
+    name == "__str_eq_len" || name == "__str_concat_len" || name == "__siphash13_len" ||
+    name == "__arena_create" || name == "__arena_alloc" || name == "__arena_reset" || name == "__arena_destroy" ||
+    name == "__sys_open" || name == "__sys_read" || name == "__sys_write_fd" || name == "__sys_close" ||
+    name == "__sys_fsize" || name == "__sys_exec" || name == "__sys_exec_io" || name == "__sys_exec_io_len" ||
+    name == "__sys_setenv" || name == "__sys_chdir" || name == "__sys_mtime" || name == "__sys_mkdir" ||
+    name == "__sys_unlink" || name == "__sys_rmdir" || name == "__sys_rename" || name == "__sys_dir_open" ||
+    name == "__sys_dir_next" || name == "__sys_dir_close" || name == "__sys_isdir" || name == "__sys_entropy" ||
+    name == "__net_socket" || name == "__net_connect" || name == "__net_bind_listen" || name == "__net_accept" ||
+    name == "__net_read" || name == "__net_write" || name == "__net_close" || name == "__net_set_timeout" ||
+    name == "__net_resolve_ipv4" || name == "__net_local_port" ||
+    name == "__log_write" ||
+    name == "__atomic_load_i64" || name == "__atomic_store_i64" || name == "__atomic_add_i64" ||
+    name == "__atomic_sub_i64" || name == "__atomic_swap_i64" || name == "__atomic_cas_i64" ||
+    name == "__thread_spawn" || name == "__thread_join" || name == "__thread_detach" ||
+    name == "__rng_tls_state"
+}
+
+func isRawPtrIntrinsic(name: string) bool {
+    name == "__alloc" || name == "__usize_to_ptr" || name == "__cast_i64_ptr" ||
+    name == "__cast_ptr_usize" || name == "__cast_ptr_i64" || name == "__cast_ptr_u64" ||
+    name == "__str_to_ptr" || name == "__str_concat_len" || name == "__ptr_add" ||
+    name == "__arena_create" || name == "__arena_alloc" || name == "__rng_tls_state"
+}
+
 func isStringLikeType(tOpt: ?*types.Type) bool {
     if tOpt == null { return false }
     let t: *types.Type = tOpt
@@ -215,17 +250,18 @@ func isOwnedStrCallIdent(nm: string) bool {
 func addBorrowSrcList(out: *arena_list.ArenaList, sym: *null_own.Symbol) {
     let i: usize = 0
     while i < out.len() {
-        if out.get(i) as *null_own.Symbol == sym { return }
+        unsafe cur := out.get(i) as *null_own.Symbol
+        if cur == sym { return }
         i = i + 1
     }
-    out.push(sym as *u8)
+    unsafe out.push(sym as *u8)
 }
 
 func areAllParamSyms(srcs: *arena_list.ArenaList) bool {
     if srcs.len() == 0 { return false }
     let i: usize = 0
     while i < srcs.len() {
-        let s: *null_own.Symbol = srcs.get(i) as *null_own.Symbol
+        unsafe let s: *null_own.Symbol = srcs.get(i) as *null_own.Symbol
         if s.kind != null_own.SYM_PARAM && s.kind != null_own.SYM_FIELD { return false }
         i = i + 1
     }
@@ -283,18 +319,18 @@ impl Analyzer {
 
     func addDiag(a: *Analyzer, line: usize, col: usize, code: string, cat: string, msg: string, spanMsg: string, help: string) {
         formatted := diag.formatStyledError(a.arena, a.filename, code, cat, line, col, a.source, msg, spanMsg, help)
-        a.errors.push(__str_to_ptr(formatted))
+        unsafe a.errors.push(__str_to_ptr(formatted))
     }
 
-    func addDiagMulti(a: *Analyzer, line: usize, col: usize, code: string, msg: string, spans: *arena_list.ArenaList, help: string) {
+    func addDiagMulti(a: *Analyzer, line: usize, col: usize, code: string, msg: string, spans: List<*diag.DiagSpan>, help: string) {
         formatted := diag.formatDiagMulti(a.arena, "error", a.filename, code, line, col, a.source, msg, spans, help)
-        a.errors.push(__str_to_ptr(formatted))
+        unsafe a.errors.push(__str_to_ptr(formatted))
     }
 
     func spanLenOfTokenAt(a: *Analyzer, line: usize, col: usize) usize {
         slen := bytes.strLen(a.source)
         if slen == 0 || line < 1 { return 1 }
-        srcPtr := __str_to_ptr(a.source)
+        unsafe srcPtr := __str_to_ptr(a.source)
         let curLine: usize = 1
         let pos: usize = 0
         let ls: usize = 0
@@ -304,27 +340,39 @@ impl Analyzer {
                 found = true
                 break }
             if pos == slen { break }
-            if srcPtr[pos] == '\n' { curLine = curLine + 1 }
+            unsafe ch := srcPtr[pos]
+            if ch == '\n' { curLine = curLine + 1 }
             pos = pos + 1
         }
         if !found { return 1 }
         let le: usize = ls
-        while le < slen && srcPtr[le] != '\n' { le = le + 1 }
-        if le > ls && srcPtr[le - 1] == '\r' { le = le - 1 }
+        while le < slen {
+            unsafe ch := srcPtr[le]
+            if ch == '\n' { break }
+            le = le + 1
+        }
+        if le > ls {
+            unsafe lastCh := srcPtr[le - 1]
+            if lastCh == '\r' { le = le - 1 }
+        }
         rawLen := le - ls
         let start: usize = if col >= 1 : col - 1 ? 0
         if start >= rawLen { return 1 }
         let end: usize = start
-        if srcPtr[ls + start] == '"' {
+        unsafe qch := srcPtr[ls + start]
+        if qch == '"' {
             end = start + 1
             while end < rawLen {
-                if srcPtr[ls + end] == '"' { end = end + 1
+                unsafe sch := srcPtr[ls + end]
+                if sch == '"' { end = end + 1
                     break }
-                if srcPtr[ls + end] == '\\' && end + 1 < rawLen { end = end + 2 } else { end = end + 1 }
+                if sch == '\\' && end + 1 < rawLen { end = end + 2 } else { end = end + 1 }
             }
             return end - start
         }
-        while end < rawLen && srcPtr[ls + end] != ' ' && srcPtr[ls + end] != '\t' && srcPtr[ls + end] != ',' && srcPtr[ls + end] != ';' && srcPtr[ls + end] != '{' && srcPtr[ls + end] != '}' {
+        while end < rawLen {
+            unsafe tch := srcPtr[ls + end]
+            if tch == ' ' || tch == '\t' || tch == ',' || tch == ';' || tch == '{' || tch == '}' { break }
             end = end + 1
         }
         if end > start : end - start ? 1
@@ -333,7 +381,7 @@ impl Analyzer {
     func callSpanLenAt(a: *Analyzer, line: usize, col: usize) usize {
         slen := bytes.strLen(a.source)
         if slen == 0 || line < 1 { return 1 }
-        srcPtr := __str_to_ptr(a.source)
+        unsafe srcPtr := __str_to_ptr(a.source)
         let curLine: usize = 1
         let pos: usize = 0
         let ls: usize = 0
@@ -343,13 +391,21 @@ impl Analyzer {
                 found = true
                 break }
             if pos == slen { break }
-            if srcPtr[pos] == '\n' { curLine = curLine + 1 }
+            unsafe ch := srcPtr[pos]
+            if ch == '\n' { curLine = curLine + 1 }
             pos = pos + 1
         }
         if !found { return 1 }
         let le: usize = ls
-        while le < slen && srcPtr[le] != '\n' { le = le + 1 }
-        if le > ls && srcPtr[le - 1] == '\r' { le = le - 1 }
+        while le < slen {
+            unsafe ch := srcPtr[le]
+            if ch == '\n' { break }
+            le = le + 1
+        }
+        if le > ls {
+            unsafe lastCh := srcPtr[le - 1]
+            if lastCh == '\r' { le = le - 1 }
+        }
         rawLen := le - ls
         let start: usize = if col >= 1 : col - 1 ? 0
         if start >= rawLen { return 1 }
@@ -357,7 +413,7 @@ impl Analyzer {
         let depth: i32 = 0
         let sawOpen: bool = false
         while end < rawLen {
-            ch := srcPtr[ls + end]
+            unsafe ch := srcPtr[ls + end]
             if ch == '(' {
                 sawOpen = true
                 depth = depth + 1
@@ -375,9 +431,9 @@ impl Analyzer {
     }
 
     func addDiagCtx(a: *Analyzer, line: usize, col: usize, ctxLine: usize, ctxCol: usize, ctxMsg: string, code: string, cat: string, msg: string, spanMsg: string, help: string) {
-        spans := arena_list.newArenaList(a.arena, 2)
-        spans.push(diag.newDiagSpan(a.arena, ctxLine, ctxCol, a.spanLenOfTokenAt(ctxLine, ctxCol), false, ctxMsg) as *u8)
-        spans.push(diag.newDiagSpan(a.arena, line, col, a.spanLenOfTokenAt(line, col), true, spanMsg) as *u8)
+        let spans: List<*diag.DiagSpan> = []
+        spans.push(diag.newDiagSpan(a.arena, ctxLine, ctxCol, a.spanLenOfTokenAt(ctxLine, ctxCol), false, ctxMsg))
+        spans.push(diag.newDiagSpan(a.arena, line, col, a.spanLenOfTokenAt(line, col), true, spanMsg))
         a.addDiagMulti(line, col, code, msg, spans, help)
     }
 
@@ -389,41 +445,42 @@ impl Analyzer {
         let diff: i32 = if la > lb : i32(la - lb) ? i32(lb - la)
         if diff > 2 { return 3 }
         if la > 40 || lb > 40 { return 3 }
-        pa := __str_to_ptr(sa)
-        pb := __str_to_ptr(sb)
-        r0 := arena_list.arenaAllocZeroed(a.arena, 42 * sizeof(i32)) as *i32
-        r1 := arena_list.arenaAllocZeroed(a.arena, 42 * sizeof(i32)) as *i32
+        unsafe pa := __str_to_ptr(sa)
+        unsafe pb := __str_to_ptr(sb)
+        unsafe r0 := arena_list.arenaAllocZeroed(a.arena, 42 * sizeof(i32)) as *i32
+        unsafe r1 := arena_list.arenaAllocZeroed(a.arena, 42 * sizeof(i32)) as *i32
         let j: usize = 0
         while j <= lb {
-            r0[j] = i32(j)
+            unsafe r0[j] = i32(j)
             j = j + 1
         }
         let i: usize = 1
         while i <= la {
-            r1[0] = i32(i)
-            let rowMin: i32 = r1[0]
+            unsafe r1[0] = i32(i)
+            unsafe let rowMin: i32 = r1[0]
             j = 1
             while j <= lb {
-                let cost: i32 = if pa[i - 1] == pb[j - 1] : 0 ? 1
-                let del: i32 = r0[j] + 1
-                let ins: i32 = r1[j - 1] + 1
-                let sub: i32 = r0[j - 1] + cost
+                unsafe let cost: i32 = if pa[i - 1] == pb[j - 1] : 0 ? 1
+                unsafe let del: i32 = r0[j] + 1
+                unsafe let ins: i32 = r1[j - 1] + 1
+                unsafe let sub: i32 = r0[j - 1] + cost
                 let best: i32 = del
                 if ins < best { best = ins }
                 if sub < best { best = sub }
-                r1[j] = best
+                unsafe r1[j] = best
                 if best < rowMin { rowMin = best }
                 j = j + 1
             }
             if rowMin > 2 { return 3 }
             j = 0
             while j <= lb {
-                r0[j] = r1[j]
+                unsafe r0[j] = r1[j]
                 j = j + 1
             }
             i = i + 1
         }
-        r0[lb]
+        unsafe res := r0[lb]
+        res
     }
 
     func findSimilarInScope(a: *Analyzer, scOpt: ?*null_own.Scope, target: string, bestDist: *i32, bestName: *string) {
@@ -455,13 +512,13 @@ impl Analyzer {
 
     func addWarn(a: *Analyzer, line: usize, col: usize, code: string, cat: string, msg: string, spanMsg: string, help: string) {
         formatted := diag.formatStyledWarning(a.arena, a.filename, code, cat, line, col, a.source, msg, spanMsg, help)
-        a.warnings.push(__str_to_ptr(formatted))
+        unsafe a.warnings.push(__str_to_ptr(formatted))
     }
 
     func flushOwnErrors(a: *Analyzer) {
         let i: usize = 0
         while i < a.own.errs.len() {
-            d := a.own.errs.get(i) as *null_own.OwnDiag
+            unsafe d := a.own.errs.get(i) as *null_own.OwnDiag
             a.addDiag(d.line, d.col, d.code, "ownership", d.msg, "", d.help)
             i = i + 1
         }
@@ -475,7 +532,7 @@ impl Analyzer {
     }
 
     func registerBuiltin(a: *Analyzer, name: string, ret: *types.Type) {
-        sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
+        unsafe sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
         sym.name = arena_list.arenaDupStr(a.arena, name)
         sym.kind = null_own.SYM_FUNC
         sym.resolvedType = ret
@@ -500,21 +557,22 @@ impl Analyzer {
     func registerImports(a: *Analyzer, prog: *ast.Program) {
         let i: usize = 0
         while i < prog.imports.len() {
-            imp := prog.imports.get(i) as *ast.ImportDecl
+            imp := prog.imports.get(i)
             a.warnSemi(imp.hasSemi, imp.semiLine, imp.semiCol)
             if imp.aliases.len() > 0 {
                 let j: usize = 0
                 while j < imp.aliases.len() {
-                    q := importQualifier(a.arena, __ptr_to_str(imp.aliases.get(j)))
+                    unsafe aliasName := __ptr_to_str(imp.aliases.get(j))
+                    q := importQualifier(a.arena, aliasName)
                     if !a.importedPkgs.has(q) {
-                        a.importedPkgs.set(q, null_own.newPackageInfo(a.arena, q) as *u8)
+                        unsafe a.importedPkgs.set(q, null_own.newPackageInfo(a.arena, q) as *u8)
                     }
                     j = j + 1
                 }
             } else if bytes.strLen(imp.path) > 0 {
                 q := importQualifier(a.arena, imp.path)
                 if !a.importedPkgs.has(q) {
-                    a.importedPkgs.set(q, null_own.newPackageInfo(a.arena, q) as *u8)
+                    unsafe a.importedPkgs.set(q, null_own.newPackageInfo(a.arena, q) as *u8)
                 }
             }
             i = i + 1
@@ -525,15 +583,15 @@ impl Analyzer {
         // Structs
         let si: usize = 0
         while si < prog.structs.len() {
-            sd := prog.structs.get(si) as *ast.StructDecl
+            sd := prog.structs.get(si)
             if bytes.strLen(sd.name) > 0 {
                 key := mangleName(a.arena, a.pkgName, sd.name)
-                a.structTypes.set(key, sd as *u8)
-                sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
+                unsafe a.structTypes.set(key, sd as *u8)
+                unsafe sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
                 sym.name = arena_list.arenaDupStr(a.arena, sd.name)
                 sym.kind = null_own.SYM_STRUCT
                 sym.resolvedType = types.makeCompositeType(a.arena, types.KIND_STRUCT, sd.name, a.pkgName, null, 0)
-                sym.node = sd as *u8
+                unsafe sym.node = sd as *u8
                 sym.pkg = arena_list.arenaDupStr(a.arena, a.pkgName)
                 sym.isExported = sd.isPub
                 if !a.scope.define(sd.name, sym) {
@@ -546,15 +604,15 @@ impl Analyzer {
         // Enums & variants
         let ei: usize = 0
         while ei < prog.enums.len() {
-            ed := prog.enums.get(ei) as *ast.EnumDecl
+            ed := prog.enums.get(ei)
             if bytes.strLen(ed.name) > 0 {
                 key := mangleName(a.arena, a.pkgName, ed.name)
-                a.enumTypes.set(key, ed as *u8)
-                sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
+                unsafe a.enumTypes.set(key, ed as *u8)
+                unsafe sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
                 sym.name = arena_list.arenaDupStr(a.arena, ed.name)
                 sym.kind = null_own.SYM_ENUM
                 sym.resolvedType = types.makeCompositeType(a.arena, types.KIND_ENUM, ed.name, a.pkgName, null, 0)
-                sym.node = ed as *u8
+                unsafe sym.node = ed as *u8
                 sym.pkg = arena_list.arenaDupStr(a.arena, a.pkgName)
                 sym.isExported = ed.isPub
                 if !a.scope.define(ed.name, sym) {
@@ -567,7 +625,7 @@ impl Analyzer {
         // Impls
         let ii: usize = 0
         while ii < prog.impls.len() {
-            ib := prog.impls.get(ii) as *ast.ImplBlock
+            ib := prog.impls.get(ii)
             key := mangleName(a.arena, a.pkgName, ib.typeName)
             mergeImpl(a.arena, a.impls, key, ib)
             ii = ii + 1
@@ -576,16 +634,16 @@ impl Analyzer {
         // Functions
         let fi: usize = 0
         while fi < prog.funcs.len() {
-            fn := prog.funcs.get(fi) as *ast.FuncDecl
+            fn := prog.funcs.get(fi)
             if bytes.strLen(fn.name) > 0 {
                 key := mangleName(a.arena, a.pkgName, fn.name)
-                a.funcDecls.set(key, fn as *u8)
+                a.funcDecls.set(key.copy(), fn)
                 retTy := if !ast.isNoType(fn.retTy) : a.resolveAstTypeOpt(fn.retTy, a.pkgName) ? a.voidType()
-                sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
+                unsafe sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
                 sym.name = arena_list.arenaDupStr(a.arena, fn.name)
                 sym.kind = null_own.SYM_FUNC
                 sym.resolvedType = retTy
-                sym.node = fn as *u8
+                unsafe sym.node = fn as *u8
                 sym.pkg = arena_list.arenaDupStr(a.arena, a.pkgName)
                 sym.isExported = fn.isPub
                 if !a.scope.define(fn.name, sym) {
@@ -651,14 +709,14 @@ impl Analyzer {
         if tn.kind == ast.TY_FUNC {
             ptypes := arena_list.newArenaList(a.arena, 4)
             if tn.items != null {
-                rawPs := tn.items as *ast.TypeIdList
+                unsafe rawPs := tn.items as *ast.TypeIdList
                 let pi: usize = 0
                 while pi < ast.typeIdListLen(rawPs) {
                     ptn := ast.getTypeId(rawPs, pi)
                     ptOpt := a.resolveAstTypeOpt(ptn, pkg)
                     if ptOpt == null { return null }
                     let ptp: *types.Type = ptOpt
-                    ptypes.push(ptp as *u8)
+                    unsafe ptypes.push(ptp as *u8)
                     pi = pi + 1
                 }
             }
@@ -681,13 +739,13 @@ impl Analyzer {
             }
             pOpt := a.importedPkgs.get(tPkg)
             if pOpt != null {
-                pi := pOpt as *null_own.PackageInfo
+                unsafe pi := pOpt as *null_own.PackageInfo
                 if !pi.hasDefinitions() {
                     return types.makeCompositeType(a.arena, types.KIND_STRUCT, tName, tPkg, null, 0)
                 }
                 sOpt := pi.structs.get(tName)
                 if sOpt != null {
-                    sd := sOpt as *ast.StructDecl
+                    unsafe sd := sOpt as *ast.StructDecl
                     if pkg == a.pkgName && tPkg != a.pkgName && !sd.isPub {
                         a.addDiag(tn.line, tn.col, "E0702", "visibility", arena_list.arenaConcat(a.arena, "private struct ", tName), "private struct", "")
                     }
@@ -695,7 +753,7 @@ impl Analyzer {
                 }
                 eOpt := pi.enums.get(tName)
                 if eOpt != null {
-                    ed := eOpt as *ast.EnumDecl
+                    unsafe ed := eOpt as *ast.EnumDecl
                     if pkg == a.pkgName && tPkg != a.pkgName && !ed.isPub {
                         a.addDiag(tn.line, tn.col, "E0702", "visibility", arena_list.arenaConcat(a.arena, "private enum ", tName), "private enum", "")
                     }
@@ -725,7 +783,7 @@ impl Analyzer {
         }
         pOpt := a.importedPkgs.get(pkg)
         if pOpt != null {
-            pi := pOpt as *null_own.PackageInfo
+            unsafe pi := pOpt as *null_own.PackageInfo
             if pi.structs.has(tn.name) {
                 return types.makeCompositeType(a.arena, types.KIND_STRUCT, tn.name, pkg, null, 0)
             }
@@ -767,11 +825,11 @@ impl Analyzer {
             sd := a.lookupStructDecl(ty)
             if sd == null { return }
             let s: *ast.StructDecl = sd
-            visiting.set(k, s as *u8)
+            unsafe visiting.set(k, s as *u8)
             pkg := if bytes.strLen(ty.pkg) == 0 : a.pkgName ? ty.pkg
             let fi: usize = 0
             while fi < s.fields.len() {
-                f := s.fields.get(fi) as *ast.FieldDecl
+                f := s.fields.get(fi)
                 ft := a.resolveAstTypeInPkg(f.ty, pkg)
                 a.validateTypeCycles(ft, visiting, f.line, f.col)
                 fi = fi + 1
@@ -784,21 +842,21 @@ impl Analyzer {
     func validateStructsAndEnums(a: *Analyzer, prog: *ast.Program) {
         let si: usize = 0
         while si < prog.structs.len() {
-            sd := prog.structs.get(si) as *ast.StructDecl
+            sd := prog.structs.get(si)
             seenFields := arena_map.newArenaStrMap(a.arena, 16)
             let fi: usize = 0
             while fi < sd.fields.len() {
-                fd := sd.fields.get(fi) as *ast.FieldDecl
+                fd := sd.fields.get(fi)
                 if seenFields.has(fd.name) {
                     a.addDiag(fd.line, fd.col, "E0106", "redeclaration", arena_list.arenaConcat(a.arena, "duplicate field ", fd.name), "duplicate field", "")
                 }
-                seenFields.set(fd.name, fd as *u8)
+                unsafe seenFields.set(fd.name, fd as *u8)
                 rt := a.resolveAstTypeOpt(fd.ty, a.pkgName)
                 if rt == null {
                     a.addDiag(fd.line, fd.col, "E0201", "type", arena_list.arenaConcat(a.arena, "unknown type for field ", fd.name), "unknown type", "")
                 } else {
                     vis := arena_map.newArenaStrMap(a.arena, 16)
-                    vis.set(mangleName(a.arena, a.pkgName, sd.name), sd as *u8)
+                    unsafe vis.set(mangleName(a.arena, a.pkgName, sd.name), sd as *u8)
                     a.validateTypeCycles(rt, vis, fd.line, fd.col)
                 }
                 fi = fi + 1
@@ -807,10 +865,10 @@ impl Analyzer {
         }
         let ei: usize = 0
         while ei < prog.enums.len() {
-            ed := prog.enums.get(ei) as *ast.EnumDecl
+            ed := prog.enums.get(ei)
             let vi: usize = 0
             while vi < ed.variants.len() {
-                vd := ed.variants.get(vi) as *ast.VariantDecl
+                vd := ed.variants.get(vi)
                 let ti: usize = 0
                 while ti < ast.typeIdListLen(vd.tupleTypes) {
                     tid := ast.getTypeId(vd.tupleTypes, ti)
@@ -822,7 +880,7 @@ impl Analyzer {
                 }
                 let fi: usize = 0
                 while fi < vd.fields.len() {
-                    fd := vd.fields.get(fi) as *ast.FieldDecl
+                    fd := vd.fields.get(fi)
                     if a.resolveAstTypeOpt(fd.ty, a.pkgName) == null {
                         a.addDiag(fd.line, fd.col, "E0201", "type", "unknown type in enum struct variant", "unknown type", "")
                     }
@@ -839,16 +897,16 @@ impl Analyzer {
         pkg := if bytes.strLen(structType.pkg) == 0 : a.pkgName ? structType.pkg
         if pkg == a.pkgName {
             sOpt := a.structTypes.get(mangleName(a.arena, pkg, structType.name))
-            if sOpt != null { return sOpt as *ast.StructDecl }
+            if sOpt != null { unsafe { return sOpt as *ast.StructDecl } }
         }
         pOpt := a.importedPkgs.get(pkg)
         if pOpt != null {
-            pi := pOpt as *null_own.PackageInfo
+            unsafe pi := pOpt as *null_own.PackageInfo
             sOpt := pi.structs.get(structType.name)
-            if sOpt != null { return sOpt as *ast.StructDecl }
+            if sOpt != null { unsafe { return sOpt as *ast.StructDecl } }
         }
         sOpt := a.structTypes.get(mangleName(a.arena, pkg, structType.name))
-        if sOpt != null { return sOpt as *ast.StructDecl }
+        if sOpt != null { unsafe { return sOpt as *ast.StructDecl } }
         null
     }
 
@@ -857,16 +915,16 @@ impl Analyzer {
         pkg := if bytes.strLen(enumType.pkg) == 0 : a.pkgName ? enumType.pkg
         if pkg == a.pkgName {
             eOpt := a.enumTypes.get(mangleName(a.arena, pkg, enumType.name))
-            if eOpt != null { return eOpt as *ast.EnumDecl }
+            if eOpt != null { unsafe { return eOpt as *ast.EnumDecl } }
         }
         pOpt := a.importedPkgs.get(pkg)
         if pOpt != null {
-            pi := pOpt as *null_own.PackageInfo
+            unsafe pi := pOpt as *null_own.PackageInfo
             eOpt := pi.enums.get(enumType.name)
-            if eOpt != null { return eOpt as *ast.EnumDecl }
+            if eOpt != null { unsafe { return eOpt as *ast.EnumDecl } }
         }
         eOpt := a.enumTypes.get(mangleName(a.arena, pkg, enumType.name))
-        if eOpt != null { return eOpt as *ast.EnumDecl }
+        if eOpt != null { unsafe { return eOpt as *ast.EnumDecl } }
         null
     }
 
@@ -875,13 +933,13 @@ impl Analyzer {
         if pkg != a.pkgName {
             pOpt := a.importedPkgs.get(pkg)
             if pOpt != null {
-                pi := pOpt as *null_own.PackageInfo
+                unsafe pi := pOpt as *null_own.PackageInfo
                 mOpt := pi.impls.get(structType.name)
                 if mOpt != null {
-                    ml := mOpt as *arena_list.ArenaList
+                    unsafe ml := mOpt as *arena_list.ArenaList
                     let i: usize = 0
                     while i < ml.len() {
-                        fn := ml.get(i) as *ast.FuncDecl
+                        unsafe fn := ml.get(i) as *ast.FuncDecl
                         if fn.name == methodName { return fn }
                         i = i + 1
                     }
@@ -890,10 +948,10 @@ impl Analyzer {
         }
         mOpt := a.impls.get(mangleName(a.arena, pkg, structType.name))
         if mOpt != null {
-            ml := mOpt as *arena_list.ArenaList
+            unsafe ml := mOpt as *arena_list.ArenaList
             let i: usize = 0
             while i < ml.len() {
-                fn := ml.get(i) as *ast.FuncDecl
+                unsafe fn := ml.get(i) as *ast.FuncDecl
                 if fn.name == methodName { return fn }
                 i = i + 1
             }
@@ -971,7 +1029,7 @@ impl Analyzer {
                     pkg := if bytes.strLen(ot.pkg) == 0 : a.pkgName ? ot.pkg
                     let i: usize = 0
                     while i < st.fields.len() {
-                        fd := st.fields.get(i) as *ast.FieldDecl
+                        fd := st.fields.get(i)
                         if fd.name == e.text {
                             return a.resolveAstTypeInPkg(fd.ty, pkg)
                         }
@@ -1024,7 +1082,7 @@ impl Analyzer {
                 sOpt := a.scope.resolve(id.text)
                 if sOpt != null {
                     let s: *null_own.Symbol = sOpt
-                    out.push(s as *u8)
+                    unsafe out.push(s as *u8)
                 }
             }
             return out
@@ -1033,9 +1091,9 @@ impl Analyzer {
             sOpt := a.scope.resolve(e.text)
             if sOpt != null {
                 let s: *null_own.Symbol = sOpt
-                vOpt := a.own.vars.get(s as *u8)
+                unsafe vOpt := a.own.vars.get(s as *u8)
                 if vOpt != null {
-                    vo := vOpt as *null_own.VarOwnership
+                    unsafe vo := vOpt as *null_own.VarOwnership
                     let i: usize = 0
                     while i < vo.aliases.len() {
                         out.push(vo.aliases.get(i))
@@ -1061,16 +1119,16 @@ impl Analyzer {
             return out
         }
         if e.kind == ast.EXPR_MATCH && e.items != null {
-            arms := e.items as *arena_list.ArenaList
+            unsafe arms := e.items as *arena_list.ArenaList
             let i: usize = 0
             while i < arms.len() {
-                arm := arms.get(i) as *ast.MatchArmNode
+                unsafe arm := arms.get(i) as *ast.MatchArmNode
                 if !ast.isNoStmt(arm.body) {
                     let b: *ast.StmtNode = ast.getStmtFromArenas(a.astArenas, arm.body)
                     let tailExpr: ast.ExprId = ast.noExpr(0)
                     if b.kind == ast.STMT_EXPR { tailExpr = b.expr }
                     else if b.kind == ast.STMT_BLOCK && b.stmts != null {
-                        sl := b.stmts as *ast.StmtIdList
+                        unsafe sl := b.stmts as *ast.StmtIdList
                         if ast.stmtIdListLen(sl) > 0 {
                             lastS := ast.getStmtFromArenas(a.astArenas, ast.getStmtId(sl, ast.stmtIdListLen(sl) - 1))
                             if lastS.kind == ast.STMT_EXPR { tailExpr = lastS.expr }
@@ -1121,7 +1179,7 @@ impl Analyzer {
                 let s: *null_own.Symbol = sOpt
                 if s.node != null {
                     // Check if local was initialized from an allocator call
-                    let st: *ast.StmtNode = s.node as *ast.StmtNode
+                    unsafe let st: *ast.StmtNode = s.node as *ast.StmtNode
                     if s.kind != null_own.SYM_PARAM && s.kind != null_own.SYM_FIELD && !ast.isNoExpr(st.expr) {
                         return a.isRawFreshPtrExpr(st.expr)
                     }
@@ -1149,14 +1207,14 @@ impl Analyzer {
         if ast.isNoExpr(exprId) { return fallbackNote }
         let etOpt: ?*u8 = ast.getExprType(a.astArenas, exprId)
         if etOpt != null {
-            let et: *types.Type = etOpt as *types.Type
+            unsafe let et: *types.Type = etOpt as *types.Type
             if et.kind != types.KIND_STRING { return fallbackNote }
         }
         let e: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, exprId)
         if e.line < 1 || e.col < 1 { return fallbackNote }
         slen := bytes.strLen(a.source)
         if slen == 0 { return fallbackNote }
-        srcPtr := __str_to_ptr(a.source)
+        unsafe srcPtr := __str_to_ptr(a.source)
         let curLine: usize = 1
         let pos: usize = 0
         let ls: usize = 0
@@ -1168,18 +1226,26 @@ impl Analyzer {
                 break
             }
             if pos == slen { break }
-            if srcPtr[pos] == '\n' { curLine = curLine + 1 }
+            unsafe ch := srcPtr[pos]
+            if ch == '\n' { curLine = curLine + 1 }
             pos = pos + 1
         }
         if !found { return fallbackNote }
         let le: usize = ls
-        while le < slen && srcPtr[le] != '\n' { le = le + 1 }
-        if le > ls && srcPtr[le - 1] == '\r' { le = le - 1 }
+        while le < slen {
+            unsafe ch := srcPtr[le]
+            if ch == '\n' { break }
+            le = le + 1
+        }
+        if le > ls {
+            unsafe lastCh := srcPtr[le - 1]
+            if lastCh == '\r' { le = le - 1 }
+        }
         lineStr := arena_list.arenaSlicePtr(a.arena, srcPtr, slen, ls, le)
         lineLen := bytes.strLen(lineStr)
         let start: usize = e.col - 1
         if start >= lineLen { return fallbackNote }
-        let lp: *u8 = __str_to_ptr(lineStr)
+        unsafe let lp: *u8 = __str_to_ptr(lineStr)
         // Find expression end position on this single line
         let end: usize = start
         if e.kind == ast.EXPR_IDENT {
@@ -1190,17 +1256,22 @@ impl Analyzer {
                 return fallbackNote
             }
         } else if e.kind == ast.EXPR_CALL {
-            while end < lineLen && lp[end] != '(' { end = end + 1 }
+            while end < lineLen {
+                unsafe ch := lp[end]
+                if ch == '(' { break }
+                end = end + 1
+            }
             if end >= lineLen { return fallbackNote }
             let depth: i32 = 1
             end = end + 1
             while end < lineLen && depth > 0 {
-                ch := lp[end]
+                unsafe ch := lp[end]
                 if ch == '"' {
                     end = end + 1
                     while end < lineLen {
-                        if lp[end] == '\\' && end + 1 < lineLen { end = end + 2 }
-                        else if lp[end] == '"' { end = end + 1
+                        unsafe sch := lp[end]
+                        if sch == '\\' && end + 1 < lineLen { end = end + 2 }
+                        else if sch == '"' { end = end + 1
                             break }
                         else { end = end + 1 }
                     }
@@ -1213,7 +1284,7 @@ impl Analyzer {
             if depth != 0 { return fallbackNote }
         } else if e.kind == ast.EXPR_FIELD {
             while end < lineLen {
-                ch := lp[end]
+                unsafe ch := lp[end]
                 if ch == ' ' || ch == '\t' || ch == ',' || ch == ')' || ch == ']' || ch == '}' || ch == ';' || ch == '=' { break }
                 end = end + 1
             }
@@ -1222,7 +1293,9 @@ impl Analyzer {
         }
         // Trim leading whitespace from the line for clean try: output
         let trimStart: usize = 0
-        while trimStart < lineLen && (lp[trimStart] == ' ' || lp[trimStart] == '\t') {
+        while trimStart < lineLen {
+            unsafe ch := lp[trimStart]
+            if ch != ' ' && ch != '\t' { break }
             trimStart = trimStart + 1
         }
         if end < trimStart { return fallbackNote }
@@ -1253,25 +1326,25 @@ impl Analyzer {
                 if lE.kind == ast.EXPR_IDENT {
                     pOpt := a.importedPkgs.get(lE.text)
                     if pOpt != null {
-                        let pi: *null_own.PackageInfo = pOpt as *null_own.PackageInfo
+                        unsafe let pi: *null_own.PackageInfo = pOpt as *null_own.PackageInfo
                         fPtr := pi.funcs.get(cal.text)
                         if fPtr != null {
                             *outPkg = arena_list.arenaDupStr(a.arena, pi.name)
-                            return fPtr as *ast.FuncDecl
+                            unsafe return fPtr as *ast.FuncDecl
                         }
                     }
                 }
                 return null
             }
-            let rt: *types.Type = rtPtr as *types.Type
+            unsafe let rt: *types.Type = rtPtr as *types.Type
             if rt.kind == types.KIND_PACKAGE {
                 pOpt := a.importedPkgs.get(rt.name)
                 if pOpt != null {
-                    let pi: *null_own.PackageInfo = pOpt as *null_own.PackageInfo
+                    unsafe let pi: *null_own.PackageInfo = pOpt as *null_own.PackageInfo
                     fPtr := pi.funcs.get(cal.text)
                     if fPtr != null {
                         *outPkg = arena_list.arenaDupStr(a.arena, pi.name)
-                        return fPtr as *ast.FuncDecl
+                        unsafe return fPtr as *ast.FuncDecl
                     }
                 }
                 return null
@@ -1284,7 +1357,7 @@ impl Analyzer {
                 if mPtr != null {
                     *outPkg = arena_list.arenaDupStr(a.arena, if bytes.strLen(rt.pkg) == 0 : a.pkgName ? rt.pkg)
                     *outIsMethod = true
-                    return mPtr as *ast.FuncDecl
+                    unsafe return mPtr as *ast.FuncDecl
                 }
             }
         }
@@ -1292,13 +1365,13 @@ impl Analyzer {
     }
 
     func addSymOrBorrowRoots(a: *Analyzer, out: *arena_list.ArenaList, s: *null_own.Symbol) {
-        let vOpt: ?*u8 = a.own.vars.get(s as *u8)
+        unsafe let vOpt: ?*u8 = a.own.vars.get(s as *u8)
         if vOpt != null {
-            let vo: *null_own.VarOwnership = vOpt as *null_own.VarOwnership
+            unsafe let vo: *null_own.VarOwnership = vOpt as *null_own.VarOwnership
             if vo.borrowedFrom != null && vo.borrowedFrom.len() > 0 {
                 let bi: usize = 0
                 while bi < vo.borrowedFrom.len() {
-                    addBorrowSrcList(out, vo.borrowedFrom.get(bi) as *null_own.Symbol)
+                    unsafe addBorrowSrcList(out, vo.borrowedFrom.get(bi) as *null_own.Symbol)
                     bi = bi + 1
                 }
                 return
@@ -1373,11 +1446,11 @@ impl Analyzer {
             return b1 || b2
         }
         if e.kind == ast.EXPR_MATCH && e.items != null {
-            arms := e.items as *arena_list.ArenaList
+            unsafe arms := e.items as *arena_list.ArenaList
             let anyBorrowed: bool = false
             let i: usize = 0
             while i < arms.len() {
-                arm := arms.get(i) as *ast.MatchArmNode
+                unsafe arm := arms.get(i) as *ast.MatchArmNode
                 if !ast.isNoStmt(arm.body) {
                     let b: *ast.StmtNode = ast.getStmtFromArenas(a.astArenas, arm.body)
                     if b.kind == ast.STMT_EXPR {
@@ -1385,7 +1458,7 @@ impl Analyzer {
                             anyBorrowed = true
                         }
                     } else if b.kind == ast.STMT_BLOCK && b.stmts != null {
-                        sl := b.stmts as *ast.StmtIdList
+                        unsafe sl := b.stmts as *ast.StmtIdList
                         if ast.stmtIdListLen(sl) > 0 {
                             ls := ast.getStmtFromArenas(a.astArenas, ast.getStmtId(sl, ast.stmtIdListLen(sl) - 1))
                             if ls.kind == ast.STMT_EXPR && a.collectStrBorrowSources(ls.expr, sourcesOut, hasTempOut, forBorrowBind) {
@@ -1429,7 +1502,7 @@ impl Analyzer {
                             let idN: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, rid)
                             sOpt := a.scope.resolve(idN.text)
                             if sOpt != null {
-                                addBorrowSrcList(sourcesOut, sOpt as *null_own.Symbol)
+                                unsafe addBorrowSrcList(sourcesOut, sOpt as *null_own.Symbol)
                                 return true
                             }
                         }
@@ -1444,7 +1517,7 @@ impl Analyzer {
                 if !ast.isNoExpr(cal.left) {
                     rtPtr := ast.getExprType(a.astArenas, cal.left)
                     if rtPtr != null {
-                        let rt: *types.Type = rtPtr as *types.Type
+                        unsafe let rt: *types.Type = rtPtr as *types.Type
                         if rt.kind == types.KIND_POINTER && rt.elem != null {
                             rt = rt.elem as *types.Type
                         }
@@ -1475,7 +1548,7 @@ impl Analyzer {
                 *hasTempOut = true
                 return true
             }
-            let fnd: *ast.FuncDecl = fnOpt as *ast.FuncDecl
+            unsafe let fnd: *ast.FuncDecl = fnOpt as *ast.FuncDecl
             if fnd.isExtern || ast.isNoStmt(fnd.body) {
                 *hasTempOut = true
                 return true
@@ -1505,7 +1578,7 @@ impl Analyzer {
             let anyBorrowed: bool = false
             let pi: usize = 0
             while pi < fnd.params.len() {
-                pd := fnd.params.get(pi) as *ast.ParamDecl
+                pd := fnd.params.get(pi)
                 tainted := arena_map.newArenaStrMap(a.arena, 16)
                 if a.stmtBorrowsFromParam(fnd.body, pd.name, fnd.name, defPkg, tainted, true, 0) {
                     if isMethod && hasImplicitRecv && pi == 0 {
@@ -1538,7 +1611,7 @@ impl Analyzer {
                                 if a.collectStrBorrowSources(aId, subSrcs, &subTemp, true) {
                                     let si: usize = 0
                                     while si < subSrcs.len() {
-                                        addBorrowSrcList(sourcesOut, subSrcs.get(si) as *null_own.Symbol)
+                                        unsafe addBorrowSrcList(sourcesOut, subSrcs.get(si) as *null_own.Symbol)
                                         si = si + 1
                                     }
                                     if subTemp { *hasTempOut = true }
@@ -1564,7 +1637,8 @@ impl Analyzer {
         if a.isStaticStrExpr(exprId) { return }
         let etOpt: ?*u8 = ast.getExprType(a.astArenas, exprId)
         if etOpt == null { return }
-        if !isStringLikeType(etOpt as *types.Type) { return }
+        unsafe let et: *types.Type = etOpt as *types.Type
+        if !isStringLikeType(et) { return }
         let e: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, exprId)
         if e.kind == ast.EXPR_IDENT {
             sOpt := a.scope.resolve(e.text)
@@ -1593,7 +1667,7 @@ impl Analyzer {
             fallback := "note: copy the string with '.copy()' before storing or passing ownership"
             tryLine := a.buildCopyTryLine(exprId, fallback)
             if srcs.len() > 0 {
-                let firstSrc: *null_own.Symbol = srcs.get(0) as *null_own.Symbol
+                unsafe let firstSrc: *null_own.Symbol = srcs.get(0) as *null_own.Symbol
                 if firstSrc.line >= 1 {
                     a.addDiagCtx(e.line, e.col, firstSrc.line, firstSrc.col, "borrowed from here", "E0624", "ownership", msg, "this expression borrows a string", tryLine)
                     return
@@ -1613,9 +1687,9 @@ impl Analyzer {
                 sOpt := a.scope.resolve(id.text)
                 if sOpt != null {
                     let s: *null_own.Symbol = sOpt
-                    vOpt := a.own.vars.get(s as *u8)
+                    unsafe vOpt := a.own.vars.get(s as *u8)
                     if vOpt != null {
-                        vo := vOpt as *null_own.VarOwnership
+                        unsafe vo := vOpt as *null_own.VarOwnership
                         if s.kind != null_own.SYM_PARAM && vo.scopeDepth >= minDepth {
                             a.addDiag(line, col, "E0623", "ownership", arena_list.arenaConcat(a.arena, "cannot return a reference to local variable '", arena_list.arenaConcat(a.arena, s.name, "'")), "reference escapes its scope", "return by value and update the function return type to remove '*'")
                         }
@@ -1632,11 +1706,11 @@ impl Analyzer {
                     if a.own.isBorrowedStrVar(s) {
                         if !a.own.isBorrowedStrParamOnly(s) {
                             let srcSym: *null_own.Symbol = s
-                            vOpt := a.own.vars.get(s as *u8)
+                            unsafe vOpt := a.own.vars.get(s as *u8)
                             if vOpt != null {
-                                vo := vOpt as *null_own.VarOwnership
+                                unsafe vo := vOpt as *null_own.VarOwnership
                                 if vo.borrowedFrom != null && vo.borrowedFrom.len() > 0 {
-                                    srcSym = vo.borrowedFrom.get(0) as *null_own.Symbol
+                                    unsafe srcSym = vo.borrowedFrom.get(0) as *null_own.Symbol
                                 }
                             }
                             msg := arena_list.arenaConcat(a.arena, "cannot return string borrowed from local variable '", arena_list.arenaConcat(a.arena, srcSym.name, "'"))
@@ -1652,16 +1726,16 @@ impl Analyzer {
                     }
                     return
                 }
-                vOpt := a.own.vars.get(s as *u8)
+                unsafe vOpt := a.own.vars.get(s as *u8)
                 if vOpt != null {
-                    vo := vOpt as *null_own.VarOwnership
+                    unsafe vo := vOpt as *null_own.VarOwnership
                     let i: usize = 0
                     while i < vo.aliases.len() {
-                        t := vo.aliases.get(i) as *null_own.Symbol
+                        unsafe t := vo.aliases.get(i) as *null_own.Symbol
                         if t.kind != null_own.SYM_PARAM {
-                            tvOpt := a.own.vars.get(t as *u8)
+                            unsafe tvOpt := a.own.vars.get(t as *u8)
                             if tvOpt != null {
-                                tvo := tvOpt as *null_own.VarOwnership
+                                unsafe tvo := tvOpt as *null_own.VarOwnership
                                 if tvo.scopeDepth >= minDepth {
                                     a.addDiag(line, col, "E0605", "ownership", arena_list.arenaConcat(a.arena, "cannot return pointer referencing local variable ", t.name), "dangling pointer", "")
                                     break
@@ -1675,7 +1749,8 @@ impl Analyzer {
             return
         }
         // Check non-ident string-like return expressions (field, index, borrowing call, etc.)
-        if !a.isStaticStrExpr(exprId) && isStringLikeType(ast.getExprType(a.astArenas, exprId) as ?*types.Type) {
+        unsafe let retEt: ?*types.Type = ast.getExprType(a.astArenas, exprId) as ?*types.Type
+        if !a.isStaticStrExpr(exprId) && isStringLikeType(retEt) {
             if e.kind != ast.EXPR_IF && e.kind != ast.EXPR_MATCH {
                 srcs := arena_list.newArenaList(a.arena, 4)
                 let hasTemp: bool = false
@@ -1686,10 +1761,10 @@ impl Analyzer {
                         return
                     }
                     if !areAllParamSyms(srcs) {
-                        let firstLocal: *null_own.Symbol = srcs.get(0) as *null_own.Symbol
+                        unsafe let firstLocal: *null_own.Symbol = srcs.get(0) as *null_own.Symbol
                         let si: usize = 0
                         while si < srcs.len() {
-                            cand := srcs.get(si) as *null_own.Symbol
+                            unsafe cand := srcs.get(si) as *null_own.Symbol
                             if cand.kind != null_own.SYM_PARAM && cand.kind != null_own.SYM_FIELD {
                                 firstLocal = cand
                                 break
@@ -1713,7 +1788,7 @@ impl Analyzer {
             if a.curRetType != null {
                 let crt: *types.Type = a.curRetType
                 if crt.kind == types.KIND_POINTER {
-                    args := e.exprItems as *ast.ExprIdList
+                    unsafe args := e.exprItems as *ast.ExprIdList
                     let ci: usize = 0
                     while ci < ast.exprIdListLen(args) {
                         argId := ast.getExprId(args, ci)
@@ -1725,9 +1800,9 @@ impl Analyzer {
                                 sOpt := a.scope.resolve(id.text)
                                 if sOpt != null {
                                     let s: *null_own.Symbol = sOpt
-                                    vOpt := a.own.vars.get(s as *u8)
+                                    unsafe vOpt := a.own.vars.get(s as *u8)
                                     if vOpt != null {
-                                        vo := vOpt as *null_own.VarOwnership
+                                        unsafe vo := vOpt as *null_own.VarOwnership
                                         if s.kind != null_own.SYM_PARAM && vo.scopeDepth >= minDepth {
                                             a.addDiag(line, col, "E0623", "ownership", arena_list.arenaConcat(a.arena, "cannot return a reference to local variable '", arena_list.arenaConcat(a.arena, s.name, "'")), "reference escapes its scope through function return", "return by value and update the function return type to remove '*'")
                                             return
@@ -1737,8 +1812,11 @@ impl Analyzer {
                             }
                         } else if arg.kind == ast.EXPR_IDENT {
                             let argTyOpt: ?*u8 = ast.getExprType(a.astArenas, argId)
-                            if argTyOpt != null && (argTyOpt as *types.Type).kind == types.KIND_POINTER {
-                                a.checkReturnEscapeAt(argId, minDepth, line, col)
+                            if argTyOpt != null {
+                                unsafe let argTy: *types.Type = argTyOpt as *types.Type
+                                if argTy.kind == types.KIND_POINTER {
+                                    a.checkReturnEscapeAt(argId, minDepth, line, col)
+                                }
                             }
                         }
                         ci = ci + 1
@@ -1753,15 +1831,15 @@ impl Analyzer {
             return
         }
         if e.kind == ast.EXPR_MATCH && e.items != null {
-            arms := e.items as *arena_list.ArenaList
+            unsafe arms := e.items as *arena_list.ArenaList
             let i: usize = 0
             while i < arms.len() {
-                arm := arms.get(i) as *ast.MatchArmNode
+                unsafe arm := arms.get(i) as *ast.MatchArmNode
                 if !ast.isNoStmt(arm.body) {
                     let b: *ast.StmtNode = ast.getStmtFromArenas(a.astArenas, arm.body)
                     if b.kind == ast.STMT_EXPR { a.checkReturnEscapeAt(b.expr, minDepth, line, col) }
                     else if b.kind == ast.STMT_BLOCK && b.stmts != null {
-                        sl := b.stmts as *ast.StmtIdList
+                        unsafe sl := b.stmts as *ast.StmtIdList
                         if ast.stmtIdListLen(sl) > 0 {
                             ls := ast.getStmtFromArenas(a.astArenas, ast.getStmtId(sl, ast.stmtIdListLen(sl) - 1))
                             if ls.kind == ast.STMT_EXPR { a.checkReturnEscapeAt(ls.expr, minDepth, line, col) }
@@ -1794,7 +1872,7 @@ impl Analyzer {
         if e.kind == ast.EXPR_FIELD {
             etOpt := ast.getExprType(a.astArenas, exprId)
             if etOpt != null {
-                let et: *types.Type = etOpt as *types.Type
+                unsafe let et: *types.Type = etOpt as *types.Type
                 if et.kind != types.KIND_POINTER { return false }
             }
             return a.isVerifiedRefExpr(e.left)
@@ -1803,15 +1881,15 @@ impl Analyzer {
             return a.isVerifiedRefExpr(e.left) || a.isVerifiedRefExpr(e.right)
         }
         if e.kind == ast.EXPR_MATCH && e.items != null {
-            arms := e.items as *arena_list.ArenaList
+            unsafe arms := e.items as *arena_list.ArenaList
             let i: usize = 0
             while i < arms.len() {
-                arm := arms.get(i) as *ast.MatchArmNode
+                unsafe arm := arms.get(i) as *ast.MatchArmNode
                 if !ast.isNoStmt(arm.body) {
                     let b: *ast.StmtNode = ast.getStmtFromArenas(a.astArenas, arm.body)
                     if b.kind == ast.STMT_EXPR && a.isVerifiedRefExpr(b.expr) { return true }
                     if b.kind == ast.STMT_BLOCK && b.stmts != null {
-                        sl := b.stmts as *ast.StmtIdList
+                        unsafe sl := b.stmts as *ast.StmtIdList
                         if ast.stmtIdListLen(sl) > 0 {
                             ls := ast.getStmtFromArenas(a.astArenas, ast.getStmtId(sl, ast.stmtIdListLen(sl) - 1))
                             if ls.kind == ast.STMT_EXPR && a.isVerifiedRefExpr(ls.expr) { return true }
@@ -1825,19 +1903,49 @@ impl Analyzer {
         if e.kind == ast.EXPR_CALL && e.exprItems != null {
             etOpt := ast.getExprType(a.astArenas, exprId)
             if etOpt == null { return false }
-            let et: *types.Type = etOpt as *types.Type
+            unsafe let et: *types.Type = etOpt as *types.Type
             if et.kind != types.KIND_POINTER { return false }
-            args := e.exprItems as *ast.ExprIdList
+            unsafe args := e.exprItems as *ast.ExprIdList
             let i: usize = 0
             while i < ast.exprIdListLen(args) {
                 argId := ast.getExprId(args, i)
                 if a.isVerifiedRefExpr(argId) {
                     atOpt := ast.getExprType(a.astArenas, argId)
-                    if atOpt != null && types.areTypesCompatible(et, atOpt as *types.Type) {
-                        return true
+                    if atOpt != null {
+                        unsafe let at: *types.Type = atOpt as *types.Type
+                        if types.areTypesCompatible(et, at) {
+                            return true
+                        }
                     }
                 }
                 i = i + 1
+            }
+        }
+        false
+    }
+
+    func isDirectUnsafeCall(a: *Analyzer, call: *ast.ExprNode) bool {
+        if ast.isNoExpr(call.left) { return false }
+        let callee: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, call.left)
+        if callee.kind == ast.EXPR_IDENT {
+            if isUnsafeIntrinsic(callee.text) { return true }
+            fnOpt := a.funcDecls.get(mangleName(a.arena, a.pkgName, callee.text))
+            if fnOpt != null {
+                let fn: *ast.FuncDecl = fnOpt
+                if fn.isExtern || fn.isUnsafe { return true }
+            }
+        } else if callee.kind == ast.EXPR_FIELD && !ast.isNoExpr(callee.left) {
+            let obj: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, callee.left)
+            if obj.kind == ast.EXPR_IDENT {
+                pOpt := a.importedPkgs.get(obj.text)
+                if pOpt != null && a.scope.resolve(obj.text) == null {
+                    unsafe pi := pOpt as *null_own.PackageInfo
+                    fnOpt := pi.funcs.get(callee.text)
+                    if fnOpt != null {
+                        unsafe fn := fnOpt as *ast.FuncDecl
+                        if fn.isExtern || fn.isUnsafe { return true }
+                    }
+                }
             }
         }
         false
@@ -1855,25 +1963,102 @@ impl Analyzer {
                 let s: *null_own.Symbol = sOpt
                 return s.isRawPtr
             }
-            return true
+            return false
         }
         if e.kind == ast.EXPR_CAST {
-            if !ast.isNoType(e.ty) {
+            let dstOpt: ?*u8 = ast.getExprType(a.astArenas, exprId)
+            let dstIsPtr: bool = false
+            let dstTyOpt: ?*types.Type = null
+            if dstOpt != null {
+                unsafe let dt: *types.Type = dstOpt as *types.Type
+                if isPtrOrOptPtr(dt) {
+                    dstIsPtr = true
+                    dstTyOpt = dt
+                }
+            } else if !ast.isNoType(e.ty) {
                 tn := ast.getTypeFromArenas(a.astArenas, e.ty)
-                if tn.kind == ast.TY_POINTER { return true }
+                if tn.kind == ast.TY_POINTER { dstIsPtr = true }
+            }
+            if !dstIsPtr { return false }
+            let srcOpt: ?*u8 = ast.getExprType(a.astArenas, e.left)
+            if srcOpt != null {
+                unsafe let st: *types.Type = srcOpt as *types.Type
+                if st.kind == types.KIND_INT { return true }
+                if st.kind == types.KIND_NULL { return false }
+                let srcPtr: *types.Type = if st.kind == types.KIND_OPTIONAL && st.elem != null : st.elem as *types.Type ? st
+                if srcPtr.kind == types.KIND_POINTER && dstTyOpt != null {
+                    let dt: *types.Type = dstTyOpt
+                    let dstPtr: *types.Type = if dt.kind == types.KIND_OPTIONAL && dt.elem != null : dt.elem as *types.Type ? dt
+                    if !types.typesEqual(srcPtr, dstPtr) { return true }
+                }
+            }
+            return a.isRawPtrExpr(e.left)
+        }
+        if e.kind == ast.EXPR_INFIX && (e.op == "+" || e.op == "-") {
+            let ltOpt: ?*u8 = ast.getExprType(a.astArenas, e.left)
+            if ltOpt != null {
+                unsafe let lt: *types.Type = ltOpt as *types.Type
+                if lt.kind == types.KIND_POINTER { return true }
             }
         }
         if e.kind == ast.EXPR_CALL && !ast.isNoExpr(e.left) {
             let callee: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, e.left)
             if callee.kind == ast.EXPR_IDENT {
+                if callee.text == "box" { return false }
+                if isRawPtrIntrinsic(callee.text) { return true }
                 fnOpt := a.funcDecls.get(mangleName(a.arena, a.pkgName, callee.text))
                 if fnOpt != null {
-                    fn := fnOpt as *ast.FuncDecl
+                    let fn: *ast.FuncDecl = fnOpt
                     if fn.isExtern { return true }
+                }
+            } else if callee.kind == ast.EXPR_FIELD && !ast.isNoExpr(callee.left) {
+                let obj: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, callee.left)
+                if obj.kind == ast.EXPR_IDENT {
+                    pOpt := a.importedPkgs.get(obj.text)
+                    if pOpt != null && a.scope.resolve(obj.text) == null {
+                        unsafe pi := pOpt as *null_own.PackageInfo
+                        fnOpt := pi.funcs.get(callee.text)
+                        if fnOpt != null {
+                            unsafe fn := fnOpt as *ast.FuncDecl
+                            if fn.isExtern { return true }
+                        }
+                    }
                 }
             }
         }
+        if e.kind == ast.EXPR_IF {
+            return a.isRawPtrExpr(e.left) || a.isRawPtrExpr(e.right)
+        }
+        if e.kind == ast.EXPR_MATCH && e.items != null {
+            unsafe arms := e.items as *arena_list.ArenaList
+            let i: usize = 0
+            while i < arms.len() {
+                unsafe arm := arms.get(i) as *ast.MatchArmNode
+                if !ast.isNoStmt(arm.body) {
+                    let b: *ast.StmtNode = ast.getStmtFromArenas(a.astArenas, arm.body)
+                    if b.kind == ast.STMT_EXPR && a.isRawPtrExpr(b.expr) { return true }
+                    if b.kind == ast.STMT_BLOCK && b.stmts != null {
+                        unsafe sl := b.stmts as *ast.StmtIdList
+                        if ast.stmtIdListLen(sl) > 0 {
+                            ls := ast.getStmtFromArenas(a.astArenas, ast.getStmtId(sl, ast.stmtIdListLen(sl) - 1))
+                            if ls.kind == ast.STMT_EXPR && a.isRawPtrExpr(ls.expr) { return true }
+                        }
+                    }
+                }
+                i = i + 1
+            }
+            return false
+        }
         false
+    }
+
+    func checkRawPtrToRef(a: *Analyzer, exprId: ast.ExprId, expectTy: *types.Type, line: usize, col: usize) {
+        if a.unsafeDepth > 0 || ast.isNoExpr(exprId) || !isPtrOrOptPtr(expectTy) { return }
+        if !a.isRawPtrExpr(exprId) { return }
+        let e: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, exprId)
+        if e.kind == ast.EXPR_CAST { return }
+        if e.kind == ast.EXPR_CALL && a.isDirectUnsafeCall(e) { return }
+        a.addDiag(line, col, "E0625", "unsafe", "cannot convert a raw pointer to a safe reference outside an 'unsafe' block", "raw pointers may be invalid or misaligned", "note: wrap the conversion in an 'unsafe { ... }' block after verifying validity")
     }
 
     func checkReturnEscape(a: *Analyzer, exprId: ast.ExprId, line: usize, col: usize) {
@@ -1891,7 +2076,9 @@ impl Analyzer {
                     sOpt := a.scope.resolve(id.text)
                     if sOpt != null {
                         let s: *null_own.Symbol = sOpt
-                        if s.isMut { out.set(s as *u8, s as *u8) }
+                        if s.isMut {
+                            unsafe out.set(s as *u8, s as *u8)
+                        }
                     }
                 }
             }
@@ -1902,7 +2089,7 @@ impl Analyzer {
         a.collectMutatedInExpr(e.right, out)
         a.collectMutatedInExpr(e.cond, out)
         if e.exprItems != null && e.kind == ast.EXPR_CALL {
-            args := e.exprItems as *ast.ExprIdList
+            unsafe args := e.exprItems as *ast.ExprIdList
             if !ast.isNoExpr(e.left) {
                 let fnE: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, e.left)
                 if fnE.kind == ast.EXPR_FIELD {
@@ -1912,7 +2099,9 @@ impl Analyzer {
                         sOpt := a.scope.resolve(id.text)
                         if sOpt != null {
                             let s: *null_own.Symbol = sOpt
-                            if s.isMut { out.set(s as *u8, s as *u8) }
+                            if s.isMut {
+                                unsafe out.set(s as *u8, s as *u8)
+                            }
                         }
                     }
                 }
@@ -1929,7 +2118,7 @@ impl Analyzer {
         if ast.isNoStmt(stmtId) { return }
         let s: *ast.StmtNode = ast.getStmtFromArenas(a.astArenas, stmtId)
         if s.kind == ast.STMT_BLOCK && s.stmts != null {
-            sl := s.stmts as *ast.StmtIdList
+            unsafe sl := s.stmts as *ast.StmtIdList
             let i: usize = 0
             while i < ast.stmtIdListLen(sl) {
                 a.collectMutatedSymbols(ast.getStmtId(sl, i), out)
@@ -1942,7 +2131,7 @@ impl Analyzer {
             _ := a.nullPathKey(s.target, &rootOpt)
             if rootOpt != null {
                 let r: *null_own.Symbol = rootOpt
-                out.set(r as *u8, r as *u8)
+                unsafe out.set(r as *u8, r as *u8)
             } else {
                 rid := rootIdent(a.astArenas, s.target)
                 if !ast.isNoExpr(rid) {
@@ -1950,7 +2139,7 @@ impl Analyzer {
                     sOpt := a.scope.resolve(id.text)
                     if sOpt != null {
                         let sym: *null_own.Symbol = sOpt
-                        out.set(sym as *u8, sym as *u8)
+                        unsafe out.set(sym as *u8, sym as *u8)
                     }
                 }
             }
@@ -1992,14 +2181,14 @@ impl Analyzer {
                 let re: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, cond.right)
                 rtOpt := ast.getExprType(a.astArenas, condId)
                 if rtOpt != null {
-                    rt := rtOpt as *types.Type
+                    unsafe rt := rtOpt as *types.Type
                     if rt.kind != types.KIND_UNKNOWN && rt.kind != types.KIND_BOOL {
                         a.addDiag(cond.line, cond.col, "E0302", "type", "operator '!' requires bool", "expected 'bool'", "")
                     }
                 }
             }
             bt := a.boolType()
-            ast.setExprType(a.astArenas, condId, bt as *u8)
+            unsafe ast.setExprType(a.astArenas, condId, bt as *u8)
             a.nullEnv = prevEnv
             *trueOut = fE
             *falseOut = tE
@@ -2018,7 +2207,7 @@ impl Analyzer {
                     a.analyzeCondition(cond.right, ltp, &rt, &rf)
                 }
                 bt := a.boolType()
-                ast.setExprType(a.astArenas, condId, bt as *u8)
+                unsafe ast.setExprType(a.astArenas, condId, bt as *u8)
                 a.nullEnv = prevEnv
                 *trueOut = rt
                 *falseOut = null_own.joinNullEnvs(a.arena, lf, rf)
@@ -2035,7 +2224,7 @@ impl Analyzer {
                     a.analyzeCondition(cond.right, lfp, &rt, &rf)
                 }
                 bt := a.boolType()
-                ast.setExprType(a.astArenas, condId, bt as *u8)
+                unsafe ast.setExprType(a.astArenas, condId, bt as *u8)
                 a.nullEnv = prevEnv
                 *trueOut = null_own.joinNullEnvs(a.arena, lt, rt)
                 *falseOut = rf
@@ -2044,7 +2233,7 @@ impl Analyzer {
             if cond.op == "==" || cond.op == "!=" {
                 a.nullEnv = env
                 t := a.analyzeInfixExpr(condId)
-                ast.setExprType(a.astArenas, condId, t as *u8)
+                unsafe ast.setExprType(a.astArenas, condId, t as *u8)
 
                 let targetId: ast.ExprId = ast.noExpr(0)
                 if !ast.isNoExpr(cond.right) {
@@ -2135,11 +2324,23 @@ impl Analyzer {
                 a.addDiag(expr.line, expr.col, "E0212", "type", "cannot cast 'string' directly to a pointer", "string is not a raw pointer", "note: use a safe byte buffer; C APIs require explicit conversion inside an 'unsafe' block")
             } else if srcTy.kind == types.KIND_POINTER && dstTy.kind == types.KIND_STRING {
                 a.addDiag(expr.line, expr.col, "E0212", "type", "cannot cast a pointer directly to 'string'", "string is not constructed from a raw pointer", "note: use a safe byte buffer or wrap a NUL-terminated C pointer inside an 'unsafe' block")
-            } else if srcTy.kind == types.KIND_POINTER && dstTy.kind == types.KIND_POINTER && a.unsafeDepth == 0 {
-                let sElStr: bool = srcTy.elem != null && (srcTy.elem as *types.Type).kind == types.KIND_STRING
-                let dElStr: bool = dstTy.elem != null && (dstTy.elem as *types.Type).kind == types.KIND_STRING
-                if sElStr || dElStr {
-                    a.addDiag(expr.line, expr.col, "E0625", "unsafe", "cannot cast a pointer involving 'string' outside an 'unsafe' block", "reinterpreting '*string' pointers can violate string invariants", "note: wrap the pointer cast in an 'unsafe { ... }' block only when the target layout and lifetime are guaranteed")
+            } else if a.unsafeDepth == 0 {
+                let dstPtr: *types.Type = if dstTy.kind == types.KIND_OPTIONAL && dstTy.elem != null : dstTy.elem as *types.Type ? dstTy
+                if dstPtr.kind == types.KIND_POINTER {
+                    if srcTy.kind == types.KIND_INT {
+                        a.addDiag(expr.line, expr.col, "E0625", "unsafe", "cannot cast integer to pointer outside an 'unsafe' block", "arbitrary addresses cannot be verified", "note: wrap this cast in an 'unsafe { ... }' block")
+                    } else if srcTy.kind != types.KIND_NULL {
+                        let srcPtr: *types.Type = if srcTy.kind == types.KIND_OPTIONAL && srcTy.elem != null : srcTy.elem as *types.Type ? srcTy
+                        if srcPtr.kind == types.KIND_POINTER && !types.typesEqual(srcPtr, dstPtr) {
+                            let sElStr: bool = srcPtr.elem != null && (srcPtr.elem as *types.Type).kind == types.KIND_STRING
+                            let dElStr: bool = dstPtr.elem != null && (dstPtr.elem as *types.Type).kind == types.KIND_STRING
+                            if sElStr || dElStr {
+                                a.addDiag(expr.line, expr.col, "E0625", "unsafe", "cannot cast a pointer involving 'string' outside an 'unsafe' block", "reinterpreting '*string' pointers can violate string invariants", "note: wrap the pointer cast in an 'unsafe { ... }' block only when the target layout and lifetime are guaranteed")
+                            } else {
+                                a.addDiag(expr.line, expr.col, "E0625", "unsafe", "cannot cast pointer to a different pointer type outside an 'unsafe' block", "pointer reinterpretation can violate type and layout invariants", "note: wrap the pointer cast in an 'unsafe { ... }' block only when the target layout and lifetime are guaranteed")
+                            }
+                        }
+                    }
                 }
             }
             res = dstTy
@@ -2162,12 +2363,12 @@ impl Analyzer {
             args := if expr.exprItems != null : expr.exprItems as *ast.ExprIdList ? ast.newExprIdList(a.arena, 1)
             if ast.exprIdListLen(args) > 0 {
                 plan := a.analyzeFormatBuiltin("panic", expr.line, expr.col, args)
-                a.formatPlans.set(expr as *u8, plan as *u8)
+                unsafe a.formatPlans.set(expr as *u8, plan as *u8)
             }
             res = a.neverType()
         }
 
-        ast.setExprType(a.astArenas, exprId, res as *u8)
+        unsafe ast.setExprType(a.astArenas, exprId, res as *u8)
         res
     }
 
@@ -2176,9 +2377,9 @@ impl Analyzer {
         ptypes := arena_list.newArenaList(a.arena, fn.params.len())
         let pi: usize = 0
         while pi < fn.params.len() {
-            pd := fn.params.get(pi) as *ast.ParamDecl
+            pd := fn.params.get(pi)
             pt := a.resolveAstTypeInPkg(pd.ty, pkg)
-            ptypes.push(pt as *u8)
+            unsafe ptypes.push(pt as *u8)
             pi = pi + 1
         }
         rt := if !ast.isNoType(fn.retTy) : a.resolveAstTypeInPkg(fn.retTy, pkg) ? a.voidType()
@@ -2195,14 +2396,14 @@ impl Analyzer {
         let ci: usize = a.closureStack.len()
         while ci > 0 {
             ci = ci - 1
-            fr := a.closureStack.get(ci) as *ClosureFrame
+            unsafe fr := a.closureStack.get(ci) as *ClosureFrame
             if sym.scopeDepth <= fr.outerDepth && !fr.seen.has(sym.name) {
-                fr.seen.set(sym.name, sym as *u8)
-                cap := arena_list.arenaAllocZeroed(a.arena, sizeof(ClosureCapture)) as *ClosureCapture
+                unsafe fr.seen.set(sym.name, sym as *u8)
+                unsafe cap := arena_list.arenaAllocZeroed(a.arena, sizeof(ClosureCapture)) as *ClosureCapture
                 cap.name = arena_list.arenaDupStr(a.arena, sym.name)
                 cap.ty = bt
                 cap.isMut = sym.isMut
-                fr.captures.push(cap as *u8)
+                unsafe fr.captures.push(cap as *u8)
             }
         }
     }
@@ -2216,11 +2417,11 @@ impl Analyzer {
         prevEnv := a.nullEnv
 
         outerDepth := a.scope.depth
-        fr := arena_list.arenaAllocZeroed(a.arena, sizeof(ClosureFrame)) as *ClosureFrame
+        unsafe fr := arena_list.arenaAllocZeroed(a.arena, sizeof(ClosureFrame)) as *ClosureFrame
         fr.outerDepth = outerDepth
         fr.captures = arena_list.newArenaList(a.arena, 4)
         fr.seen = arena_map.newArenaStrMap(a.arena, 8)
-        a.closureStack.push(fr as *u8)
+        unsafe a.closureStack.push(fr as *u8)
 
         let retType: *types.Type = a.voidType()
         if !ast.isNoType(fn.retTy) {
@@ -2246,7 +2447,7 @@ impl Analyzer {
 
         let pi: usize = 0
         while pi < fn.params.len() {
-            pd := fn.params.get(pi) as *ast.ParamDecl
+            pd := fn.params.get(pi)
             pTypeOpt := a.resolveAstTypeOpt(pd.ty, a.pkgName)
             let pType: *types.Type = a.unknownType()
             if pTypeOpt == null {
@@ -2255,13 +2456,13 @@ impl Analyzer {
                 let ptp: *types.Type = pTypeOpt
                 pType = ptp
             }
-            ptypes.push(pType as *u8)
-            sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
+            unsafe ptypes.push(pType as *u8)
+            unsafe sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
             sym.name = arena_list.arenaDupStr(a.arena, pd.name)
             sym.kind = null_own.SYM_PARAM
             sym.astTy = pd.ty
             sym.resolvedType = pType
-            sym.node = pd as *u8
+            unsafe sym.node = pd as *u8
             sym.pkg = arena_list.arenaDupStr(a.arena, a.pkgName)
             _ := a.scope.define(pd.name, sym)
             a.own.declare(sym, pType, true, false, null)
@@ -2284,11 +2485,11 @@ impl Analyzer {
         a.nullEnv = prevEnv
         let cci: usize = 0
         while cci < fr.captures.len() {
-            cc := fr.captures.get(cci) as *ClosureCapture
+            unsafe cc := fr.captures.get(cci) as *ClosureCapture
             if isStringLikeType(cc.ty) {
                 csOpt := fr.seen.get(cc.name)
                 if csOpt != null {
-                    let cs: *null_own.Symbol = csOpt as *null_own.Symbol
+                    unsafe let cs: *null_own.Symbol = csOpt as *null_own.Symbol
                     if a.own.isBorrowedStrVar(cs) || cs.kind == null_own.SYM_FIELD {
                         msg := arena_list.arenaConcat(a.arena, "cannot capture borrowed string '", arena_list.arenaConcat(a.arena, cs.name, "' in a closure"))
                         note := "note: bind a copy with 'let sCopy := s.copy()' before the closure and capture 'sCopy'"
@@ -2308,8 +2509,8 @@ impl Analyzer {
 
         ex.captures = fr.captures
         fnType := types.makeFuncType(a.arena, ptypes, retType)
-        a.nodeTypes.set(ex as *u8, fnType as *u8)
-        a.nodeTypes.set(fn as *u8, retType as *u8)
+        unsafe a.nodeTypes.set(ex as *u8, fnType as *u8)
+        unsafe a.nodeTypes.set(fn as *u8, retType as *u8)
         fnType
     }
 
@@ -2332,11 +2533,11 @@ impl Analyzer {
             return a.unknownType()
         }
         let sym: *null_own.Symbol = symOpt
-        a.resolvedSyms.set(id as *u8, sym as *u8)
+        unsafe a.resolvedSyms.set(id as *u8, sym as *u8)
         a.own.checkUse(sym, id.line, id.col, moveIfNonCopy)
         a.flushOwnErrors()
         if sym.kind == null_own.SYM_FUNC && sym.node != null {
-            return a.funcDeclToType(sym.node as *ast.FuncDecl, sym.pkg)
+            unsafe return a.funcDeclToType(sym.node as *ast.FuncDecl, sym.pkg)
         }
         let baseT: *types.Type = if sym.resolvedType != null : sym.resolvedType ? a.unknownType()
         a.recordClosureCapture(sym, baseT)
@@ -2384,7 +2585,7 @@ impl Analyzer {
                     a.own.checkBorrow(sym, sym.isMut, pe.line, pe.col)
                     a.flushOwnErrors()
                     let bt: *types.Type = if sym.resolvedType != null : sym.resolvedType ? a.unknownType()
-                    a.nodeTypes.set(r as *u8, bt as *u8)
+                    unsafe a.nodeTypes.set(r as *u8, bt as *u8)
                     if sym.isMut { a.nullEnv.invalidateSymbol(sym) }
                     return types.makePtrType(a.arena, bt)
                 }
@@ -2421,6 +2622,9 @@ impl Analyzer {
             if rt.kind != types.KIND_POINTER {
                 a.addDiag(pe.line, pe.col, "E0207", "type", "cannot dereference non-pointer type", "not pointer", "")
                 return a.unknownType()
+            }
+            if a.unsafeDepth == 0 && a.isRawPtrExpr(pe.right) {
+                a.addDiag(pe.line, pe.col, "E0625", "unsafe", "cannot dereference a raw pointer outside an 'unsafe' block", "raw pointers may be invalid or misaligned", "note: wrap the dereference in an 'unsafe { ... }' block after verifying validity")
             }
             if rt.elem != null {
                 let el: *types.Type = rt.elem
@@ -2537,17 +2741,20 @@ impl Analyzer {
             s := e.text
             n := __str_len(s)
             if n == 0 { return false }
-            p := __str_to_ptr(s)
+            unsafe p := __str_to_ptr(s)
             let i: usize = 0
-            if n >= 2 && p[0] == u8('0') {
-                c1 := p[1]
-                if c1 == u8('x') || c1 == u8('X') || c1 == u8('b') || c1 == u8('B') || c1 == u8('o') || c1 == u8('O') {
-                    i = 2
+            if n >= 2 {
+                unsafe c0 := p[0]
+                if c0 == u8('0') {
+                    unsafe c1 := p[1]
+                    if c1 == u8('x') || c1 == u8('X') || c1 == u8('b') || c1 == u8('B') || c1 == u8('o') || c1 == u8('O') {
+                        i = 2
+                    }
                 }
             }
             if i >= n { return false }
             while i < n {
-                ch := p[i]
+                unsafe ch := p[i]
                 if ch != u8('0') && ch != u8('_') { return false }
                 i = i + 1
             }
@@ -2572,7 +2779,7 @@ impl Analyzer {
     }
 
     func analyzeFormatBuiltin(a: *Analyzer, fnName: string, line: usize, col: usize, args: *ast.ExprIdList) *null_own.FormatPlan {
-        plan := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.FormatPlan)) as *null_own.FormatPlan
+        unsafe plan := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.FormatPlan)) as *null_own.FormatPlan
         plan.parts = arena_list.newArenaList(a.arena, 8)
         arg0Id := ast.getExprId(args, 0)
         _ := a.analyzeExpr(arg0Id, false)
@@ -2592,69 +2799,73 @@ impl Analyzer {
             if !isPrintableType(at) {
                 a.addDiag(line, col, "E0502", "format", arena_list.arenaConcat(a.arena, "unsupported format type in ", fnName), "not printable", "")
             }
-            argTypes.push(at as *u8)
+            unsafe argTypes.push(at as *u8)
             ai = ai + 1
         }
 
         fmtStr := arg0.text
         flen := bytes.strLen(fmtStr)
         let posIdx: usize = 0
-        fp := __str_to_ptr(fmtStr)
+        unsafe fp := __str_to_ptr(fmtStr)
         let pos: usize = 0
         while pos < flen {
             let litStart: usize = pos
             while pos < flen {
-                ch := fp[pos]
+                unsafe ch := fp[pos]
                 if ch == '{' || ch == '}' { break }
                 pos = pos + 1
             }
             if pos > litStart {
-                fpt := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.FormatPart)) as *null_own.FormatPart
+                unsafe fpt := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.FormatPart)) as *null_own.FormatPart
                 fpt.kind = null_own.FMT_LIT
                 fpt.text = arena_list.arenaDupStr(a.arena, arena_list.arenaSlice(a.arena, fmtStr, litStart, pos))
-                plan.parts.push(fpt as *u8)
+                unsafe plan.parts.push(fpt as *u8)
             }
             if pos >= flen { break }
-            ch := fp[pos]
-            if ch == '{' && pos + 1 < flen && fp[pos + 1] == '{' {
-                fpt := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.FormatPart)) as *null_own.FormatPart
+            unsafe ch := fp[pos]
+            let nxtCh: u8 = 0
+            if pos + 1 < flen { unsafe nxtCh = fp[pos + 1] }
+            if ch == '{' && nxtCh == '{' {
+                unsafe fpt := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.FormatPart)) as *null_own.FormatPart
                 fpt.kind = null_own.FMT_LIT
                 fpt.text = "{"
-                plan.parts.push(fpt as *u8)
+                unsafe plan.parts.push(fpt as *u8)
                 pos = pos + 2
                 continue
             }
-            if ch == '}' && pos + 1 < flen && fp[pos + 1] == '}' {
-                fpt := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.FormatPart)) as *null_own.FormatPart
+            if ch == '}' && nxtCh == '}' {
+                unsafe fpt := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.FormatPart)) as *null_own.FormatPart
                 fpt.kind = null_own.FMT_LIT
                 fpt.text = "}"
-                plan.parts.push(fpt as *u8)
+                unsafe plan.parts.push(fpt as *u8)
                 pos = pos + 2
                 continue
             }
             if ch == '{' {
                 pos = pos + 1
                 pStart := pos
-                while pos < flen && fp[pos] != '}' {
+                while pos < flen {
+                    unsafe pch := fp[pos]
+                    if pch == '}' { break }
                     pos = pos + 1
                 }
                 if pos >= flen { break }
                 inner := arena_list.arenaSlice(a.arena, fmtStr, pStart, pos)
                 pos = pos + 1
                 if bytes.strLen(inner) == 0 {
-                    fp := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.FormatPart)) as *null_own.FormatPart
+                    unsafe fp := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.FormatPart)) as *null_own.FormatPart
                     fp.kind = null_own.FMT_POS
                     fp.argIdx = posIdx + 1
                     if posIdx < argTypes.len() {
-                        fp.ty = argTypes.get(posIdx) as *types.Type
+                        unsafe fp.ty = argTypes.get(posIdx) as *types.Type
                     } else {
                         a.addDiag(line, col, "E0501", "format", "not enough arguments for '{}' placeholder", "missing argument", "")
                     }
-                    plan.parts.push(fp as *u8)
+                    unsafe plan.parts.push(fp as *u8)
                     posIdx = posIdx + 1
                 } else {
                     symOpt := a.scope.resolve(inner)
-                    fp := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.FormatPart)) as *null_own.FormatPart
+                    unsafe fp := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.FormatPart)) as *null_own.FormatPart
                     fp.kind = null_own.FMT_NAMED
                     fp.text = arena_list.arenaDupStr(a.arena, inner)
                     if symOpt != null {
@@ -2667,7 +2878,7 @@ impl Analyzer {
                     } else {
                         a.addDiag(line, col, "E0107", "format", arena_list.arenaConcat(a.arena, "undefined format variable ", inner), "undefined", "")
                     }
-                    plan.parts.push(fp as *u8)
+                    unsafe plan.parts.push(fp as *u8)
                 }
                 continue
             }
@@ -2749,6 +2960,9 @@ impl Analyzer {
             return a.unknownType()
         }
         *matchedOut = true
+        if isUnsafeIntrinsic(name) && a.unsafeDepth == 0 {
+            a.addDiag(call.line, call.col, "E0625", "unsafe", arena_list.arenaConcat(a.arena, "cannot call low-level intrinsic '", arena_list.arenaConcat(a.arena, name, "' outside an 'unsafe' block")), "raw memory and system intrinsics require explicit opt-in", "note: wrap this call in an 'unsafe { ... }' block or use a safe standard library API")
+        }
         let i: usize = 0
         let intrinsicBorrows: bool = name == "__str_len" || name == "__str_to_ptr" || name == "__str_eq_len" || name == "__siphash13_len" || bytes.strStartsWith(name, "__sys_") || bytes.strStartsWith(name, "__net_") || bytes.strStartsWith(name, "__log_")
         while i < ast.exprIdListLen(args) {
@@ -2783,7 +2997,7 @@ impl Analyzer {
             let ptOpt: ?*types.Type = null
             let moveArg: bool = true
             if i < ptList.len() {
-                pt := ptList.get(i) as *types.Type
+                unsafe pt := ptList.get(i) as *types.Type
                 ptOpt = pt
                 if pt.kind == types.KIND_POINTER { moveArg = false }
             }
@@ -2809,14 +3023,14 @@ impl Analyzer {
         pkg := if bytes.strLen(defPkg) == 0 : a.pkgName ? defPkg
         let startParam: usize = 0
         if recvStruct != null && fn.params.len() > 0 {
-            p0 := fn.params.get(0) as *ast.ParamDecl
+            p0 := fn.params.get(0)
             p0t := a.resolveAstTypeInPkg(p0.ty, pkg)
             let p0Base: *types.Type = p0t
             if p0Base.kind == types.KIND_POINTER && p0Base.elem != null {
                 let el: *types.Type = p0Base.elem
                 p0Base = el
             }
-            let rBase: *types.Type = recvStruct as *types.Type
+            unsafe let rBase: *types.Type = recvStruct as *types.Type
             if (p0Base.kind == types.KIND_STRUCT || p0Base.kind == types.KIND_ENUM) && p0Base.name == rBase.name {
                 if ast.exprIdListLen(args) != fn.params.len() {
                     startParam = 1
@@ -2856,7 +3070,7 @@ impl Analyzer {
                 let found: bool = false
                 let pi: usize = startParam
                 while pi < fn.params.len() {
-                    pd := fn.params.get(pi) as *ast.ParamDecl
+                    pd := fn.params.get(pi)
                     if pd.name == arg.argName {
                         foundIdx = pi - startParam
                         found = true
@@ -2885,6 +3099,8 @@ impl Analyzer {
 
         if fn.isUnsafe && a.unsafeDepth == 0 {
             a.addDiag(call.line, call.col, "E0625", "unsafe", arena_list.arenaConcat(a.arena, "cannot call unsafe function '", arena_list.arenaConcat(a.arena, fn.name, "' outside an 'unsafe' block")), "unsafe calls require explicit opt-in", arena_list.arenaConcat(a.arena, "unsafe _ := ", arena_list.arenaConcat(a.arena, fn.name, "()")))
+        } else if fn.isExtern && a.unsafeDepth == 0 {
+            a.addDiag(call.line, call.col, "E0625", "unsafe", arena_list.arenaConcat(a.arena, "cannot call extern function '", arena_list.arenaConcat(a.arena, fn.name, "' outside an 'unsafe' block")), "foreign function calls cannot be verified by the compiler", "note: wrap the call in an 'unsafe { ... }' block")
         }
         if hasReorderErr && !sawNamed && ast.exprIdListLen(args) > expectedCount {
             let ri: usize = 0
@@ -2893,7 +3109,7 @@ impl Analyzer {
                 let moveArg: bool = false
                 let pTypeOpt: ?*types.Type = null
                 if ri + startParam < fn.params.len() {
-                    pd := fn.params.get(ri + startParam) as *ast.ParamDecl
+                    pd := fn.params.get(ri + startParam)
                     pt := a.resolveAstTypeInPkg(pd.ty, pkg)
                     pTypeOpt = pt
                     moveArg = pd.isOwned
@@ -2914,7 +3130,7 @@ impl Analyzer {
         } else {
             let si: usize = 0
             while si < expectedCount {
-                pd := fn.params.get(si + startParam) as *ast.ParamDecl
+                pd := fn.params.get(si + startParam)
                 pt := a.resolveAstTypeInPkg(pd.ty, pkg)
                 let moveArg: bool = pd.isOwned
                 slotId := ast.getExprId(slotExprs, si)
@@ -2923,10 +3139,10 @@ impl Analyzer {
                         _ := a.analyzeExpr(pd.defaultVal, moveArg)
                         ast.setExprId(slotExprs, si, pd.defaultVal)
                     } else {
-                        spans := arena_list.newArenaList(a.arena, 2)
+                        let spans: List<*diag.DiagSpan> = []
                         let paramLen: usize = bytes.strLen(pd.name) + 2 + bytes.strLen(types.typeString(a.arena, pt))
-                        spans.push(diag.newDiagSpan(a.arena, pd.line, pd.col, paramLen, false, arena_list.arenaConcat(a.arena, "'", arena_list.arenaConcat(a.arena, pd.name, "' is declared here"))) as *u8)
-                        spans.push(diag.newDiagSpan(a.arena, call.line, call.col, a.callSpanLenAt(call.line, call.col), true, arena_list.arenaConcat(a.arena, "argument '", arena_list.arenaConcat(a.arena, pd.name, "' is missing"))) as *u8)
+                        spans.push(diag.newDiagSpan(a.arena, pd.line, pd.col, paramLen, false, arena_list.arenaConcat(a.arena, "'", arena_list.arenaConcat(a.arena, pd.name, "' is declared here"))))
+                        spans.push(diag.newDiagSpan(a.arena, call.line, call.col, a.callSpanLenAt(call.line, call.col), true, arena_list.arenaConcat(a.arena, "argument '", arena_list.arenaConcat(a.arena, pd.name, "' is missing"))))
                         title := arena_list.arenaConcat(a.arena, "cannot call '", arena_list.arenaConcat(a.arena, fn.name, arena_list.arenaConcat(a.arena, "' without argument '", arena_list.arenaConcat(a.arena, pd.name, "'"))))
                         note := arena_list.arenaConcat(a.arena, "note: pass a value of type '", arena_list.arenaConcat(a.arena, types.typeString(a.arena, pt), "' for parameter '"))
                         note = arena_list.arenaConcat(a.arena, note, arena_list.arenaConcat(a.arena, pd.name, "'"))
@@ -2936,6 +3152,9 @@ impl Analyzer {
                 } else {
                     arg := ast.getExprFromArenas(a.astArenas, slotId)
                     argType := a.analyzeExpr(slotId, moveArg)
+                    if !fn.isExtern && isPtrOrOptPtr(pt) {
+                        a.checkRawPtrToRef(slotId, pt, arg.line, arg.col)
+                    }
                     if pt.kind == types.KIND_POINTER && arg.kind == ast.EXPR_PREFIX && arg.op == "&" {
                         rid := rootIdent(a.astArenas, arg.right)
                         if !ast.isNoExpr(rid) {
@@ -2989,7 +3208,7 @@ impl Analyzer {
             if nm == "print" || nm == "println" || nm == "eprint" || nm == "eprintln" {
                 if ast.exprIdListLen(args) > 0 {
                     plan := a.analyzeFormatBuiltin(nm, call.line, call.col, args)
-                    a.formatPlans.set(call as *u8, plan as *u8)
+                    unsafe a.formatPlans.set(call as *u8, plan as *u8)
                 } else {
                     a.addDiag(call.line, call.col, "E0501", "call", "expected at least 1 format string argument", "missing format string", "")
                 }
@@ -2998,7 +3217,7 @@ impl Analyzer {
             if nm == "format" {
                 if ast.exprIdListLen(args) > 0 {
                     plan := a.analyzeFormatBuiltin(nm, call.line, call.col, args)
-                    a.formatPlans.set(call as *u8, plan as *u8)
+                    unsafe a.formatPlans.set(call as *u8, plan as *u8)
                 } else {
                     a.addDiag(call.line, call.col, "E0501", "call", "format expects at least 1 format string argument", "missing format string", "")
                 }
@@ -3173,7 +3392,7 @@ impl Analyzer {
             }
             let sym: *null_own.Symbol = symOpt
             if sym.node != null && sym.kind == null_own.SYM_FUNC {
-                return a.validateCallArgs(sym.node as *ast.FuncDecl, sym.pkg, null, call, args)
+                unsafe return a.validateCallArgs(sym.node as *ast.FuncDecl, sym.pkg, null, call, args)
             }
             if sym.resolvedType != null && sym.resolvedType.kind == types.KIND_FUNC {
                 return a.validateFuncValCall(sym.resolvedType as *types.Type, call, args)
@@ -3196,11 +3415,11 @@ impl Analyzer {
             if obj.kind == ast.EXPR_IDENT {
                 pOpt := a.importedPkgs.get(obj.text)
                 if pOpt != null && a.scope.resolve(obj.text) == null {
-                    pi := pOpt as *null_own.PackageInfo
+                    unsafe pi := pOpt as *null_own.PackageInfo
                     if pi.name == "logs" && (fnE.text == "debug" || fnE.text == "info" || fnE.text == "warn" || fnE.text == "error") {
                         if ast.exprIdListLen(args) > 0 {
                             plan := a.analyzeFormatBuiltin(fnE.text, call.line, call.col, args)
-                            a.formatPlans.set(call as *u8, plan as *u8)
+                            unsafe a.formatPlans.set(call as *u8, plan as *u8)
                         } else {
                             a.addDiag(call.line, call.col, "E0501", "call", "expected at least 1 format string argument", "missing format string", "")
                         }
@@ -3224,7 +3443,7 @@ impl Analyzer {
                         }
                         return a.unknownType()
                     }
-                    fn := fnOpt as *ast.FuncDecl
+                    unsafe fn := fnOpt as *ast.FuncDecl
                     if !fn.isPub {
                         a.addDiag(fnE.line, fnE.col, "E0702", "visibility", arena_list.arenaConcat(a.arena, "private function ", fnE.text), "private function", "")
                     }
@@ -3234,7 +3453,7 @@ impl Analyzer {
                 ek := mangleName(a.arena, a.pkgName, obj.text)
                 edOpt := a.enumTypes.get(ek)
                 if edOpt != null {
-                    ed := edOpt as *ast.EnumDecl
+                    unsafe ed := edOpt as *ast.EnumDecl
                     let i: usize = 0
                     while i < ast.exprIdListLen(args) {
                         _ := a.analyzeExpr(ast.getExprId(args, i), true)
@@ -3328,7 +3547,8 @@ impl Analyzer {
                     let shouldMove: bool = (isList && mNm == "push" && ai == 0) || (!isList && mNm == "set" && (ai == 0 || ai == 1))
                     _ := a.analyzeExpr(argExprId, shouldMove)
                     if shouldMove {
-                        if isStringLikeType(ast.getExprType(a.astArenas, argExprId) as ?*types.Type) {
+                        unsafe let argEt: ?*types.Type = ast.getExprType(a.astArenas, argExprId) as ?*types.Type
+                        if isStringLikeType(argEt) {
                             a.checkStrOwnedSink(argExprId, "store", "in a collection", mNm, if ai == 0 && !isList : "key" ? "val")
                         } else if argExpr.kind == ast.EXPR_IDENT {
                             msOpt := a.scope.resolve(argExpr.text)
@@ -3368,14 +3588,14 @@ impl Analyzer {
                         stPkg := if bytes.strLen(recvT.pkg) == 0 : a.pkgName ? recvT.pkg
                         let fi: usize = 0
                         while fi < sd.fields.len() {
-                            fd := sd.fields.get(fi) as *ast.FieldDecl
+                            fd := sd.fields.get(fi)
                             if fd.name == fnE.text {
                                 ft := a.resolveAstTypeInPkg(fd.ty, stPkg)
                                 if ft.kind == types.KIND_FUNC {
                                     if stPkg != a.pkgName && !fd.isPub {
                                         a.addDiag(fnE.line, fnE.col, "E0702", "visibility", arena_list.arenaConcat(a.arena, "private field ", fd.name), "private field", "")
                                     }
-                                    a.nodeTypes.set(fnE as *u8, ft as *u8)
+                                    unsafe a.nodeTypes.set(fnE as *u8, ft as *u8)
                                     return a.validateFuncValCall(ft, call, args)
                                 }
                             }
@@ -3420,14 +3640,14 @@ impl Analyzer {
             if rSymOpt == null {
                 pOpt := a.importedPkgs.get(obj.text)
                 if pOpt != null {
-                    pi := pOpt as *null_own.PackageInfo
+                    unsafe pi := pOpt as *null_own.PackageInfo
                     if !pi.hasDefinitions() {
                         return types.makeCompositeType(a.arena, types.KIND_STRUCT, fa.text, pi.name, null, 0)
                     }
                     cOpt := pi.consts.get(fa.text)
                     if cOpt != null {
                         ctOpt := pi.constTypes.get(fa.text)
-                        if ctOpt != null { return ctOpt as *types.Type }
+                        if ctOpt != null { unsafe { return ctOpt as *types.Type } }
                         return a.unknownType()
                     }
                     if pi.structs.has(fa.text) {
@@ -3438,7 +3658,7 @@ impl Analyzer {
                     }
                     fnOpt := pi.funcs.get(fa.text)
                     if fnOpt != null {
-                        fn := fnOpt as *ast.FuncDecl
+                        unsafe fn := fnOpt as *ast.FuncDecl
                         if !fn.isPub {
                             a.addDiag(fa.line, fa.col, "E0702", "visibility", arena_list.arenaConcat(a.arena, "private function ", fa.text), "private function", "")
                         }
@@ -3455,7 +3675,7 @@ impl Analyzer {
             if allowEnum {
                 edOpt := a.enumTypes.get(mangleName(a.arena, a.pkgName, obj.text))
                 if edOpt != null {
-                    ed := edOpt as *ast.EnumDecl
+                    unsafe ed := edOpt as *ast.EnumDecl
                     return types.makeCompositeType(a.arena, types.KIND_ENUM, ed.name, a.pkgName, null, 0)
                 }
             }
@@ -3469,6 +3689,9 @@ impl Analyzer {
         }
         let stType: *types.Type = objType
         if stType.kind == types.KIND_POINTER && stType.elem != null {
+            if a.unsafeDepth == 0 && a.isRawPtrExpr(fa.left) {
+                a.addDiag(fa.line, fa.col, "E0625", "unsafe", "cannot access field through a raw pointer outside an 'unsafe' block", "raw pointers may be invalid or misaligned", "note: wrap the access in an 'unsafe { ... }' block after verifying validity")
+            }
             let el: *types.Type = stType.elem
             stType = el
         }
@@ -3497,7 +3720,7 @@ impl Analyzer {
         stPkg := if bytes.strLen(stType.pkg) == 0 : a.pkgName ? stType.pkg
         let i: usize = 0
         while i < sd.fields.len() {
-            fd := sd.fields.get(i) as *ast.FieldDecl
+            fd := sd.fields.get(i)
             if fd.name == fa.text {
                 if stPkg != a.pkgName && !fd.isPub {
                     a.addDiag(fa.line, fa.col, "E0702", "visibility", arena_list.arenaConcat(a.arena, "private field ", fd.name), "private field", "")
@@ -3524,6 +3747,9 @@ impl Analyzer {
         }
         if lt.kind == types.KIND_STRING { return a.u8Type() }
         if (lt.kind == types.KIND_ARRAY || lt.kind == types.KIND_POINTER) && lt.elem != null {
+            if lt.kind == types.KIND_POINTER && a.unsafeDepth == 0 {
+                a.addDiag(ie.line, ie.col, "E0625", "unsafe", "cannot index a pointer outside an 'unsafe' block", "pointer indexing is not bounds-checked", "note: use an array, 'List<T>', or 'string.byteAt', or wrap the pointer index in an 'unsafe { ... }' block")
+            }
             if lt.kind == types.KIND_ARRAY && lt.size > 0 {
                 let isNeg: bool = false
                 let ok: bool = false
@@ -3583,26 +3809,29 @@ impl Analyzer {
                 *outOk = false
                 return 0
             }
-            p := __str_to_ptr(s)
+            unsafe p := __str_to_ptr(s)
             let base: u64 = 10
             let i: usize = 0
-            if n >= 2 && p[0] == u8('0') {
-                c1 := p[1]
-                if c1 == u8('x') || c1 == u8('X') {
-                    base = 16
-                    i = 2
-                } else if c1 == u8('b') || c1 == u8('B') {
-                    base = 2
-                    i = 2
-                } else if c1 == u8('o') || c1 == u8('O') {
-                    base = 8
-                    i = 2
+            if n >= 2 {
+                unsafe c0 := p[0]
+                if c0 == u8('0') {
+                    unsafe c1 := p[1]
+                    if c1 == u8('x') || c1 == u8('X') {
+                        base = 16
+                        i = 2
+                    } else if c1 == u8('b') || c1 == u8('B') {
+                        base = 2
+                        i = 2
+                    } else if c1 == u8('o') || c1 == u8('O') {
+                        base = 8
+                        i = 2
+                    }
                 }
             }
             let acc: u64 = 0
             let sawDigit: bool = false
             while i < n {
-                ch := p[i]
+                unsafe ch := p[i]
                 if ch == u8('_') {
                     i = i + 1
                     continue
@@ -3706,7 +3935,7 @@ impl Analyzer {
         if isEnumLit {
             let fi: usize = 0
             while fi < fields.len() {
-                fn := fields.get(fi) as *ast.FieldInitNode
+                unsafe fn := fields.get(fi) as *ast.FieldInitNode
                 _ := a.analyzeExpr(fn.val, true)
                 a.checkStrOwnedSink(fn.val, "store", arena_list.arenaConcat(a.arena, "in enum field '", arena_list.arenaConcat(a.arena, fn.name, "'")), enumName, fn.name)
                 fi = fi + 1
@@ -3718,7 +3947,7 @@ impl Analyzer {
         sdOpt := a.lookupStructDecl(stType)
         let fi: usize = 0
         while fi < fields.len() {
-            fInit := fields.get(fi) as *ast.FieldInitNode
+            unsafe fInit := fields.get(fi) as *ast.FieldInitNode
             vt := a.analyzeExpr(fInit.val, true)
             if a.isVerifiedRefExpr(fInit.val) {
                 a.addDiag(fInit.line, fInit.col, "E0624", "ownership", arena_list.arenaConcat(a.arena, "cannot store a borrowed reference in struct field '", arena_list.arenaConcat(a.arena, fInit.name, "'")), "borrowed references cannot be stored in structs", "copy the value or take ownership with '::' before storing it")
@@ -3729,10 +3958,11 @@ impl Analyzer {
                 let foundF: bool = false
                 let si: usize = 0
                 while si < sd.fields.len() {
-                    fd := sd.fields.get(si) as *ast.FieldDecl
+                    fd := sd.fields.get(si)
                     if fd.name == fInit.name {
                         foundF = true
                         ft := a.resolveAstTypeInPkg(fd.ty, pkg)
+                        a.checkRawPtrToRef(fInit.val, ft, fInit.line, fInit.col)
                         if !types.areTypesCompatible(ft, vt) {
                             a.addDiag(fInit.line, fInit.col, "E0202", "type", arena_list.arenaConcat(a.arena, "struct field type mismatch for ", fInit.name), "type mismatch", "")
                         }
@@ -3830,7 +4060,7 @@ impl Analyzer {
 
         let i: usize = 0
         while i < arms.len() {
-            arm := arms.get(i) as *ast.MatchArmNode
+            unsafe arm := arms.get(i) as *ast.MatchArmNode
             a.own.restore(savedOwn)
             a.nullEnv = savedEnv.clone()
             prevScope := a.scope
@@ -3843,18 +4073,18 @@ impl Analyzer {
                 _ := a.analyzeExpr(arm.patLit, true)
             } else if matchT.kind == types.KIND_ENUM && edOpt != null {
                 let ed: *ast.EnumDecl = edOpt
-                covered.set(arm.variantName, arm as *u8)
+                unsafe covered.set(arm.variantName, arm as *u8)
                 // Bind tuple / struct variant bindings into arm scope
                 let vi: usize = 0
                 while vi < ed.variants.len() {
-                    vd := ed.variants.get(vi) as *ast.VariantDecl
+                    vd := ed.variants.get(vi)
                     if vd.name == arm.variantName {
                         let bi: usize = 0
                         while bi < arm.binds.len() {
-                            bName := __ptr_to_str(arm.binds.get(bi))
+                            unsafe bName := __ptr_to_str(arm.binds.get(bi))
                             if bName != "_" && bi < ast.typeIdListLen(vd.tupleTypes) {
                                 bt := a.resolveAstTypeInPkg(ast.getTypeId(vd.tupleTypes, bi), enumPkg)
-                                sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
+                                unsafe sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
                                 sym.name = arena_list.arenaDupStr(a.arena, bName)
                                 sym.kind = null_own.SYM_CONST
                                 sym.resolvedType = bt
@@ -3866,19 +4096,19 @@ impl Analyzer {
                         }
                         let fbi: usize = 0
                         while fbi < arm.fieldBinds.len() {
-                            fName := __ptr_to_str(arm.fieldBinds.get(fbi))
+                            unsafe fName := __ptr_to_str(arm.fieldBinds.get(fbi))
                             if fName != "_" {
                                 let ft: *types.Type = a.unknownType()
                                 let sfi: usize = 0
                                 while sfi < vd.fields.len() {
-                                    fd := vd.fields.get(sfi) as *ast.FieldDecl
+                                    fd := vd.fields.get(sfi)
                                     if fd.name == fName {
                                         ft = a.resolveAstTypeInPkg(fd.ty, enumPkg)
                                         break
                                     }
                                     sfi = sfi + 1
                                 }
-                                sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
+                                unsafe sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
                                 sym.name = arena_list.arenaDupStr(a.arena, fName)
                                 sym.kind = null_own.SYM_CONST
                                 sym.resolvedType = ft
@@ -3907,7 +4137,7 @@ impl Analyzer {
                     if b.kind == ast.STMT_EXPR {
                         armExpr = b.expr
                     } else if b.kind == ast.STMT_BLOCK && b.stmts != null {
-                        sl := b.stmts as *ast.StmtIdList
+                        unsafe sl := b.stmts as *ast.StmtIdList
                         if ast.stmtIdListLen(sl) > 0 {
                             ls := ast.getStmtFromArenas(a.astArenas, ast.getStmtId(sl, ast.stmtIdListLen(sl) - 1))
                             if ls.kind == ast.STMT_EXPR { armExpr = ls.expr }
@@ -3933,7 +4163,7 @@ impl Analyzer {
             let ed: *ast.EnumDecl = edOpt
             let vi: usize = 0
             while vi < ed.variants.len() {
-                vd := ed.variants.get(vi) as *ast.VariantDecl
+                vd := ed.variants.get(vi)
                 if !covered.has(vd.name) {
                     a.addDiag(me.line, me.col, "E0501", "match", arena_list.arenaConcat(a.arena, "non-exhaustive match missing variant ", vd.name), "missing match arm", "add arm or '_ =>'")
                 }
@@ -3972,10 +4202,10 @@ impl Analyzer {
         }
         if e.kind == ast.EXPR_STRUCT_LIT {
             if e.items != null {
-                items := e.items as *arena_list.ArenaList
+                unsafe items := e.items as *arena_list.ArenaList
                 let i: usize = 0
                 while i < items.len() {
-                    fi := items.get(i) as *ast.FieldInitNode
+                    unsafe fi := items.get(i) as *ast.FieldInitNode
                     if a.exprBorrowsFromParam(fi.val, selfName, methodName, methodPkg, tainted, depth) {
                         return true
                     }
@@ -3986,7 +4216,7 @@ impl Analyzer {
         }
         if e.kind == ast.EXPR_ARRAY {
             if e.exprItems != null {
-                items := e.exprItems as *ast.ExprIdList
+                unsafe items := e.exprItems as *ast.ExprIdList
                 let i: usize = 0
                 while i < ast.exprIdListLen(items) {
                     if a.exprBorrowsFromParam(ast.getExprId(items, i), selfName, methodName, methodPkg, tainted, depth) {
@@ -4024,30 +4254,32 @@ impl Analyzer {
                     return true
                 }
                 if cal.text == methodName { return true }
-                let fnOpt: ?*u8 = a.funcDecls.get(mangleName(a.arena, methodPkg, cal.text))
+                let fnOpt: ?*ast.FuncDecl = a.funcDecls.get(mangleName(a.arena, methodPkg, cal.text))
                 if fnOpt == null && methodPkg != a.pkgName {
                     piOpt := a.importedPkgs.get(methodPkg)
                     if piOpt != null {
-                        pi := piOpt as *null_own.PackageInfo
-                        fnOpt = pi.funcs.get(cal.text)
+                        unsafe {
+                            pi := piOpt as *null_own.PackageInfo
+                            fnOpt = pi.funcs.get(cal.text) as *ast.FuncDecl
+                        }
                     }
                 }
                 if fnOpt == null {
                     if cal.text == "__alloc" || cal.text == "__str_concat_len" { return false }
                     return true
                 }
-                let fnd: *ast.FuncDecl = fnOpt as *ast.FuncDecl
+                unsafe let fnd: *ast.FuncDecl = fnOpt as *ast.FuncDecl
                 if fnd.isExtern { return true }
                 // Non-Copy-free helpers called with Copy-only args cannot carry a borrow from self.
                 if !types.isCopyType(a.resolveAstTypeInPkg(fnd.retTy, methodPkg)) {
                     // Check each parameter type: if a parameter is Copy, its argument cannot transfer a borrow.
                     if e.exprItems != null {
-                        args := e.exprItems as *ast.ExprIdList
+                        unsafe args := e.exprItems as *ast.ExprIdList
                         let i: usize = 0
                         while i < ast.exprIdListLen(args) {
                             let paramIsCopy: bool = false
                             if i < fnd.params.len() {
-                                let pd: *ast.ParamDecl = fnd.params.get(i) as *ast.ParamDecl
+                                let pd: *ast.ParamDecl = fnd.params.get(i)
                                 let pTy: *types.Type = a.resolveAstTypeInPkg(pd.ty, methodPkg)
                                 if pTy.kind == types.KIND_INT || pTy.kind == types.KIND_FLOAT || pTy.kind == types.KIND_BOOL || pTy.kind == types.KIND_CHAR || pTy.kind == types.KIND_VOID {
                                     paramIsCopy = true
@@ -4067,7 +4299,7 @@ impl Analyzer {
                 if depth < 8 {
                     let rtOpt: ?*u8 = ast.getExprType(a.astArenas, cal.left)
                     if rtOpt != null {
-                        let rt: *types.Type = rtOpt as *types.Type
+                        unsafe let rt: *types.Type = rtOpt as *types.Type
                         if rt.kind == types.KIND_POINTER && rt.elem != null {
                             rt = rt.elem as *types.Type
                         }
@@ -4085,7 +4317,7 @@ impl Analyzer {
                                     let hasImplicitRecv: bool = fnd.params.len() > 0 && argCnt + 1 == fnd.params.len()
                                     if hasImplicitRecv {
                                         if a.exprBorrowsFromParam(cal.left, selfName, methodName, methodPkg, tainted, depth) {
-                                            let p0: *ast.ParamDecl = fnd.params.get(0) as *ast.ParamDecl
+                                            let p0: *ast.ParamDecl = fnd.params.get(0)
                                             let rtTaint: *arena_map.ArenaStrMap = arena_map.newArenaStrMap(a.arena, 16)
                                             if a.stmtBorrowsFromParam(fnd.body, p0.name, fnd.name, mPkg, rtTaint, true, depth + 1) {
                                                 return true
@@ -4093,12 +4325,12 @@ impl Analyzer {
                                         }
                                     }
                                     if e.exprItems != null {
-                                        let argsChk: *ast.ExprIdList = e.exprItems as *ast.ExprIdList
+                                        unsafe let argsChk: *ast.ExprIdList = e.exprItems as *ast.ExprIdList
                                         let ai: usize = 0
                                         while ai < argCnt {
                                             let pIdx: usize = if hasImplicitRecv : ai + 1 ? ai
                                             if pIdx < fnd.params.len() {
-                                                let pd: *ast.ParamDecl = fnd.params.get(pIdx) as *ast.ParamDecl
+                                                let pd: *ast.ParamDecl = fnd.params.get(pIdx)
                                                 let pTy: *types.Type = a.resolveAstTypeInPkg(pd.ty, mPkg)
                                                 if pTy.kind != types.KIND_INT && pTy.kind != types.KIND_FLOAT && pTy.kind != types.KIND_BOOL && pTy.kind != types.KIND_CHAR {
                                                     if a.exprBorrowsFromParam(ast.getExprId(argsChk, ai), selfName, methodName, methodPkg, tainted, depth) {
@@ -4123,7 +4355,7 @@ impl Analyzer {
                 }
             }
             if e.exprItems != null {
-                args := e.exprItems as *ast.ExprIdList
+                unsafe args := e.exprItems as *ast.ExprIdList
                 let i: usize = 0
                 while i < ast.exprIdListLen(args) {
                     if a.exprBorrowsFromParam(ast.getExprId(args, i), selfName, methodName, methodPkg, tainted, depth) {
@@ -4147,7 +4379,7 @@ impl Analyzer {
         }
         if st.kind == ast.STMT_LET {
             if !ast.isNoExpr(st.expr) && a.exprBorrowsFromParam(st.expr, selfName, methodName, methodPkg, tainted, depth) {
-                tainted.set(st.name, __str_to_ptr("1"))
+                unsafe tainted.set(st.name, __str_to_ptr("1"))
             }
             return false
         }
@@ -4155,14 +4387,14 @@ impl Analyzer {
             if !ast.isNoExpr(st.target) && !ast.isNoExpr(st.expr) {
                 lhs := ast.getExprFromArenas(a.astArenas, st.target)
                 if lhs.kind == ast.EXPR_IDENT && a.exprBorrowsFromParam(st.expr, selfName, methodName, methodPkg, tainted, depth) {
-                    tainted.set(lhs.text, __str_to_ptr("1"))
+                    unsafe tainted.set(lhs.text, __str_to_ptr("1"))
                 }
             }
             return false
         }
         if st.kind == ast.STMT_BLOCK {
             if st.stmts == null { return false }
-            items := st.stmts as *ast.StmtIdList
+            unsafe items := st.stmts as *ast.StmtIdList
             let n: usize = ast.stmtIdListLen(items)
             let i: usize = 0
             while i < n {
@@ -4186,10 +4418,10 @@ impl Analyzer {
             if ast.isNoExpr(st.expr) { return false }
             let ex: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, st.expr)
             if ex.kind == ast.EXPR_MATCH && ex.items != null {
-                arms := ex.items as *arena_list.ArenaList
+                unsafe arms := ex.items as *arena_list.ArenaList
                 let ai: usize = 0
                 while ai < arms.len() {
-                    arm := arms.get(ai) as *ast.MatchArmNode
+                    unsafe arm := arms.get(ai) as *ast.MatchArmNode
                     if !ast.isNoStmt(arm.body) && a.stmtBorrowsFromParam(arm.body, selfName, methodName, methodPkg, tainted, true, depth) {
                         return true
                     }
@@ -4218,10 +4450,10 @@ impl Analyzer {
         }
         mOpt := a.lookupMethod(rt, cal.text)
         if mOpt == null { return true }
-        let fn: *ast.FuncDecl = mOpt as *ast.FuncDecl
+        unsafe let fn: *ast.FuncDecl = mOpt as *ast.FuncDecl
         if fn.isExtern || ast.isNoStmt(fn.body) || fn.params.len() == 0 { return true }
         mPkg := if bytes.strLen(rt.pkg) == 0 : a.pkgName ? rt.pkg
-        p0 := fn.params.get(0) as *ast.ParamDecl
+        unsafe p0 := fn.params.get(0) as *ast.ParamDecl
         tainted := arena_map.newArenaStrMap(a.arena, 16)
         a.stmtBorrowsFromParam(fn.body, p0.name, fn.name, mPkg, tainted, true, 0)
     }
@@ -4290,9 +4522,9 @@ impl Analyzer {
                     if !ast.isNoType(st.ty) && !ast.isNoExpr(st.expr) {
                         tyNode := ast.getTypeFromArenas(a.astArenas, st.ty)
                         exNode := ast.getExprFromArenas(a.astArenas, st.expr)
-                        spans := arena_list.newArenaList(a.arena, 2)
-                        spans.push(diag.newDiagSpan(a.arena, tyNode.line, tyNode.col, a.spanLenOfTokenAt(tyNode.line, tyNode.col), false, "") as *u8)
-                        spans.push(diag.newDiagSpan(a.arena, exNode.line, exNode.col, a.spanLenOfTokenAt(exNode.line, exNode.col), true, arena_list.arenaConcat(a.arena, "this value is a '", arena_list.arenaConcat(a.arena, vtStr, "'"))) as *u8)
+                        let spans: List<*diag.DiagSpan> = []
+                        spans.push(diag.newDiagSpan(a.arena, tyNode.line, tyNode.col, a.spanLenOfTokenAt(tyNode.line, tyNode.col), false, ""))
+                        spans.push(diag.newDiagSpan(a.arena, exNode.line, exNode.col, a.spanLenOfTokenAt(exNode.line, exNode.col), true, arena_list.arenaConcat(a.arena, "this value is a '", arena_list.arenaConcat(a.arena, vtStr, "'"))))
                         a.addDiagMulti(exNode.line, exNode.col, "E0202", msg, spans, note)
                     } else {
                         a.addDiag(st.line, st.col, "E0202", "type", msg, "incompatible value type", note)
@@ -4302,7 +4534,7 @@ impl Analyzer {
                 resolvedDeclOpt = dt.elem
             } else if !ast.isNoExpr(st.expr) && (vt.untyped || vt.kind == types.KIND_ARRAY) {
                 if dt.kind == types.KIND_ARRAY || dt.kind == types.KIND_INT || dt.kind == types.KIND_FLOAT {
-                    ast.setExprType(a.astArenas, st.expr, dt as *u8)
+                    unsafe ast.setExprType(a.astArenas, st.expr, dt as *u8)
                 }
             }
         } else if declTypeOpt == null && valTypeOpt != null {
@@ -4345,24 +4577,29 @@ impl Analyzer {
             a.checkConstIntFits(st.expr, dtChk, st.line, st.col)
         }
         let finalT: *types.Type = if declTypeOpt != null : declTypeOpt ? a.unknownType()
-        sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
+        unsafe sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
         sym.name = arena_list.arenaDupStr(a.arena, st.name)
         sym.kind = if st.isMut : null_own.SYM_VAR ? null_own.SYM_CONST
         sym.astTy = st.ty
         sym.resolvedType = finalT
-        sym.node = st as *u8
+        unsafe sym.node = st as *u8
         sym.pkg = arena_list.arenaDupStr(a.arena, a.pkgName)
         sym.isMut = st.isMut
         sym.isExported = st.isPub
         sym.line = st.line
         sym.col = st.col
         a.scope.define(st.name, sym)
-        a.nodeTypes.set(st as *u8, finalT as *u8)
+        unsafe a.nodeTypes.set(st as *u8, finalT as *u8)
 
-        let firstAlias: ?*null_own.Symbol = if aliases.len() > 0 : aliases.get(0) as *null_own.Symbol ? null
+        unsafe let firstAlias: ?*null_own.Symbol = if aliases.len() > 0 : aliases.get(0) as *null_own.Symbol ? null
         a.own.declare(sym, finalT, !ast.isNoExpr(st.expr), isNullLit, firstAlias)
-        if !ast.isNoExpr(st.expr) && finalT.kind == types.KIND_POINTER {
-            a.own.setRawPtr(sym, a.isRawPtrExpr(st.expr))
+        if !ast.isNoExpr(st.expr) && isPtrOrOptPtr(finalT) {
+            if a.unsafeDepth > 0 {
+                a.own.setRawPtr(sym, false)
+            } else {
+                a.checkRawPtrToRef(st.expr, finalT, st.line, st.col)
+                a.own.setRawPtr(sym, a.isRawPtrExpr(st.expr))
+            }
             a.own.setVerifiedRef(sym, a.isVerifiedRefExpr(st.expr))
         }
         if !ast.isNoExpr(st.expr) && a.scope.depth <= 1 && a.isVerifiedRefExpr(st.expr) {
@@ -4381,7 +4618,7 @@ impl Analyzer {
                     } else {
                         let bi: usize = 0
                         while bi < srcs.len() {
-                            a.own.addBorrowedFrom(sym, srcs.get(bi) as *null_own.Symbol)
+                            unsafe a.own.addBorrowedFrom(sym, srcs.get(bi) as *null_own.Symbol)
                             bi = bi + 1
                         }
                         a.own.setBorrowedStr(sym, true, areAllParamSyms(srcs))
@@ -4405,17 +4642,17 @@ impl Analyzer {
                         if recv.kind == ast.EXPR_IDENT {
                             srcOpt := a.scope.resolve(recv.text)
                             if srcOpt != null {
-                                let srcSym: *null_own.Symbol = srcOpt as *null_own.Symbol
+                                unsafe let srcSym: *null_own.Symbol = srcOpt as *null_own.Symbol
                                 if a.methodCallReturnsBorrow(cal, srcSym.resolvedType) {
                                     if isPtrLike {
-                                        let vOpt: ?*u8 = a.own.vars.get(srcSym as *u8)
+                                        unsafe let vOpt: ?*u8 = a.own.vars.get(srcSym as *u8)
                                         let propagated: bool = false
                                         if vOpt != null {
-                                            let vo: *null_own.VarOwnership = vOpt as *null_own.VarOwnership
+                                            unsafe let vo: *null_own.VarOwnership = vOpt as *null_own.VarOwnership
                                             if vo.borrowedFrom != null && vo.borrowedFrom.len() > 0 {
                                                 let pbi: usize = 0
                                                 while pbi < vo.borrowedFrom.len() {
-                                                    a.own.addBorrowedFrom(sym, vo.borrowedFrom.get(pbi) as *null_own.Symbol)
+                                                    unsafe a.own.addBorrowedFrom(sym, vo.borrowedFrom.get(pbi) as *null_own.Symbol)
                                                     pbi = pbi + 1
                                                 }
                                                 propagated = true
@@ -4435,12 +4672,12 @@ impl Analyzer {
             } else if (finalT.kind == types.KIND_POINTER || (finalT.kind == types.KIND_OPTIONAL && finalT.elem != null && (finalT.elem as *types.Type).kind == types.KIND_POINTER)) && exB.kind == ast.EXPR_IDENT {
                 srcOpt := a.scope.resolve(exB.text)
                 if srcOpt != null {
-                    let srcSym: *null_own.Symbol = srcOpt as *null_own.Symbol
+                    unsafe let srcSym: *null_own.Symbol = srcOpt as *null_own.Symbol
                     roots := arena_list.newArenaList(a.arena, 4)
                     a.addSymOrBorrowRoots(roots, srcSym)
                     let rbi: usize = 0
                     while rbi < roots.len() {
-                        a.own.addBorrowedFrom(sym, roots.get(rbi) as *null_own.Symbol)
+                        unsafe a.own.addBorrowedFrom(sym, roots.get(rbi) as *null_own.Symbol)
                         rbi = rbi + 1
                     }
                 }
@@ -4450,7 +4687,7 @@ impl Analyzer {
             a.own.setAliases(sym, aliases)
             let bi: usize = 0
             while bi < aliases.len() {
-                a.own.addBorrowedFrom(sym, aliases.get(bi) as *null_own.Symbol)
+                unsafe a.own.addBorrowedFrom(sym, aliases.get(bi) as *null_own.Symbol)
                 bi = bi + 1
             }
         }
@@ -4509,7 +4746,7 @@ impl Analyzer {
                 }
             }
             vt := a.analyzeExpr(st.expr, true)
-        if tgt.kind == ast.EXPR_FIELD && a.isVerifiedRefExpr(st.expr) {
+            if tgt.kind == ast.EXPR_FIELD && a.isVerifiedRefExpr(st.expr) {
             a.addDiag(st.line, st.col, "E0624", "ownership", arena_list.arenaConcat(a.arena, "cannot store a borrowed reference in struct field '", arena_list.arenaConcat(a.arena, tgt.text, "'")), "borrowed references cannot be stored in structs", "copy the value or take ownership with '::' before storing it")
         }
         if tgt.kind == ast.EXPR_INDEX && a.isVerifiedRefExpr(st.expr) {
@@ -4525,15 +4762,15 @@ impl Analyzer {
             }
             // Escape check: outer pointer assigned reference to inner local (&inner)
             aliases := a.exprAliases(st.expr)
-            vSymOpt := a.own.vars.get(sym as *u8)
+            unsafe vSymOpt := a.own.vars.get(sym as *u8)
             if vSymOpt != null && aliases.len() > 0 {
-                vo := vSymOpt as *null_own.VarOwnership
+                unsafe vo := vSymOpt as *null_own.VarOwnership
                 let ai: usize = 0
                 while ai < aliases.len() {
-                    alSym := aliases.get(ai) as *null_own.Symbol
-                    alVOpt := a.own.vars.get(alSym as *u8)
+                    unsafe alSym := aliases.get(ai) as *null_own.Symbol
+                    unsafe alVOpt := a.own.vars.get(alSym as *u8)
                     if alVOpt != null {
-                        alvo := alVOpt as *null_own.VarOwnership
+                        unsafe alvo := alVOpt as *null_own.VarOwnership
                         if alvo.scopeDepth > vo.scopeDepth {
                             a.addDiag(st.line, st.col, "E0605", "ownership", arena_list.arenaConcat(a.arena, "cannot assign reference to inner-scope local variable ", alSym.name), "dangling reference", "")
                         }
@@ -4546,11 +4783,19 @@ impl Analyzer {
                 let rhs: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, st.expr)
                 if rhs.kind == ast.EXPR_NULL { isNullLit = true }
             }
+            if isPtrOrOptPtr(dt) {
+                if a.unsafeDepth > 0 {
+                    a.own.setRawPtr(sym, false)
+                } else {
+                    a.checkRawPtrToRef(st.expr, dt, st.line, st.col)
+                    a.own.setRawPtr(sym, a.isRawPtrExpr(st.expr))
+                }
+            }
             a.own.setVerifiedRef(sym, dt.kind == types.KIND_POINTER && a.isVerifiedRefExpr(st.expr))
             if a.isVerifiedRefExpr(st.expr) && sym.scopeDepth <= 1 {
                 a.addDiag(st.line, st.col, "E0624", "ownership", arena_list.arenaConcat(a.arena, "cannot store a borrowed reference in global variable '", arena_list.arenaConcat(a.arena, sym.name, "'")), "borrowed references cannot be stored in globals", "copy the value or store an owned value instead")
             }
-            let firstAl: ?*null_own.Symbol = if aliases.len() > 0 : aliases.get(0) as *null_own.Symbol ? null
+            unsafe let firstAl: ?*null_own.Symbol = if aliases.len() > 0 : aliases.get(0) as *null_own.Symbol ? null
             if a.own.isBorrowedSource(sym) {
                 a.addDiag(st.line, st.col, "E0622", "ownership", arena_list.arenaConcat(a.arena, "cannot mutate '", arena_list.arenaConcat(a.arena, sym.name, "' while a borrowed slice is active")), "value is borrowed", "note: copy the borrowed slice with '.copy()' before mutating")
             } else {
@@ -4583,7 +4828,7 @@ impl Analyzer {
                                         // Borrowed from param/outer survives inner scope.
                                         let bi: usize = 0
                                         while bi < srcsIn.len() {
-                                            a.own.addBorrowedFrom(sym, srcsIn.get(bi) as *null_own.Symbol)
+                                            unsafe a.own.addBorrowedFrom(sym, srcsIn.get(bi) as *null_own.Symbol)
                                             bi = bi + 1
                                         }
                                         a.own.setBorrowedStr(sym, true, true)
@@ -4609,7 +4854,7 @@ impl Analyzer {
                             let innerDangle: ?*null_own.Symbol = null
                             let si: usize = 0
                             while si < srcs.len() {
-                                let srcS: *null_own.Symbol = srcs.get(si) as *null_own.Symbol
+                                unsafe let srcS: *null_own.Symbol = srcs.get(si) as *null_own.Symbol
                                 if srcS.kind != null_own.SYM_PARAM && srcS.kind != null_own.SYM_FIELD && srcS.scopeDepth > sym.scopeDepth {
                                     innerDangle = srcS
                                     break
@@ -4631,7 +4876,7 @@ impl Analyzer {
                             } else {
                                 let bi: usize = 0
                                 while bi < srcs.len() {
-                                    a.own.addBorrowedFrom(sym, srcs.get(bi) as *null_own.Symbol)
+                                    unsafe a.own.addBorrowedFrom(sym, srcs.get(bi) as *null_own.Symbol)
                                     bi = bi + 1
                                 }
                                 a.own.setBorrowedStr(sym, true, areAllParamSyms(srcs))
@@ -4662,6 +4907,9 @@ impl Analyzer {
             if rt.kind == types.KIND_OPTIONAL || rt.kind == types.KIND_NULL {
                 a.addDiag(st.line, st.col, "E0301", "null-safety", "cannot dereference nullable target", "may be null", "")
             } else if rt.kind == types.KIND_POINTER && rt.elem != null {
+                if a.unsafeDepth == 0 && a.isRawPtrExpr(tgt.right) {
+                    a.addDiag(st.line, st.col, "E0625", "unsafe", "cannot dereference a raw pointer outside an 'unsafe' block", "raw pointers may be invalid or misaligned", "note: wrap the dereference in an 'unsafe { ... }' block after verifying validity")
+                }
                 let el: *types.Type = rt.elem
                 targetType = el
             }
@@ -4674,6 +4922,7 @@ impl Analyzer {
             }
         }
         vt := a.analyzeExpr(st.expr, true)
+        a.checkRawPtrToRef(st.expr, targetType, st.line, st.col)
         if tgt.kind == ast.EXPR_FIELD && a.isVerifiedRefExpr(st.expr) {
             a.addDiag(st.line, st.col, "E0624", "ownership", arena_list.arenaConcat(a.arena, "cannot store a borrowed reference in struct field '", arena_list.arenaConcat(a.arena, tgt.text, "'")), "borrowed references cannot be stored in structs", "copy the value or take ownership with '::' before storing it")
         }
@@ -4765,6 +5014,7 @@ impl Analyzer {
                 a.checkReturnEscape(st.expr, st.line, st.col)
                 if a.curRetType != null {
                     let retExpect: *types.Type = a.curRetType
+                    a.checkRawPtrToRef(st.expr, retExpect, st.line, st.col)
                     if !types.areTypesCompatible(retExpect, rt) {
                         if rt.kind == types.KIND_OPTIONAL && retExpect.kind != types.KIND_OPTIONAL {
                             a.addDiag(st.line, st.col, "E0301", "null-safety", "cannot return nullable value from non-optional function", "null check required", "")
@@ -4774,20 +5024,25 @@ impl Analyzer {
                     }
                 }
             }
+            a.unsafeDepth = prevUnsafe
             return true
         }
         if st.kind == ast.STMT_IF {
             a.warnSemi(st.hasSemi, st.semiLine, st.semiCol)
-            return a.analyzeIfStmt(st)
+            res := a.analyzeIfStmt(st)
+            a.unsafeDepth = prevUnsafe
+            return res
         }
         if st.kind == ast.STMT_WHILE {
             a.warnSemi(st.hasSemi, st.semiLine, st.semiCol)
             a.analyzeWhileStmt(st)
+            a.unsafeDepth = prevUnsafe
             return false
         }
         if st.kind == ast.STMT_FOR {
             a.warnSemi(st.hasSemi, st.semiLine, st.semiCol)
             a.analyzeForInStmt(st)
+            a.unsafeDepth = prevUnsafe
             return false
         }
         if st.kind == ast.STMT_BREAK || st.kind == ast.STMT_CONTINUE {
@@ -4795,6 +5050,7 @@ impl Analyzer {
             if a.loopDepth == 0 {
                 a.addDiag(st.line, st.col, "E0407", "control", "break/continue outside loop", "outside loop", "")
             }
+            a.unsafeDepth = prevUnsafe
             return true
         }
         if st.kind == ast.STMT_EXPR {
@@ -4809,8 +5065,10 @@ impl Analyzer {
                 a.pendingErrIsDiscard = true
                 a.pendingErrStmt = stId
             }
+            a.unsafeDepth = prevUnsafe
             return et.kind == types.KIND_NEVER
         }
+        a.unsafeDepth = prevUnsafe
         false
     }
 
@@ -4835,7 +5093,7 @@ impl Analyzer {
             if t.kind == ast.EXPR_IDENT && t.text == name { return true }
         }
         if st.kind == ast.STMT_BLOCK && st.stmts != null {
-            sl := st.stmts as *ast.StmtIdList
+            unsafe sl := st.stmts as *ast.StmtIdList
             let i: usize = 0
             while i < ast.stmtIdListLen(sl) {
                 if a.stmtAssignsIdent(ast.getStmtId(sl, i), name) { return true }
@@ -4865,17 +5123,17 @@ impl Analyzer {
         }
         if canProp {
             if rawTyOpt != null {
-                a.autoPropStmts.set(pStmt as *u8, rawTyOpt as *u8)
+                unsafe a.autoPropStmts.set(pStmt as *u8, rawTyOpt as *u8)
             }
             return
         }
         if isDisc {
-            spans := arena_list.newArenaList(a.arena, 1)
-            spans.push(diag.newDiagSpan(a.arena, pLine, pCol, a.callSpanLenAt(pLine, pCol), true, "error must be handled here") as *u8)
+            let spans: List<*diag.DiagSpan> = []
+            spans.push(diag.newDiagSpan(a.arena, pLine, pCol, a.callSpanLenAt(pLine, pCol), true, "error must be handled here"))
             a.addDiagMulti(pLine, pCol, "E0612", "cannot discard a fallible result in a function that does not return '!T'", spans, "note: bind the result to a variable and handle it with 'if x == error { ... }'")
         } else {
-            spans := arena_list.newArenaList(a.arena, 1)
-            spans.push(diag.newDiagSpan(a.arena, pLine, pCol, a.callSpanLenAt(pLine, pCol), true, "error is not checked in the next statement") as *u8)
+            let spans: List<*diag.DiagSpan> = []
+            spans.push(diag.newDiagSpan(a.arena, pLine, pCol, a.callSpanLenAt(pLine, pCol), true, "error is not checked in the next statement"))
             a.addDiagMulti(pLine, pCol, "E0612", "cannot ignore a fallible result without checking it immediately", spans, "note: add 'if x == error { return }' right after the call")
         }
     }
@@ -4890,7 +5148,7 @@ impl Analyzer {
         }
         let terminated: bool = false
         if blk.stmts != null {
-            sl := blk.stmts as *ast.StmtIdList
+            unsafe sl := blk.stmts as *ast.StmtIdList
             let i: usize = 0
             while i < ast.stmtIdListLen(sl) {
                 stId := ast.getStmtId(sl, i)
@@ -4940,7 +5198,7 @@ impl Analyzer {
                 return false
             }
             let origTyOpt: ?*types.Type = ps.resolvedType
-            a.errCheckIfs.set(st as *u8, ps as *u8)
+            unsafe a.errCheckIfs.set(st as *u8, ps as *u8)
             // Consume pending error state before analyzing body
             a.pendingErrSym = null
             a.pendingErrType = null
@@ -5024,7 +5282,7 @@ impl Analyzer {
         a.collectMutatedSymbols(st.body, mutated)
         let mi: usize = 0
         while mi < mutated.keys.len() {
-            a.nullEnv.invalidateSymbol(mutated.keys.get(mi) as *null_own.Symbol)
+            unsafe a.nullEnv.invalidateSymbol(mutated.keys.get(mi) as *null_own.Symbol)
             mi = mi + 1
         }
         let tEnvOpt: ?*null_own.NullEnv = null
@@ -5052,7 +5310,7 @@ impl Analyzer {
                 let fe: *null_own.NullEnv = fEnvOpt
                 let ki: usize = 0
                 while ki < mutated.keys.len() {
-                    fe.invalidateSymbol(mutated.keys.get(ki) as *null_own.Symbol)
+                    unsafe fe.invalidateSymbol(mutated.keys.get(ki) as *null_own.Symbol)
                     ki = ki + 1
                 }
             }
@@ -5080,7 +5338,7 @@ impl Analyzer {
         a.own.enterLoop()
         a.loopDepth = a.loopDepth + 1
 
-        sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
+        unsafe sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
         sym.name = arena_list.arenaDupStr(a.arena, st.name)
         sym.kind = null_own.SYM_CONST
         sym.resolvedType = elemT
@@ -5112,7 +5370,7 @@ impl Analyzer {
             a.scope = null_own.newScope(a.arena, prevScope, a.pkgName)
             a.own.enterScope()
         }
-        sl := blk.stmts as *ast.StmtIdList
+        unsafe sl := blk.stmts as *ast.StmtIdList
         let terminated: bool = false
         let lastT: *types.Type = a.voidType()
         let i: usize = 0
@@ -5135,12 +5393,15 @@ impl Analyzer {
                 }
             }
             if isLast && sub.kind == ast.STMT_EXPR {
+                let prevTailUnsafe: i32 = a.unsafeDepth
+                if sub.isUnsafe { a.unsafeDepth = a.unsafeDepth + 1 }
                 if expected != null {
                     let expT: *types.Type = expected
                     if expT.kind != types.KIND_VOID {
                         a.warnSemi(sub.hasSemi, sub.semiLine, sub.semiCol)
                         lastT = a.analyzeExpr(sub.expr, true)
                         a.checkReturnEscape(sub.expr, sub.line, sub.col)
+                        a.checkRawPtrToRef(sub.expr, expT, sub.line, sub.col)
                         if !types.areTypesCompatible(expT, lastT) {
                             if lastT.kind == types.KIND_OPTIONAL && expT.kind != types.KIND_OPTIONAL {
                                 a.addDiag(sub.line, sub.col, "E0301", "null-safety", "cannot return nullable value from non-optional function", "null check required", "")
@@ -5148,6 +5409,7 @@ impl Analyzer {
                                 a.addDiag(sub.line, sub.col, "E0202", "type", "implicit return type mismatch", "type mismatch", "")
                             }
                         }
+                        a.unsafeDepth = prevTailUnsafe
                         if lastT.kind == types.KIND_NEVER { terminated = true }
                         i = i + 1
                         continue
@@ -5155,10 +5417,12 @@ impl Analyzer {
                 } else {
                     a.warnSemi(sub.hasSemi, sub.semiLine, sub.semiCol)
                     lastT = a.analyzeExpr(sub.expr, true)
+                    a.unsafeDepth = prevTailUnsafe
                     if lastT.kind == types.KIND_NEVER { terminated = true }
                     i = i + 1
                     continue
                 }
+                a.unsafeDepth = prevTailUnsafe
             }
             if a.analyzeStmtFlow(subId) {
                 terminated = true
@@ -5209,7 +5473,7 @@ impl Analyzer {
             }
         }
         a.curRetType = retType
-        a.nodeTypes.set(fn as *u8, retType as *u8)
+        unsafe a.nodeTypes.set(fn as *u8, retType as *u8)
 
         if fn.isExtern {
             if fn.isTest {
@@ -5220,7 +5484,7 @@ impl Analyzer {
             }
             let epi: usize = 0
             while epi < fn.params.len() {
-                pd := fn.params.get(epi) as *ast.ParamDecl
+                pd := fn.params.get(epi)
                 pTyOpt := a.resolveAstTypeOpt(pd.ty, a.pkgName)
                 if pTyOpt == null {
                     a.addDiag(pd.line, pd.col, "E0201", "type", arena_list.arenaConcat(a.arena, "unknown parameter type for ", pd.name), "unknown type", "")
@@ -5249,7 +5513,7 @@ impl Analyzer {
         let parentForFn: ?*null_own.Scope = prevScope
         let hasExplicitReceiver: bool = false
         if bytes.strLen(implStruct) > 0 && fn.params.len() > 0 {
-            p0 := fn.params.get(0) as *ast.ParamDecl
+            p0 := fn.params.get(0)
             p0Opt := a.resolveAstTypeOpt(p0.ty, a.pkgName)
             if p0Opt != null {
                 let pt0: *types.Type = p0Opt
@@ -5266,29 +5530,29 @@ impl Analyzer {
             ikey := mangleName(a.arena, a.pkgName, implStruct)
             sdOpt := a.structTypes.get(ikey)
             if sdOpt != null {
-                sd := sdOpt as *ast.StructDecl
+                unsafe sd := sdOpt as *ast.StructDecl
                 fieldScope := null_own.newScope(a.arena, prevScope, a.pkgName)
                 selfElem := types.makeCompositeType(a.arena, types.KIND_STRUCT, implStruct, a.pkgName, null, 0)
                 selfPtrType := types.makePtrType(a.arena, selfElem)
-                selfSym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
+                unsafe selfSym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
                 selfSym.name = "self"
                 selfSym.kind = null_own.SYM_PARAM
                 selfSym.resolvedType = selfPtrType
-                selfSym.node = fn as *u8
+                unsafe selfSym.node = fn as *u8
                 selfSym.pkg = arena_list.arenaDupStr(a.arena, a.pkgName)
                 selfSym.isMut = false
                 _ := fieldScope.define("self", selfSym)
                 a.own.declare(selfSym, selfPtrType, true, false, null)
                 let fi: usize = 0
                 while fi < sd.fields.len() {
-                    fd := sd.fields.get(fi) as *ast.FieldDecl
+                    fd := sd.fields.get(fi)
                     ft := a.resolveAstTypeInPkg(fd.ty, a.pkgName)
-                    fsym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
+                    unsafe fsym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
                     fsym.name = arena_list.arenaDupStr(a.arena, fd.name)
                     fsym.kind = null_own.SYM_FIELD
                     fsym.astTy = fd.ty
                     fsym.resolvedType = ft
-                    fsym.node = fd as *u8
+                    unsafe fsym.node = fd as *u8
                     fsym.pkg = arena_list.arenaDupStr(a.arena, a.pkgName)
                     fsym.isMut = true
                     _ := fieldScope.define(fd.name, fsym)
@@ -5299,11 +5563,11 @@ impl Analyzer {
                 fieldScope := null_own.newScope(a.arena, prevScope, a.pkgName)
                 selfElem := types.makeCompositeType(a.arena, types.KIND_ENUM, implStruct, a.pkgName, null, 0)
                 selfPtrType := types.makePtrType(a.arena, selfElem)
-                selfSym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
+                unsafe selfSym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
                 selfSym.name = "self"
                 selfSym.kind = null_own.SYM_PARAM
                 selfSym.resolvedType = selfPtrType
-                selfSym.node = fn as *u8
+                unsafe selfSym.node = fn as *u8
                 selfSym.pkg = arena_list.arenaDupStr(a.arena, a.pkgName)
                 selfSym.isMut = false
                 _ := fieldScope.define("self", selfSym)
@@ -5317,7 +5581,7 @@ impl Analyzer {
 
         let pi: usize = 0
         while pi < fn.params.len() {
-            pd := fn.params.get(pi) as *ast.ParamDecl
+            pd := fn.params.get(pi)
             pTypeOpt := a.resolveAstTypeOpt(pd.ty, a.pkgName)
             let pType: *types.Type = a.unknownType()
             if pTypeOpt == null {
@@ -5326,12 +5590,12 @@ impl Analyzer {
                 let ptp: *types.Type = pTypeOpt
                 pType = ptp
             }
-            sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
+            unsafe sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
             sym.name = arena_list.arenaDupStr(a.arena, pd.name)
             sym.kind = null_own.SYM_PARAM
             sym.astTy = pd.ty
             sym.resolvedType = pType
-            sym.node = pd as *u8
+            unsafe sym.node = pd as *u8
             sym.pkg = arena_list.arenaDupStr(a.arena, a.pkgName)
             a.scope.define(pd.name, sym)
             a.own.declare(sym, pType, true, false, null)
@@ -5384,15 +5648,15 @@ pub {
         }
         let fi: usize = 0
         while fi < prog.funcs.len() {
-            a.analyzeFunc(prog.funcs.get(fi) as *ast.FuncDecl, "")
+            a.analyzeFunc(prog.funcs.get(fi), "")
             fi = fi + 1
         }
         let ii: usize = 0
         while ii < prog.impls.len() {
-            ib := prog.impls.get(ii) as *ast.ImplBlock
+            ib := prog.impls.get(ii)
             let mi: usize = 0
             while mi < ib.methods.len() {
-                a.analyzeFunc(ib.methods.get(mi) as *ast.FuncDecl, ib.typeName)
+                a.analyzeFunc(ib.methods.get(mi), ib.typeName)
                 mi = mi + 1
             }
             ii = ii + 1
@@ -5422,12 +5686,12 @@ func test_sema_null_narrowing_and_diagnostics() {
     let sawTestParam: bool = false
     let i: usize = 0
     while i < badAn.errors.len() {
-        msg := __ptr_to_str(badAn.errors.get(i))
+        unsafe msg := __ptr_to_str(badAn.errors.get(i))
         if bytes.strContains(msg, "E0301") { sawNull = true }
         if bytes.strContains(msg, "E0505") { sawTestParam = true }
         i = i + 1
     }
     assert(sawNull, "expected E0301 on unguarded nullable field access")
     assert(sawTestParam, "expected E0505 on @test function with parameters")
-    a.destroy()
+    unsafe a.destroy()
 }

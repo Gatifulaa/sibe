@@ -69,10 +69,10 @@ func findByte(s: string, ch: u8, start: usize) usize {
 }
 
 func addComp(a: *mem.Arena, list: *arena_list.ArenaList, op: i32, v: SemVer) {
-    c := arena_list.arenaAllocZeroed(a, sizeof(Comparator)) as *Comparator
+    unsafe c := arena_list.arenaAllocZeroed(a, sizeof(Comparator)) as *Comparator
     c.op = op
     c.ver = v
-    list.push(c as *u8)
+    unsafe list.push(c as *u8)
 }
 
 func isWildcardStr(s: string) bool {
@@ -359,7 +359,7 @@ pub {
         let vm: SemVer = v
         let i: usize = 0
         while i < c.items.len() {
-            comp := c.items.get(i) as *Comparator
+            unsafe comp := c.items.get(i) as *Comparator
             cmp := compareSemVer(&vm, &comp.ver)
             if comp.op == CMP_EQ && cmp != 0 { return false }
             if comp.op == CMP_GT && cmp <= 0 { return false }
@@ -393,7 +393,7 @@ func test_semver_parse_and_compare() {
     assertEq(i64(compareSemVer(p2, p1)), 1)
     assertEq(i64(compareSemVer(pPre, p1)), -1)
     assertEq(i64(compareSemVer(p1, p1)), 0)
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -425,5 +425,5 @@ func test_semver_constraints() {
     assert(pRange.ok, "compound range constraint ok")
     assert(matchesConstraint(pRange, parseSemVer(a, "1.2.3").ver), ">=1.2.3 <2.0.0 matches 1.2.3")
     assert(!matchesConstraint(pRange, parseSemVer(a, "2.0.0").ver), ">=1.2.3 <2.0.0 rejects 2.0.0")
-    a.destroy()
+    unsafe a.destroy()
 }

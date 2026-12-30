@@ -152,13 +152,13 @@ pub {
         nullBB := cg.newBasicBlock("cstr.null")
         okBB := cg.newBasicBlock("cstr.ok")
         doneBB := cg.newBasicBlock("cstr.done")
-        let fc: *codegen_types.FunctionContext = cg.currentFunc as *codegen_types.FunctionContext
+        unsafe let fc: *codegen_types.FunctionContext = cg.currentFunc as *codegen_types.FunctionContext
         cg.emitCondBr(cg.curBB(), isNull, nullBB.name, okBB.name)
         fc.currentBB = nullBB
-        fc.blocks.push(nullBB as *u8)
+        unsafe fc.blocks.push(nullBB as *u8)
         cg.emitBr(nullBB, doneBB.name)
         fc.currentBB = okBB
-        fc.blocks.push(okBB as *u8)
+        unsafe fc.blocks.push(okBB as *u8)
         l64 := cg.newTemp()
         lb := arena_list.newArenaBuf(cg.arena, 64)
         lb.appendStr(l64)
@@ -184,7 +184,7 @@ pub {
         okEndBB := cg.curBB()
         cg.emitBr(okEndBB, doneBB.name)
         fc.currentBB = doneBB
-        fc.blocks.push(doneBB as *u8)
+        unsafe fc.blocks.push(doneBB as *u8)
         phi := cg.newTemp()
         pb := arena_list.newArenaBuf(cg.arena, 96)
         pb.appendStr(phi)
@@ -480,7 +480,7 @@ pub {
             if cg.currentFunc != null {
                 let fc: *codegen_types.FunctionContext = cg.currentFunc
                 fc.currentBB = nullBB
-                fc.blocks.push(nullBB as *u8)
+                unsafe fc.blocks.push(nullBB as *u8)
                 let nullRes: string = bothNull
                 if !isEq {
                     nullRes = cg.newTemp()
@@ -489,12 +489,12 @@ pub {
                 cg.emitBr(nullBB, mergeBB.name)
 
                 fc.currentBB = cmpBB
-                fc.blocks.push(cmpBB as *u8)
+                unsafe fc.blocks.push(cmpBB as *u8)
                 strRes := emitStringEquality(cg, left, right, isEq)
                 cg.emitBr(cmpBB, mergeBB.name)
 
                 fc.currentBB = mergeBB
-                fc.blocks.push(mergeBB as *u8)
+                unsafe fc.blocks.push(mergeBB as *u8)
                 res := cg.newTemp()
                 cg.emitPhi2(mergeBB, res, "i1", nullRes, nullBB.name, strRes.reg, cmpBB.name)
                 return codegen_types.newIRVal(cg.arena, res, "i1", tyBool(cg.arena))
@@ -533,14 +533,14 @@ pub {
         if cg.currentFunc != null {
             let fc: *codegen_types.FunctionContext = cg.currentFunc
             fc.currentBB = absentBB
-            fc.blocks.push(absentBB as *u8)
+            unsafe fc.blocks.push(absentBB as *u8)
             samePresence := cg.newTemp()
             pred := if isEq : "eq" ? "ne"
             cg.emitTypedICmp(absentBB, samePresence, pred, "i1", hasL, hasR)
             cg.emitBr(absentBB, mergeBB.name)
 
             fc.currentBB = presentBB
-            fc.blocks.push(presentBB as *u8)
+            unsafe fc.blocks.push(presentBB as *u8)
             valL := unwrapOptional(cg, left)
             valR := unwrapOptional(cg, right)
             valRes := cg.newTemp()
@@ -568,7 +568,7 @@ pub {
             cg.emitBr(presentBB, mergeBB.name)
 
             fc.currentBB = mergeBB
-            fc.blocks.push(mergeBB as *u8)
+            unsafe fc.blocks.push(mergeBB as *u8)
             res := cg.newTemp()
             cg.emitPhi2(mergeBB, res, "i1", samePresence, absentBB.name, valRes, presentBB.name)
             return codegen_types.newIRVal(cg.arena, res, "i1", tyBool(cg.arena))
@@ -576,12 +576,12 @@ pub {
         codegen_types.newIRVal(cg.arena, "false", "i1", tyBool(cg.arena))
     }
 
-    func emitTypedCall(cg: *codegen_types.CodeGen, fnReg: string, args: *arena_list.ArenaList, retLLVM: string, retSibe: *types.Type) *codegen_types.IRValue {
+    func emitTypedCall(cg: *codegen_types.CodeGen, fnReg: string, args: List<*codegen_types.IRValue>, retLLVM: string, retSibe: *types.Type) *codegen_types.IRValue {
         ab := arena_list.newArenaBuf(cg.arena, 128)
         let i: usize = 0
         while i < args.len() {
             if i > 0 { ab.appendStr(", ") }
-            av := args.get(i) as *codegen_types.IRValue
+            av := args.get(i)
             ab.appendStr(av.llvmType)
             ab.push(' ')
             ab.appendStr(av.reg)
@@ -800,12 +800,12 @@ pub {
     func resolveFormatParts(cg: *codegen_types.CodeGen, planNode: *u8, rawArgs: *ast.ExprIdList) *arena_list.ArenaList {
         p1 := cg.formatPlans.get(planNode)
         if p1 != null {
-            fp := p1 as *null_own.FormatPlan
+            unsafe fp := p1 as *null_own.FormatPlan
             return fp.parts
         }
         p2 := cg.panicPlans.get(planNode)
         if p2 != null {
-            fp := p2 as *null_own.FormatPlan
+            unsafe fp := p2 as *null_own.FormatPlan
             return fp.parts
         }
         out := arena_list.newArenaList(cg.arena, 8)
@@ -814,14 +814,13 @@ pub {
         if a0.kind != ast.EXPR_STRING { return out }
         tmpl := a0.text
         tlen := bytes.strLen(tmpl)
-        tp := __str_to_ptr(tmpl)
         litBuf := arena_list.newArenaBuf(cg.arena, 64)
         let i: usize = 0
         let posIdx: usize = 1
         while i < tlen {
-            ch := tp[i]
+            ch := tmpl.byteAt(i)
             if ch == '{' {
-                if i + 1 < tlen && tp[i + 1] == '{' {
+                if i + 1 < tlen && tmpl.byteAt(i + 1) == '{' {
                     litBuf.push('{')
                     i = i + 2
                     continue
@@ -829,7 +828,7 @@ pub {
                 let close: isize = -1
                 let k: usize = i + 1
                 while k < tlen {
-                    if tp[k] == '}' {
+                    if tmpl.byteAt(k) == '}' {
                         close = isize(k)
                         break
                     }
@@ -837,15 +836,15 @@ pub {
                 }
                 if close >= 0 {
                     if litBuf.len() > 0 {
-                        lp := arena_list.arenaAllocZeroed(cg.arena, sizeof(null_own.FormatPart)) as *null_own.FormatPart
+                        unsafe lp := arena_list.arenaAllocZeroed(cg.arena, sizeof(null_own.FormatPart)) as *null_own.FormatPart
                         lp.kind = null_own.FMT_LIT
                         lp.text = litBuf.toString()
-                        out.push(lp as *u8)
+                        unsafe out.push(lp as *u8)
                         litBuf.clear()
                     }
                     ci := usize(close)
                     inner := arena_list.arenaSlice(cg.arena, tmpl, i + 1, ci)
-                    part := arena_list.arenaAllocZeroed(cg.arena, sizeof(null_own.FormatPart)) as *null_own.FormatPart
+                    unsafe part := arena_list.arenaAllocZeroed(cg.arena, sizeof(null_own.FormatPart)) as *null_own.FormatPart
                     if bytes.strLen(inner) == 0 {
                         part.kind = null_own.FMT_POS
                         part.argIdx = posIdx
@@ -854,11 +853,11 @@ pub {
                         part.kind = null_own.FMT_NAMED
                         part.text = arena_list.arenaDupStr(cg.arena, inner)
                     }
-                    out.push(part as *u8)
+                    unsafe out.push(part as *u8)
                     i = ci + 1
                     continue
                 }
-            } else if ch == '}' && i + 1 < tlen && tp[i + 1] == '}' {
+            } else if ch == '}' && i + 1 < tlen && tmpl.byteAt(i + 1) == '}' {
                 litBuf.push('}')
                 i = i + 2
                 continue
@@ -867,10 +866,10 @@ pub {
             i = i + 1
         }
         if litBuf.len() > 0 {
-            lp := arena_list.arenaAllocZeroed(cg.arena, sizeof(null_own.FormatPart)) as *null_own.FormatPart
+            unsafe lp := arena_list.arenaAllocZeroed(cg.arena, sizeof(null_own.FormatPart)) as *null_own.FormatPart
             lp.kind = null_own.FMT_LIT
             lp.text = litBuf.toString()
-            out.push(lp as *u8)
+            unsafe out.push(lp as *u8)
         }
         out
     }
@@ -954,11 +953,11 @@ pub {
             chkMinBB := cg.newBasicBlock("ftoi_min")
             doneBB := cg.newBasicBlock("ftoi_done")
             cg.emitCondBr(cg.curBB(), isNan, nanBB.name, chkMinBB.name)
-            fc.blocks.push(nanBB as *u8)
+            unsafe fc.blocks.push(nanBB as *u8)
             cg.emitBr(nanBB, doneBB.name)
 
             // 2. <= MIN -> MIN
-            fc.blocks.push(chkMinBB as *u8)
+            unsafe fc.blocks.push(chkMinBB as *u8)
             fc.currentBB = chkMinBB
             isLow := cg.newTemp()
             lb := arena_list.newArenaBuf(cg.arena, 64)
@@ -971,11 +970,11 @@ pub {
             lowBB := cg.newBasicBlock("ftoi_low")
             chkMaxBB := cg.newBasicBlock("ftoi_max")
             cg.emitCondBr(chkMinBB, isLow, lowBB.name, chkMaxBB.name)
-            fc.blocks.push(lowBB as *u8)
+            unsafe fc.blocks.push(lowBB as *u8)
             cg.emitBr(lowBB, doneBB.name)
 
             // 3. >= MAX_EXCL -> MAX
-            fc.blocks.push(chkMaxBB as *u8)
+            unsafe fc.blocks.push(chkMaxBB as *u8)
             fc.currentBB = chkMaxBB
             isHigh := cg.newTemp()
             hb := arena_list.newArenaBuf(cg.arena, 64)
@@ -988,11 +987,11 @@ pub {
             highBB := cg.newBasicBlock("ftoi_high")
             okBB := cg.newBasicBlock("ftoi_ok")
             cg.emitCondBr(chkMaxBB, isHigh, highBB.name, okBB.name)
-            fc.blocks.push(highBB as *u8)
+            unsafe fc.blocks.push(highBB as *u8)
             cg.emitBr(highBB, doneBB.name)
 
             // 4. In-range conversion (guaranteed no UB)
-            fc.blocks.push(okBB as *u8)
+            unsafe fc.blocks.push(okBB as *u8)
             fc.currentBB = okBB
             okRes := cg.newTemp()
             op := if target.signed : "fptosi" ? "fptoui"
@@ -1007,7 +1006,7 @@ pub {
             cg.pushInstr(okBB, b.toString())
             cg.emitBr(okBB, doneBB.name)
 
-            fc.blocks.push(doneBB as *u8)
+            unsafe fc.blocks.push(doneBB as *u8)
             fc.currentBB = doneBB
             pb := arena_list.newArenaBuf(cg.arena, 192)
             pb.appendStr(res)
@@ -1062,7 +1061,7 @@ pub {
     func findEnumVariant(en: *ast.EnumDecl, name: string, idxOut: *usize) ?*ast.VariantDecl {
         let i: usize = 0
         while i < en.variants.len() {
-            v := en.variants.get(i) as *ast.VariantDecl
+            v := en.variants.get(i)
             if v.name == name {
                 *idxOut = i
                 return v
@@ -1081,7 +1080,7 @@ pub {
             enPtr := cg.enumTypes.get(pkgKey)
             let rawElem: string = "i8*"
             if enPtr != null {
-                en := enPtr as *ast.EnumDecl
+                unsafe en := enPtr as *ast.EnumDecl
                 let pkg: string = cg.packageName
                 suf := arena_list.arenaConcat(cg.arena, "_", en.name)
                 if codegen_types.strEndsWith(pkgKey, suf) {
@@ -1091,7 +1090,7 @@ pub {
                 let maxPaySize: i64 = 0
                 let vi: usize = 0
                 while vi < en.variants.len() {
-                    v := en.variants.get(vi) as *ast.VariantDecl
+                    v := en.variants.get(vi)
                     let off: i64 = 0
                     let va: i64 = 1
                     let ti: usize = 0
@@ -1105,7 +1104,7 @@ pub {
                     }
                     let fi: usize = 0
                     while fi < v.fields.len() {
-                        f := v.fields.get(fi) as *ast.FieldDecl
+                        f := v.fields.get(fi)
                         let fa: i64 = 1
                         fs := cg.sibeTypeSizeAndAlign(cg.resolveSibeTypeInPkg(f.ty, pkg), 0, &fa)
                         off = codegen_types.alignUp(off, fa) + fs
@@ -1159,8 +1158,8 @@ pub {
         ptypes := arena_list.newArenaList(cg.arena, fn.params.len())
         let pi: usize = 0
         while pi < fn.params.len() {
-            pd := fn.params.get(pi) as *ast.ParamDecl
-            ptypes.push(cg.resolveSibeTypeInPkg(pd.ty, pkg) as *u8)
+            pd := fn.params.get(pi)
+            unsafe ptypes.push(cg.resolveSibeTypeInPkg(pd.ty, pkg) as *u8)
             pi = pi + 1
         }
         ret := cg.resolveSibeTypeInPkg(fn.retTy, pkg)
@@ -1172,7 +1171,7 @@ pub {
         let e: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, exprId)
         ntPtr := ast.getExprType(cg.astArenas, exprId)
         if ntPtr != null {
-            nt := ntPtr as *types.Type
+            unsafe nt := ntPtr as *types.Type
             if nt.kind != types.KIND_UNKNOWN && !nt.untyped { return nt }
         }
         if e.kind == ast.EXPR_INT { return tyI32(cg.arena) }
@@ -1201,7 +1200,7 @@ pub {
                         let st: *ast.StructDecl = stOpt
                         let fi: usize = 0
                         while fi < st.fields.len() {
-                            f := st.fields.get(fi) as *ast.FieldDecl
+                            f := st.fields.get(fi)
                             if f.name == e.text {
                                 return cg.resolveSibeType(f.ty)
                             }
@@ -1212,12 +1211,12 @@ pub {
             }
             gvPtr := cg.globalVars.get(cg.mangleName(cg.packageName, e.text))
             if gvPtr != null {
-                gv := gvPtr as *codegen_types.GlobalVarInfo
+                let gv: *codegen_types.GlobalVarInfo = gvPtr
                 return gv.sibeType
             }
             fnPtr := cg.funcDecls.get(cg.mangleName(cg.packageName, e.text))
             if fnPtr != null {
-                fn := fnPtr as *ast.FuncDecl
+                let fn: *ast.FuncDecl = fnPtr
                 return makeFuncTypeForDecl(cg, fn, cg.packageName)
             }
             return tyI32(cg.arena)
@@ -1254,16 +1253,16 @@ pub {
             return tyI32(cg.arena)
         }
         if e.kind == ast.EXPR_IF {
-            if ntPtr != null { return ntPtr as *types.Type }
+            if ntPtr != null { unsafe return ntPtr as *types.Type }
             return inferSibeType(cg, e.left)
         }
         if e.kind == ast.EXPR_MATCH {
-            if ntPtr != null { return ntPtr as *types.Type }
+            if ntPtr != null { unsafe return ntPtr as *types.Type }
             return tyVoid(cg.arena)
         }
         if e.kind == ast.EXPR_ARRAY {
             if e.exprItems != null {
-                items := e.exprItems as *ast.ExprIdList
+                unsafe items := e.exprItems as *ast.ExprIdList
                 let el: *types.Type = tyI32(cg.arena)
                 if ast.exprIdListLen(items) > 0 {
                     el = inferSibeType(cg, ast.getExprId(items, 0))
@@ -1315,12 +1314,12 @@ pub {
                 if !isLocal {
                     gvPtr := cg.globalVars.get(cg.mangleName(obj.text, e.text))
                     if gvPtr != null {
-                        gv := gvPtr as *codegen_types.GlobalVarInfo
+                        let gv: *codegen_types.GlobalVarInfo = gvPtr
                         return gv.sibeType
                     }
                     pOpt := cg.importedPkgs.get(obj.text)
                     if pOpt != null {
-                        pi := pOpt as *null_own.PackageInfo
+                        unsafe pi := pOpt as *null_own.PackageInfo
                         if pi.structs.has(e.text) {
                             return types.makeCompositeType(cg.arena, types.KIND_STRUCT, e.text, obj.text, null, 0)
                         }
@@ -1329,7 +1328,7 @@ pub {
                         }
                         fnPtr := pi.funcs.get(e.text)
                         if fnPtr != null {
-                            fn := fnPtr as *ast.FuncDecl
+                            unsafe fn := fnPtr as *ast.FuncDecl
                             return makeFuncTypeForDecl(cg, fn, obj.text)
                         }
                     }
@@ -1360,7 +1359,7 @@ pub {
                         let st: *ast.StructDecl = stOpt
                         let fi: usize = 0
                         while fi < st.fields.len() {
-                            f := st.fields.get(fi) as *ast.FieldDecl
+                            f := st.fields.get(fi)
                             if f.name == e.text {
                                 return cg.resolveSibeTypeInPkg(f.ty, pkg)
                             }
@@ -1381,7 +1380,7 @@ pub {
                 if nm == "format" { return tyString(cg.arena) }
                 if nm == "box" {
                     if e.exprItems != null {
-                        args := e.exprItems as *ast.ExprIdList
+                        unsafe args := e.exprItems as *ast.ExprIdList
                         if ast.exprIdListLen(args) > 0 {
                             return types.makePtrType(cg.arena, inferSibeType(cg, ast.getExprId(args, 0)))
                         }
@@ -1389,21 +1388,21 @@ pub {
                     return ptrU8Type(cg.arena)
                 }
                 if ntPtr != null {
-                    nt := ntPtr as *types.Type
+                    unsafe nt := ntPtr as *types.Type
                     if nt.kind != types.KIND_UNKNOWN { return nt }
                 }
                 prim := types.primitiveByName(cg.arena, nm)
                 if prim != null {
                     let pt: *types.Type = prim
                     if pt.kind != types.KIND_VOID && pt.kind != types.KIND_NULL {
-                        if !cg.funcDecls.has(cg.mangleName(cg.packageName, nm)) {
+                        if cg.funcDecls.get(cg.mangleName(cg.packageName, nm)) == null {
                             return pt
                         }
                     }
                 }
                 fnPtr := cg.funcDecls.get(cg.mangleName(cg.packageName, nm))
                 if fnPtr != null {
-                    fn := fnPtr as *ast.FuncDecl
+                    let fn: *ast.FuncDecl = fnPtr
                     return cg.resolveSibeType(fn.retTy)
                 }
             }
@@ -1412,17 +1411,17 @@ pub {
                 if obj.kind == ast.EXPR_IDENT {
                     pOpt := cg.importedPkgs.get(obj.text)
                     if pOpt != null {
-                        pi := pOpt as *null_own.PackageInfo
+                        unsafe pi := pOpt as *null_own.PackageInfo
                         fnPtr := pi.funcs.get(fnE.text)
                         if fnPtr != null {
-                            fn := fnPtr as *ast.FuncDecl
+                            unsafe fn := fnPtr as *ast.FuncDecl
                             return cg.resolveSibeTypeInPkg(fn.retTy, obj.text)
                         }
                     }
                     if cg.structTypes.has(cg.mangleName(cg.packageName, obj.text)) {
                         fnPtr := cg.funcDecls.get(cg.mangleName(cg.packageName, arena_list.arenaConcat(cg.arena, arena_list.arenaConcat(cg.arena, obj.text, "_"), fnE.text)))
                         if fnPtr != null {
-                            fn := fnPtr as *ast.FuncDecl
+                            let fn: *ast.FuncDecl = fnPtr
                             return cg.resolveSibeType(fn.retTy)
                         }
                     }
@@ -1441,7 +1440,7 @@ pub {
                         mangled := cg.mangleName(pObj.text, mName)
                         fnPtr := cg.funcDecls.get(mangled)
                         if fnPtr != null {
-                            fn := fnPtr as *ast.FuncDecl
+                            let fn: *ast.FuncDecl = fnPtr
                             return cg.resolveSibeTypeInPkg(fn.retTy, pObj.text)
                         }
                     }
@@ -1460,14 +1459,14 @@ pub {
                         mangled := cg.mangleName(pkg, mName)
                         fnPtr := cg.funcDecls.get(mangled)
                         if fnPtr != null {
-                            fn := fnPtr as *ast.FuncDecl
+                            let fn: *ast.FuncDecl = fnPtr
                             return cg.resolveSibeTypeInPkg(fn.retTy, pkg)
                         }
                     }
                 }
             }
             if ntPtr != null {
-                nt := ntPtr as *types.Type
+                unsafe nt := ntPtr as *types.Type
                 if nt.kind != types.KIND_UNKNOWN { return nt }
             }
             calSibe := inferSibeType(cg, e.left)
@@ -1482,7 +1481,7 @@ pub {
         re := ast.getExprFromArenas(cg.astArenas, reId)
         ntPtr := ast.getExprType(cg.astArenas, reId)
         if ntPtr != null {
-            nt := ntPtr as *types.Type
+            unsafe nt := ntPtr as *types.Type
             if nt.kind == types.KIND_RANGE && nt.elem != null {
                 let el: *types.Type = nt.elem
                 return el
@@ -1500,9 +1499,9 @@ pub {
         if !ast.isNoType(st.ty) {
             sibeTy = cg.resolveSibeType(st.ty)
         } else {
-            ntPtr := cg.nodeTypes.get(st as *u8)
+            unsafe ntPtr := cg.nodeTypes.get(st as *u8)
             if ntPtr != null {
-                nt := ntPtr as *types.Type
+                unsafe nt := ntPtr as *types.Type
                 if nt.kind != types.KIND_UNKNOWN {
                     sibeTy = nt
                 } else if !ast.isNoExpr(st.expr) {
@@ -1515,12 +1514,12 @@ pub {
         llvmTy := cg.llvmTypeFromSibe(sibeTy)
         mangled := cg.mangleName(pkg, st.name)
         gName := arena_list.arenaConcat(cg.arena, "@", mangled)
-        gv := arena_list.arenaAllocZeroed(cg.arena, sizeof(codegen_types.GlobalVarInfo)) as *codegen_types.GlobalVarInfo
+        unsafe gv := arena_list.arenaAllocZeroed(cg.arena, sizeof(codegen_types.GlobalVarInfo)) as *codegen_types.GlobalVarInfo
         gv.llvmName = arena_list.arenaDupStr(cg.arena, gName)
         gv.llvmType = arena_list.arenaDupStr(cg.arena, llvmTy)
         gv.sibeType = sibeTy
         gv.isMut = st.isMut
-        cg.globalVars.set(mangled, gv as *u8)
+        cg.globalVars.set(mangled.copy(), gv)
 
         let initVal: string = cg.zeroValue(llvmTy)
         if !ast.isNoExpr(st.expr) {

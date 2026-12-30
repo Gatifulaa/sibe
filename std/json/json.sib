@@ -124,11 +124,11 @@ pub {
 
     func appendEscaped(buf: *bytes.Bytes, s: string) {
         slen := bytes.strLen(s)
-        p := __str_to_ptr(s)
+        unsafe p := __str_to_ptr(s)
         buf.push('"')
         let i: usize = 0
         while i < slen {
-            ch := p[i]
+            unsafe ch := p[i]
             if ch == '"' {
                 buf.appendStr("\\\"")
             } else if ch == '\\' {
@@ -253,7 +253,8 @@ pub impl JsonValue {
         if idx >= arrPtr.len() {
             return null
         }
-        arrPtr.get(idx) as *JsonValue
+        unsafe jp := arrPtr.get(idx) as *JsonValue
+        jp
     }
 
     func arrSet(v: *JsonValue, idx: usize, item: JsonValue) bool {
@@ -264,7 +265,7 @@ pub impl JsonValue {
         if idx >= arrPtr.len() {
             return false
         }
-        slot := arrPtr.get(idx) as *JsonValue
+        unsafe slot := arrPtr.get(idx) as *JsonValue
         *slot = item
         true
     }
@@ -273,7 +274,7 @@ pub impl JsonValue {
         if v.kind != JSON_ARRAY || v.arr == null {
             return false
         }
-        v.arr.push(box(item) as *u8)
+        unsafe v.arr.push(box(item) as *u8)
         true
     }
 
@@ -285,7 +286,8 @@ pub impl JsonValue {
         if p == null {
             return null
         }
-        p as *JsonValue
+        unsafe jp := p as *JsonValue
+        jp
     }
 
     func getStr(v: *JsonValue, key: string) ?string {
@@ -335,11 +337,11 @@ pub impl JsonValue {
         let objPtr: *map.StrMap = v.obj
         existing := objPtr.getPtr(key)
         if existing != null {
-            slot := existing as *JsonValue
+            unsafe slot := existing as *JsonValue
             *slot = item
             return true
         }
-        objPtr.setPtr(key, box(item) as *u8)
+        unsafe objPtr.setPtr(key, box(item) as *u8)
         true
     }
 
@@ -373,7 +375,7 @@ pub impl JsonValue {
                 let i: usize = 0
                 n := ap.len()
                 while i < n {
-                    el := ap.get(i) as *JsonValue
+                    unsafe el := ap.get(i) as *JsonValue
                     _ := out.arrPush(el.clone())
                     i = i + 1
                 }
@@ -391,7 +393,7 @@ pub impl JsonValue {
                     k := keys.get(i)
                     vp := objPtr.getPtr(k)
                     if vp != null {
-                        child := vp as *JsonValue
+                        unsafe child := vp as *JsonValue
                         _ := out.objSet(k.copy(), child.clone())
                     }
                     i = i + 1
@@ -431,7 +433,7 @@ pub impl JsonValue {
                     if i > 0 {
                         buf.push(',')
                     }
-                    elem := arrPtr.get(i) as *JsonValue
+                    unsafe elem := arrPtr.get(i) as *JsonValue
                     elem.writeTo(buf)
                     i = i + 1
                 }
@@ -453,7 +455,7 @@ pub impl JsonValue {
                     buf.push(':')
                     vp := objPtr.getPtr(k)
                     if vp != null {
-                        valPtr := vp as *JsonValue
+                        unsafe valPtr := vp as *JsonValue
                         valPtr.writeTo(buf)
                     } else {
                         buf.appendStr("null")
@@ -493,7 +495,7 @@ impl JsonParser {
 
     func skipWS(p: *JsonParser) {
         while p.pos < p.len {
-            ch := p.ptr[p.pos]
+            unsafe ch := p.ptr[p.pos]
             if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' {
                 p.pos = p.pos + 1
             } else {
@@ -510,7 +512,8 @@ impl JsonParser {
         let val: u32 = 0
         let i: usize = 0
         while i < 4 {
-            d := bytes.hexVal(p.ptr[p.pos + i])
+            unsafe ch := p.ptr[p.pos + i]
+            d := bytes.hexVal(ch)
             if d < 0 {
                 p.fail("invalid hex digit in unicode escape")
                 return null
@@ -523,14 +526,19 @@ impl JsonParser {
     }
 
     func parseStringRaw(p: *JsonParser) string {
-        if p.pos >= p.len || p.ptr[p.pos] != '"' {
+        if p.pos >= p.len {
+            p.fail("expected '\"'")
+            return ""
+        }
+        unsafe qch := p.ptr[p.pos]
+        if qch != '"' {
             p.fail("expected '\"'")
             return ""
         }
         p.pos = p.pos + 1
         let out: bytes.Bytes = bytes.withCap(32)
         while p.pos < p.len {
-            ch := p.ptr[p.pos]
+            unsafe ch := p.ptr[p.pos]
             if ch == '"' {
                 p.pos = p.pos + 1
                 return out.toString()
@@ -545,7 +553,7 @@ impl JsonParser {
                     p.fail("unterminated escape in JSON string")
                     return ""
                 }
-                esc := p.ptr[p.pos]
+                unsafe esc := p.ptr[p.pos]
                 p.pos = p.pos + 1
                 if esc == '"' {
                     out.push('"')
@@ -574,7 +582,15 @@ impl JsonParser {
                         return ""
                     }
                     if cp >= 0xD800 && cp <= 0xDBFF {
-                        if p.pos + 2 <= p.len && p.ptr[p.pos] == '\\' && p.ptr[p.pos + 1] == 'u' {
+                        let hasSurr: bool = false
+                        if p.pos + 2 <= p.len {
+                            unsafe {
+                                if p.ptr[p.pos] == '\\' && p.ptr[p.pos + 1] == 'u' {
+                                    hasSurr = true
+                                }
+                            }
+                        }
+                        if hasSurr {
                             p.pos = p.pos + 2
                             u2 := p.parseHex4()
                             if u2 == null {
@@ -609,21 +625,30 @@ impl JsonParser {
 
     func parseNumber(p: *JsonParser) JsonValue {
         start := p.pos
-        if p.pos < p.len && p.ptr[p.pos] == '-' {
-            p.pos = p.pos + 1
+        if p.pos < p.len {
+            unsafe ch := p.ptr[p.pos]
+            if ch == '-' {
+                p.pos = p.pos + 1
+            }
         }
         if p.pos >= p.len {
             p.fail("invalid number")
             return nullVal()
         }
-        if p.ptr[p.pos] == '0' {
+        unsafe d0 := p.ptr[p.pos]
+        if d0 == '0' {
             p.pos = p.pos + 1
-            if p.pos < p.len && bytes.isDigit(p.ptr[p.pos]) {
-                p.fail("leading zero in JSON number")
-                return nullVal()
+            if p.pos < p.len {
+                unsafe d1 := p.ptr[p.pos]
+                if bytes.isDigit(d1) {
+                    p.fail("leading zero in JSON number")
+                    return nullVal()
+                }
             }
-        } else if bytes.isDigit(p.ptr[p.pos]) {
-            while p.pos < p.len && bytes.isDigit(p.ptr[p.pos]) {
+        } else if bytes.isDigit(d0) {
+            while p.pos < p.len {
+                unsafe ch := p.ptr[p.pos]
+                if !bytes.isDigit(ch) { break }
                 p.pos = p.pos + 1
             }
         } else {
@@ -632,29 +657,52 @@ impl JsonParser {
         }
 
         let isFloat: bool = false
-        if p.pos < p.len && p.ptr[p.pos] == '.' {
-            isFloat = true
-            p.pos = p.pos + 1
-            if p.pos >= p.len || !bytes.isDigit(p.ptr[p.pos]) {
-                p.fail("expected fractional digit after '.'")
-                return nullVal()
-            }
-            while p.pos < p.len && bytes.isDigit(p.ptr[p.pos]) {
+        if p.pos < p.len {
+            unsafe dot := p.ptr[p.pos]
+            if dot == '.' {
+                isFloat = true
                 p.pos = p.pos + 1
+                if p.pos >= p.len {
+                    p.fail("expected fractional digit after '.'")
+                    return nullVal()
+                }
+                unsafe fd := p.ptr[p.pos]
+                if !bytes.isDigit(fd) {
+                    p.fail("expected fractional digit after '.'")
+                    return nullVal()
+                }
+                while p.pos < p.len {
+                    unsafe ch := p.ptr[p.pos]
+                    if !bytes.isDigit(ch) { break }
+                    p.pos = p.pos + 1
+                }
             }
         }
-        if p.pos < p.len && (p.ptr[p.pos] == 'e' || p.ptr[p.pos] == 'E') {
-            isFloat = true
-            p.pos = p.pos + 1
-            if p.pos < p.len && (p.ptr[p.pos] == '+' || p.ptr[p.pos] == '-') {
+        if p.pos < p.len {
+            unsafe ech := p.ptr[p.pos]
+            if ech == 'e' || ech == 'E' {
+                isFloat = true
                 p.pos = p.pos + 1
-            }
-            if p.pos >= p.len || !bytes.isDigit(p.ptr[p.pos]) {
-                p.fail("expected exponent digit")
-                return nullVal()
-            }
-            while p.pos < p.len && bytes.isDigit(p.ptr[p.pos]) {
-                p.pos = p.pos + 1
+                if p.pos < p.len {
+                    unsafe sch := p.ptr[p.pos]
+                    if sch == '+' || sch == '-' {
+                        p.pos = p.pos + 1
+                    }
+                }
+                if p.pos >= p.len {
+                    p.fail("expected exponent digit")
+                    return nullVal()
+                }
+                unsafe ed := p.ptr[p.pos]
+                if !bytes.isDigit(ed) {
+                    p.fail("expected exponent digit")
+                    return nullVal()
+                }
+                while p.pos < p.len {
+                    unsafe ch := p.ptr[p.pos]
+                    if !bytes.isDigit(ch) { break }
+                    p.pos = p.pos + 1
+                }
             }
         }
 
@@ -673,11 +721,13 @@ impl JsonParser {
         if p.pos + llen > p.len {
             return false
         }
-        lp := __str_to_ptr(lit)
+        unsafe lp := __str_to_ptr(lit)
         let i: usize = 0
         while i < llen {
-            if p.ptr[p.pos + i] != lp[i] {
-                return false
+            unsafe {
+                if p.ptr[p.pos + i] != lp[i] {
+                    return false
+                }
             }
             i = i + 1
         }
@@ -699,7 +749,7 @@ impl JsonParser {
             return nullVal()
         }
 
-        ch := p.ptr[p.pos]
+        unsafe ch := p.ptr[p.pos]
         if ch == 'n' {
             if p.parseLiteral("null") {
                 return nullVal()
@@ -735,9 +785,12 @@ impl JsonParser {
             p.pos = p.pos + 1
             let av: JsonValue = arrayVal()
             p.skipWS()
-            if p.pos < p.len && p.ptr[p.pos] == ']' {
-                p.pos = p.pos + 1
-                return av
+            if p.pos < p.len {
+                unsafe closeBr := p.ptr[p.pos]
+                if closeBr == ']' {
+                    p.pos = p.pos + 1
+                    return av
+                }
             }
             while true {
                 elem := p.parseValue(depth + 1)
@@ -750,7 +803,7 @@ impl JsonParser {
                     p.fail("unterminated JSON array")
                     return nullVal()
                 }
-                sep := p.ptr[p.pos]
+                unsafe sep := p.ptr[p.pos]
                 if sep == ',' {
                     p.pos = p.pos + 1
                 } else if sep == ']' {
@@ -767,13 +820,21 @@ impl JsonParser {
             p.pos = p.pos + 1
             let ov: JsonValue = objectVal()
             p.skipWS()
-            if p.pos < p.len && p.ptr[p.pos] == '}' {
-                p.pos = p.pos + 1
-                return ov
+            if p.pos < p.len {
+                unsafe closeCurly := p.ptr[p.pos]
+                if closeCurly == '}' {
+                    p.pos = p.pos + 1
+                    return ov
+                }
             }
             while true {
                 p.skipWS()
-                if p.pos >= p.len || p.ptr[p.pos] != '"' {
+                if p.pos >= p.len {
+                    p.fail("expected string key in JSON object")
+                    return nullVal()
+                }
+                unsafe kq := p.ptr[p.pos]
+                if kq != '"' {
                     p.fail("expected string key in JSON object")
                     return nullVal()
                 }
@@ -782,7 +843,12 @@ impl JsonParser {
                     return nullVal()
                 }
                 p.skipWS()
-                if p.pos >= p.len || p.ptr[p.pos] != ':' {
+                if p.pos >= p.len {
+                    p.fail("expected ':' after JSON object key")
+                    return nullVal()
+                }
+                unsafe colon := p.ptr[p.pos]
+                if colon != ':' {
                     p.fail("expected ':' after JSON object key")
                     return nullVal()
                 }
@@ -797,7 +863,7 @@ impl JsonParser {
                     p.fail("unterminated JSON object")
                     return nullVal()
                 }
-                sep := p.ptr[p.pos]
+                unsafe sep := p.ptr[p.pos]
                 if sep == ',' {
                     p.pos = p.pos + 1
                 } else if sep == '}' {
@@ -818,7 +884,7 @@ impl JsonParser {
 
 pub {
     func parse(src:: string) JsonParseResult {
-        srcPtr := __str_to_ptr(src)
+        unsafe srcPtr := __str_to_ptr(src)
         srcLen := bytes.strLen(src)
         let p: JsonParser = JsonParser{
             src: src,

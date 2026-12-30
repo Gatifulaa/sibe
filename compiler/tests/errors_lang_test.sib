@@ -44,9 +44,9 @@ func checkCompileErr(src: string, expectCode: string) {
     an := sema.newAnalyzer(a, "Main")
     sema.analyzeProgram(an, prog)
     assert(an.errors.len() >= 1, "expected compile error")
-    msg := __ptr_to_str(an.errors.get(0))
+    unsafe msg := __ptr_to_str(an.errors.get(0))
     assert(bytes.strContains(msg, expectCode), "wrong diagnostic code")
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test

@@ -36,8 +36,8 @@ func test_ownership_try_suggestions_compile() {
     anNull := sema.newAnalyzer(a, "Main")
     sema.analyzeProgram(anNull, pNull)
     if anNull.errors.len() > 0 {
-        msg := __ptr_to_str(anNull.errors.get(0))
+        unsafe msg := __ptr_to_str(anNull.errors.get(0))
         assert(!bytes.strContains(msg, "return \"\""), "E0301 must not invent empty string default")
     }
-    a.destroy()
+    unsafe a.destroy()
 }

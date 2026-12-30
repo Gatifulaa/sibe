@@ -11,7 +11,7 @@ func assertHasErr(a: *mem.Arena, src: string, name: string, code: string) {
     an := sema.newAnalyzer(a, "Main")
     sema.analyzeProgram(an, prog)
     assert(an.errors.len() >= 1, name)
-    assert(bytes.strContains(__ptr_to_str(an.errors.get(0)), code), name)
+    unsafe assert(bytes.strContains(__ptr_to_str(an.errors.get(0)), code), name)
 }
 
 func assertOk(a: *mem.Arena, src: string, name: string) {
@@ -45,5 +45,5 @@ func test_unsafe_block_scope_and_stmt_form() {
     // Calling unsafe func inside unsafe { ... } is allowed
     assertOk(a, "unsafe func low() i32 { 1 }\nfunc main() {\n    unsafe {\n        _ := low()\n    }\n}\n", "unsafe_block_ok.sib")
 
-    a.destroy()
+    unsafe a.destroy()
 }

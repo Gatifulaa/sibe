@@ -40,7 +40,7 @@ pub {
     }
 
     func makePrimType(a: *mem.Arena, kind: i32, name: string, bits: i32, signed: bool, isSize: bool, untyped: bool) *Type {
-        t := arena_list.arenaAllocZeroed(a, sizeof(Type)) as *Type
+        unsafe t := arena_list.arenaAllocZeroed(a, sizeof(Type)) as *Type
         t.kind = kind
         t.name = arena_list.arenaDupStr(a, name)
         t.bits = bits
@@ -51,7 +51,7 @@ pub {
     }
 
     func makeCompositeType(a: *mem.Arena, kind: i32, name: string, pkg: string, elem: ?*Type, size: i64) *Type {
-        t := arena_list.arenaAllocZeroed(a, sizeof(Type)) as *Type
+        unsafe t := arena_list.arenaAllocZeroed(a, sizeof(Type)) as *Type
         t.kind = kind
         t.name = arena_list.arenaDupStr(a, name)
         t.pkg = arena_list.arenaDupStr(a, pkg)
@@ -104,7 +104,8 @@ pub {
                 let pi: usize = 0
                 while pi < ps.len() {
                     if pi > 0 { b.appendStr(", ") }
-                    b.appendStr(typeString(a, ps.get(pi) as *Type))
+                    unsafe pt := ps.get(pi) as *Type
+                    b.appendStr(typeString(a, pt))
                     pi = pi + 1
                 }
             }
@@ -268,7 +269,9 @@ pub {
                 let lb: *arena_list.ArenaList = pb
                 let i: usize = 0
                 while i < na {
-                    if !typesEqual(la.get(i) as *Type, lb.get(i) as *Type) { return false }
+                    unsafe lat := la.get(i) as *Type
+                    unsafe lbt := lb.get(i) as *Type
+                    if !typesEqual(lat, lbt) { return false }
                     i = i + 1
                 }
             }

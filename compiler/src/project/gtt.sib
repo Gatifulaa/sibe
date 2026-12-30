@@ -45,7 +45,7 @@ pub {
         pub ok: bool,
         pub err: string,
         pub pkg: PackageInfo,
-        pub deps: *arena_list.ArenaList,
+        pub deps: List<*DepSpec>,
         pub dev: BuildProfile,
         pub rel: BuildProfile,
         pub noOpt: BuildProfile,
@@ -65,13 +65,13 @@ pub {
     }
 
     func newDefaultManifest(a: *mem.Arena, kind: string, name: string, desc: string, author: string) *Manifest {
-        m := arena_list.arenaAllocZeroed(a, sizeof(Manifest)) as *Manifest
+        unsafe m := arena_list.arenaAllocZeroed(a, sizeof(Manifest)) as *Manifest
         k := if kind == "lib" : "lib" ? "app"
         ent := if k == "lib" : "src/lib.sib" ? "src/main.sib"
         authors := arena_list.newArenaList(a, 4)
         at := arena_list.arenaTrim(a, author)
         if bytes.strLen(at) > 0 {
-            authors.push(__str_to_ptr(arena_list.arenaDupStr(a, at)))
+            unsafe authors.push(__str_to_ptr(arena_list.arenaDupStr(a, at)))
         }
         m.ok = true
         m.err = ""
@@ -86,7 +86,8 @@ pub {
             license: "MIT",
             homepage: ""
         }
-        m.deps = arena_list.newArenaList(a, 8)
+        let ds: List<*DepSpec> = []
+        m.deps = ds
         m.dev = defaultProfile("dev")
         m.rel = defaultProfile("release")
         m.noOpt = defaultProfile("no-opt")
@@ -141,7 +142,7 @@ pub {
 }
 
 func makeErrManifest(a: *mem.Arena, filename: string, line: i64, msg: string) *Manifest {
-    m := arena_list.arenaAllocZeroed(a, sizeof(Manifest)) as *Manifest
+    unsafe m := arena_list.arenaAllocZeroed(a, sizeof(Manifest)) as *Manifest
     b := arena_list.newArenaBuf(a, 96)
     b.appendStr(filename)
     if line > 0 {
@@ -152,7 +153,8 @@ func makeErrManifest(a: *mem.Arena, filename: string, line: i64, msg: string) *M
     b.appendStr(msg)
     m.ok = false
     m.err = b.toString()
-    m.deps = arena_list.newArenaList(a, 2)
+    let ds: List<*DepSpec> = []
+    m.deps = ds
     m.pkg.authors = arena_list.newArenaList(a, 2)
     m
 }
@@ -233,7 +235,7 @@ func parseAuthorsInto(a: *mem.Arena, list: *arena_list.ArenaList, val: string) {
         }
         seg := arena_list.arenaTrim(a, arena_list.arenaSlice(a, val, pos, end))
         if bytes.strLen(seg) > 0 {
-            list.push(__str_to_ptr(seg))
+            unsafe list.push(__str_to_ptr(seg))
         }
         pos = end + 1
         if end >= n { break }
@@ -337,11 +339,12 @@ pub {
             return makeErrManifest(a, filename, blockLine, blockErr)
         }
 
-        m := arena_list.arenaAllocZeroed(a, sizeof(Manifest)) as *Manifest
+        unsafe m := arena_list.arenaAllocZeroed(a, sizeof(Manifest)) as *Manifest
         m.ok = true
         m.err = ""
         m.pkg.authors = arena_list.newArenaList(a, 4)
-        m.deps = arena_list.newArenaList(a, 8)
+        let ds: List<*DepSpec> = []
+        m.deps = ds
         m.dev = defaultProfile("dev")
         m.rel = defaultProfile("release")
         m.noOpt = defaultProfile("no-opt")
@@ -430,12 +433,12 @@ pub {
                                 return makeErrManifest(a, filename, lineNum, arena_list.arenaConcat(a, "invalid version constraint: ", c.err))
                             }
                         }
-                        dep := arena_list.arenaAllocZeroed(a, sizeof(DepSpec)) as *DepSpec
+                        unsafe dep := arena_list.arenaAllocZeroed(a, sizeof(DepSpec)) as *DepSpec
                         dep.name = arena_list.arenaDupStr(a, key)
                         dep.spec = arena_list.arenaDupStr(a, val)
                         dep.isLocal = loc && !nat
                         dep.isNative = nat
-                        m.deps.push(dep as *u8)
+                        m.deps.push(dep)
                     } else if sec == SEC_RELEASE {
                         pErr := applyProfField(a, &m.rel, key, val)
                         if bytes.strLen(pErr) > 0 { return makeErrManifest(a, filename, lineNum, pErr) }
@@ -489,7 +492,7 @@ pub {
         }
         let i: usize = 0
         while i < m.deps.len() {
-            d := m.deps.get(i) as *DepSpec
+            d := m.deps.get(i)
             if d.name == nt {
                 d.spec = arena_list.arenaDupStr(a, st)
                 d.isLocal = loc && !nat
@@ -498,12 +501,12 @@ pub {
             }
             i = i + 1
         }
-        nd := arena_list.arenaAllocZeroed(a, sizeof(DepSpec)) as *DepSpec
+        unsafe nd := arena_list.arenaAllocZeroed(a, sizeof(DepSpec)) as *DepSpec
         nd.name = arena_list.arenaDupStr(a, nt)
         nd.spec = arena_list.arenaDupStr(a, st)
         nd.isLocal = loc && !nat
         nd.isNative = nat
-        m.deps.push(nd as *u8)
+        m.deps.push(nd)
         ""
     }
 
@@ -536,7 +539,8 @@ pub {
             let ai: usize = 0
             while ai < m.pkg.authors.len() {
                 if ai > 0 { buf.appendStr(", ") }
-                buf.appendStr(__ptr_to_str(m.pkg.authors.get(ai)))
+                unsafe authStr := __ptr_to_str(m.pkg.authors.get(ai))
+                buf.appendStr(authStr)
                 ai = ai + 1
             }
             buf.push('\n')
@@ -554,7 +558,7 @@ pub {
             buf.appendStr("\n@deps\n")
             let di: usize = 0
             while di < m.deps.len() {
-                d := m.deps.get(di) as *DepSpec
+                d := m.deps.get(di)
                 buf.appendStr(d.name)
                 buf.appendStr(": ")
                 buf.appendLine(d.spec)
@@ -577,12 +581,14 @@ func test_gtt_parse_and_format() {
     assertEq(m.pkg.version, "0.2.0")
     assertEq(m.pkg.homepage, "https://sibe.build")
     assertEq(m.pkg.authors.len(), usize(2))
-    assertEq(__ptr_to_str(m.pkg.authors.get(0)), "Aaron")
-    assertEq(__ptr_to_str(m.pkg.authors.get(1)), "Matias")
+    unsafe a0 := __ptr_to_str(m.pkg.authors.get(0))
+    unsafe a1 := __ptr_to_str(m.pkg.authors.get(1))
+    assertEq(a0, "Aaron")
+    assertEq(a1, "Matias")
     assertEq(m.deps.len(), usize(3))
-    d0 := m.deps.get(0) as *DepSpec
-    d1 := m.deps.get(1) as *DepSpec
-    d2 := m.deps.get(2) as *DepSpec
+    d0 := m.deps.get(0)
+    d1 := m.deps.get(1)
+    d2 := m.deps.get(2)
     assertEq(d0.name, "pkg-a")
     assertEq(d0.spec, "^1.2.0")
     assert(!d0.isLocal, "pkg-a should be remote")
@@ -599,7 +605,7 @@ func test_gtt_parse_and_format() {
     assert(m2.ok, "expected formatted manifest to re-parse cleanly")
     assertEq(m2.pkg.name, "demo")
     assertEq(m2.deps.len(), usize(3))
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -608,7 +614,7 @@ func test_gtt_unterminated_block_comment() {
     let a: *mem.Arena = &raw
     m := parseGtt(a, "/* unterminated\n@app\nname: x\n", "bad.gtt")
     assert(!m.ok, "expected parse error on unterminated block comment")
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -624,5 +630,5 @@ func test_gtt_debug_option() {
 
     bad := parseGtt(a, "@app\nname: bad_dbg\n\n@dev\ndebug: maybe\n", "bad.gtt")
     assert(!bad.ok, "expected parse error on invalid debug boolean")
-    a.destroy()
+    unsafe a.destroy()
 }

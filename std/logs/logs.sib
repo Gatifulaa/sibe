@@ -14,18 +14,18 @@ pub {
     }
 
     func debug(msg: string) {
-        __log_write(LEVEL_DEBUG, msg)
+        unsafe __log_write(LEVEL_DEBUG, msg)
     }
 
     func info(msg: string) {
-        __log_write(LEVEL_INFO, msg)
+        unsafe __log_write(LEVEL_INFO, msg)
     }
 
     func warn(msg: string) {
-        __log_write(LEVEL_WARN, msg)
+        unsafe __log_write(LEVEL_WARN, msg)
     }
 
     func error(msg: string) {
-        __log_write(LEVEL_ERROR, msg)
+        unsafe __log_write(LEVEL_ERROR, msg)
     }
 }

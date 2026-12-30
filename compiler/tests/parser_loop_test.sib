@@ -27,14 +27,14 @@ func test_parser_go_style_array_type_no_loop() {
     let foundTry: bool = false
     let i: usize = 0
     while i < prog.errors.len() {
-        pe := prog.errors.get(i) as *ast.ParseError
+        pe := prog.errors.get(i)
         if bytes.strContains(pe.help, "[*i32; 2]") {
             foundTry = true
         }
         i = i + 1
     }
     assert(foundTry, "expected suggestion [*i32; 2] in parse error")
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -48,7 +48,7 @@ func test_parser_malformed_types_never_hang() {
     assertNoHang(a, "func main() { let x: ? = 0 }\n", "bare_opt.sib")
     assertNoHang(a, "func main() { let x: ! = 0 }\n", "bare_bang.sib")
     assertNoHang(a, "func main() { let x: func( = 0 }\n", "unclosed_fn.sib")
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -64,7 +64,7 @@ func test_parser_array_repeat_syntax_no_loop() {
     let foundMsg: bool = false
     let i: usize = 0
     while i < prog.errors.len() {
-        pe := prog.errors.get(i) as *ast.ParseError
+        pe := prog.errors.get(i)
         if bytes.strContains(pe.msg, "array repeat syntax") {
             foundMsg = true
         }
@@ -73,5 +73,5 @@ func test_parser_array_repeat_syntax_no_loop() {
     assert(foundMsg, "expected clear error message for [0; 32]")
     assertNoHang(a, "func main() { let b = [0; 32] }\n", "arr_repeat_infer.sib")
     assertNoHang(a, "func main() { ] }\n", "stray_rbracket.sib")
-    a.destroy()
+    unsafe a.destroy()
 }

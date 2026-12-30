@@ -19,7 +19,7 @@ func test_lexer_colon_colon_and_assign_unchanged() {
     let sawConstAssign: i32 = 0
     let i: usize = 0
     while i < res.tokens.len() {
-        tk := res.tokens.get(i) as *lexer.Token
+        unsafe tk := res.tokens.get(i) as *lexer.Token
         if tk.kind == lexer.TOK_COLON { sawColon = sawColon + 1 }
         if tk.kind == lexer.TOK_COLONCOLON { sawColonColon = sawColonColon + 1 }
         if tk.kind == lexer.TOK_ASSIGN { sawAssign = sawAssign + 1 }
@@ -30,7 +30,7 @@ func test_lexer_colon_colon_and_assign_unchanged() {
     assertEq(sawColonColon, 1)
     assertEq(sawAssign, 1)
     assertEq(sawConstAssign, 1)
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -42,13 +42,13 @@ func test_parser_param_ownership_markers() {
     assertEq(prog.errors.len(), usize(0))
     assertEq(prog.funcs.len(), usize(1))
 
-    fn := prog.funcs.get(0) as *ast.FuncDecl
+    fn := prog.funcs.get(0)
     assertEq(fn.params.len(), usize(3))
-    p0 := fn.params.get(0) as *ast.ParamDecl
-    p1 := fn.params.get(1) as *ast.ParamDecl
-    p2 := fn.params.get(2) as *ast.ParamDecl
+    p0 := fn.params.get(0)
+    p1 := fn.params.get(1)
+    p2 := fn.params.get(2)
     assert(!p0.isOwned, "a: i32 should borrow")
     assert(!p1.isOwned, "b: *i32 should borrow mutably")
     assert(p2.isOwned, "c:: i32 should take ownership")
-    a.destroy()
+    unsafe a.destroy()
 }

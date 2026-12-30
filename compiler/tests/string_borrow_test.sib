@@ -20,23 +20,23 @@ func checkSource(a: *mem.Arena, src: string, name: string) *sema.Analyzer {
 func assertOk(a: *mem.Arena, src: string, name: string) {
     an := checkSource(a, src, name)
     if an.errors.len() != 0 {
-        panic("expected 0 errors in {}, got: {}", name, __ptr_to_str(an.errors.get(0)))
+        unsafe err0 := __ptr_to_str(an.errors.get(0))
+        panic("expected 0 errors in {}, got: {}", name, err0)
     }
 }
 
 func stripAnsi(s: string) string {
     let n: usize = bytes.strLen(s)
-    let p: *u8 = __str_to_ptr(s)
     let out: bytes.Bytes = bytes.withCap(n + 4)
     let i: usize = 0
     while i < n {
-        if p[i] == 27 && i + 1 < n && p[i + 1] == '[' {
+        if s.byteAt(i) == 27 && i + 1 < n && s.byteAt(i + 1) == '[' {
             i = i + 2
-            while i < n && p[i] != 'm' { i = i + 1 }
+            while i < n && s.byteAt(i) != 'm' { i = i + 1 }
             if i < n { i = i + 1 }
             continue
         }
-        out.push(p[i])
+        out.push(s.byteAt(i))
         i = i + 1
     }
     out.toString()
@@ -45,15 +45,14 @@ func stripAnsi(s: string) string {
 func extractErrLineAndTry(rawMsg: string, outLine: *usize, outTry: *string) bool {
     diagMsg := stripAnsi(rawMsg)
     let n: usize = bytes.strLen(diagMsg)
-    let p: *u8 = __str_to_ptr(diagMsg)
     // Find "  > <file>:<line>:<col>"
     let lineNo: usize = 0
     let i: usize = 0
     while i + 3 < n {
-        if p[i] == ' ' && p[i + 1] == '>' && p[i + 2] == ' ' {
+        if diagMsg.byteAt(i) == ' ' && diagMsg.byteAt(i + 1) == '>' && diagMsg.byteAt(i + 2) == ' ' {
             let j: usize = i + 3
             let endL: usize = j
-            while endL < n && p[endL] != '\n' && p[endL] != '\r' {
+            while endL < n && diagMsg.byteAt(endL) != '\n' && diagMsg.byteAt(endL) != '\r' {
                 endL = endL + 1
             }
             // Scan backwards for ":<line>:<col>"
@@ -62,7 +61,7 @@ func extractErrLineAndTry(rawMsg: string, outLine: *usize, outTry: *string) bool
             let k: usize = endL
             while k > j {
                 k = k - 1
-                if p[k] == ':' {
+                if diagMsg.byteAt(k) == ':' {
                     if lastColon < 0 { lastColon = isize(k) }
                     else {
                         prevColon = isize(k)
@@ -74,7 +73,7 @@ func extractErrLineAndTry(rawMsg: string, outLine: *usize, outTry: *string) bool
                 let d: usize = usize(prevColon) + 1
                 let val: usize = 0
                 while d < usize(lastColon) {
-                    let ch: u8 = p[d]
+                    let ch: u8 = diagMsg.byteAt(d)
                     if ch >= '0' && ch <= '9' {
                         val = val * 10 + usize(ch - '0')
                     }
@@ -93,7 +92,7 @@ func extractErrLineAndTry(rawMsg: string, outLine: *usize, outTry: *string) bool
     }
     let ts: usize = usize(tryIdx) + 7
     let te: usize = ts
-    while te < n && p[te] != '\n' && p[te] != '\r' {
+    while te < n && diagMsg.byteAt(te) != '\n' && diagMsg.byteAt(te) != '\r' {
         te = te + 1
     }
     *outLine = lineNo
@@ -104,12 +103,11 @@ func extractErrLineAndTry(rawMsg: string, outLine: *usize, outTry: *string) bool
 func replaceLine(src: string, targetLine: usize, repl: string) string {
     let out: bytes.Bytes = bytes.withCap(bytes.strLen(src) + bytes.strLen(repl) + 8)
     let n: usize = bytes.strLen(src)
-    let p: *u8 = __str_to_ptr(src)
     let curLine: usize = 1
     let pos: usize = 0
     while pos < n {
         let le: usize = pos
-        while le < n && p[le] != '\n' {
+        while le < n && src.byteAt(le) != '\n' {
             le = le + 1
         }
         if curLine == targetLine {
@@ -134,7 +132,7 @@ func assertErrAndVerifyTry(a: *mem.Arena, src: string, name: string, code: strin
     if an.errors.len() == 0 {
         panic("expected {} in {}, got 0 errors", code, name)
     }
-    msg := __ptr_to_str(an.errors.get(0))
+    unsafe msg := __ptr_to_str(an.errors.get(0))
     if !bytes.strContains(msg, code) {
         panic("expected {} in {}, got: {}", code, name, msg)
     }
@@ -148,7 +146,8 @@ func assertErrAndVerifyTry(a: *mem.Arena, src: string, name: string, code: strin
         patched := replaceLine(src, errLine, tryCode)
         anPatched := checkSource(a, patched, bytes.strConcat("patched_", name))
         if anPatched.errors.len() != 0 {
-            panic("try: suggestion failed to compile for {} ({}):\nTRY: {}\nPATCHED:\n{}\nERR: {}", name, code, tryCode, patched, __ptr_to_str(anPatched.errors.get(0)))
+            unsafe pErr := __ptr_to_str(anPatched.errors.get(0))
+            panic("try: suggestion failed to compile for {} ({}):\nTRY: {}\nPATCHED:\n{}\nERR: {}", name, code, tryCode, patched, pErr)
         }
     }
 }
@@ -179,7 +178,7 @@ func test_string_borrow_valid_cases() {
     vOpt := jp.value.getStr("k")
     assert(vOpt != null && vOpt == "v", "json getStr ok")
 
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -221,7 +220,7 @@ func test_string_borrow_e0624_and_try_compile() {
     // s:: string owned parameter
     assertErrAndVerifyTry(a, "func take(s:: string) {}\nfunc f(b: string) {\n    take(b)\n}\n", "e0624_owned_param.sib", "E0624", true)
 
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -248,7 +247,7 @@ func test_string_borrow_e0620_e0602_e0622_e0605() {
     assertErrAndVerifyTry(a, "func main() {\n    let a: string = format(\"hi\")\n    b := a\n    a = format(\"bye\")\n    println(b)\n}\n", "e0622_mutate_borrowed.sib", "E0622", false)
 
     // E0622: mutate container while __ptr_len_to_str view is active
-    assertErrAndVerifyTry(a, "struct Buf { pub p: *u8, pub n: usize }\nimpl Buf {\n    func dataPtr(self: *Buf) *u8 { self.p }\n    func len(self: *Buf) usize { self.n }\n    func push(self: *Buf, v: u8) {}\n}\nfunc main() {\n    b := Buf { p: null as *u8, n: 0 }\n    v := __ptr_len_to_str(b.dataPtr(), b.len())\n    b.push(1)\n    println(v)\n}\n", "e0622_mutate_view.sib", "E0622", false)
+    assertErrAndVerifyTry(a, "struct Buf { pub p: *u8, pub n: usize }\nimpl Buf {\n    func dataPtr(self: *Buf) *u8 { self.p }\n    func len(self: *Buf) usize { self.n }\n    func push(self: *Buf, v: u8) {}\n}\nfunc main() {\n    unsafe b := Buf { p: null as *u8, n: 0 }\n    unsafe v := __ptr_len_to_str(b.dataPtr(), b.len())\n    b.push(1)\n    println(v)\n}\n", "e0622_mutate_view.sib", "E0622", false)
 
     // E0605: return borrow of local
     assertErrAndVerifyTry(a, "func bad() string {\n    local := format(\"hi\")\n    b := local\n    return b\n}\n", "e0605_ret_local.sib", "E0605", true)
@@ -263,12 +262,12 @@ func test_string_borrow_e0620_e0602_e0622_e0605() {
     assertErrAndVerifyTry(a, "func main() {\n    let out: string = \"\"\n    if true {\n        inner := format(\"x\")\n        b := inner\n        out = b\n    }\n    println(out)\n}\n", "e0605_inner_borrow.sib", "E0605", true)
 
     // E0605: return __ptr_len_to_str(localBuf.dataPtr(), localBuf.len())
-    assertErrAndVerifyTry(a, "struct Buf { pub p: *u8, pub n: usize }\nimpl Buf {\n    func dataPtr(self: *Buf) *u8 { self.p }\n    func len(self: *Buf) usize { self.n }\n}\nfunc bad() string {\n    localBuf := Buf { p: null as *u8, n: 0 }\n    return __ptr_len_to_str(localBuf.dataPtr(), localBuf.len())\n}\n", "e0605_ret_ptr_len_local.sib", "E0605", true)
+    assertErrAndVerifyTry(a, "struct Buf { pub p: *u8, pub n: usize }\nimpl Buf {\n    func dataPtr(self: *Buf) *u8 { self.p }\n    func len(self: *Buf) usize { self.n }\n}\nfunc bad() string {\n    unsafe localBuf := Buf { p: null as *u8, n: 0 }\n    unsafe return __ptr_len_to_str(localBuf.dataPtr(), localBuf.len())\n}\n", "e0605_ret_ptr_len_local.sib", "E0605", true)
 
     // E0605: return localJson.get(k).asStr()
     assertErrAndVerifyTry(a, "struct Node { pub s: string }\nimpl Node {\n    func get(self: *Node, k: string) ?*Node { self }\n    func asStr(self: *Node) string { self.s }\n}\nfunc bad(k: string) string {\n    localNode := Node { s: format(\"x\") }\n    child := localNode.get(k)\n    if child == null { return \"\" }\n    return child.asStr()\n}\n", "e0605_ret_local_node_str.sib", "E0605", true)
 
-    a.destroy()
+    unsafe a.destroy()
 }
 
 func checkViaDriver(a: *mem.Arena, tag: string, src: string) *driver.GraphResult {
@@ -286,20 +285,39 @@ func checkViaDriver(a: *mem.Arena, tag: string, src: string) *driver.GraphResult
 }
 
 @test
-func test_blocker_arena_string_uaf_compiles_today() {
-    // Registered blocker for automatic `free` and 0.2.0:
-    // Strings allocated from an Arena (`a.dupStr`, `arenaDupStr`, `arenaConcat`,
-    // `ArenaBuf.toString`) are NOT lifetime-bound to the arena yet, so using them
-    // after `a.reset()` or `a.destroy()` still passes `sibe check` today.
-    // Check-only (DO NOT execute the UAF at runtime).
+func test_arena_reset_destroy_require_unsafe() {
+    // All 4 arena string reset/destroy cases must fail with E0625 outside unsafe
+    // and compile cleanly inside unsafe.
     let raw: mem.Arena = mem.createScratchArena()
     let a: *mem.Arena = &raw
 
-    let src: string = "import std/bytes\nimport std/mem\nfunc arenaDupStr(ar: *mem.Arena, s: string) string {\n    r := ar.dupStr(s)\n    if r == null : panic(\"oom\")\n    r\n}\nfunc arenaConcat(ar: *mem.Arena, s1: string, s2: string) string {\n    l1 := bytes.strLen(s1)\n    l2 := bytes.strLen(s2)\n    p := ar.alloc(l1 + l2 + 1)\n    if p == null : panic(\"oom\")\n    let buf: *u8 = p\n    if l1 > 0 { __memcpy(buf, __str_to_ptr(s1), l1) }\n    if l2 > 0 { __memcpy(__ptr_add(buf, l1), __str_to_ptr(s2), l2) }\n    buf[l1 + l2] = '\\0'\n    __ptr_len_to_str(buf, l1 + l2)\n}\nfunc caseDupReset() {\n    let ar: mem.Arena = mem.createScratchArena()\n    let sOpt: ?string = ar.dupStr(\"hello\")\n    if sOpt == null { return }\n    let s: string = sOpt\n    ar.reset()\n    println(s)\n}\nfunc caseDupDestroy() {\n    let ar: mem.Arena = mem.createScratchArena()\n    s1 := arenaDupStr(&ar, \"hello\")\n    ar.destroy()\n    println(s1)\n}\nfunc caseConcatDestroy() {\n    let ar: mem.Arena = mem.createScratchArena()\n    s2 := arenaConcat(&ar, \"a\", \"b\")\n    ar.destroy()\n    println(s2)\n}\nfunc caseArenaBufResetDestroy() {\n    let ar: mem.Arena = mem.createScratchArena()\n    let b: mem.ArenaBuf = mem.newArenaBuf(&ar, 16)\n    b.appendStr(\"buf\")\n    s := b.toString()\n    ar.reset()\n    println(s)\n    ar.destroy()\n    println(s)\n}\nfunc main() {\n    caseDupReset()\n    caseDupDestroy()\n    caseConcatDestroy()\n    caseArenaBufResetDestroy()\n}\n"
-    res := checkViaDriver(a, "arena_uaf_blocker", src)
-    assert(res.ok, bytes.strConcat("expected arena string UAF blocker to compile today, got: ", res.err))
+    helper := "import std/bytes\nimport std/mem\nfunc arenaDupStr(ar: *mem.Arena, s: string) string {\n    r := ar.dupStr(s)\n    if r == null : panic(\"oom\")\n    r\n}\nfunc arenaConcat(ar: *mem.Arena, s1: string, s2: string) string {\n    l1 := bytes.strLen(s1)\n    l2 := bytes.strLen(s2)\n    p := ar.alloc(l1 + l2 + 1)\n    if p == null : panic(\"oom\")\n    let buf: *u8 = p\n    if l1 > 0 { unsafe __memcpy(buf, __str_to_ptr(s1), l1) }\n    if l2 > 0 { unsafe __memcpy(__ptr_add(buf, l1), __str_to_ptr(s2), l2) }\n    unsafe {\n        buf[l1 + l2] = '\\0'\n        return __ptr_len_to_str(buf, l1 + l2)\n    }\n}\n"
 
-    a.destroy()
+    // 1. arenaDupStr + destroy
+    r1Bad := checkViaDriver(a, "arena_dup_destroy_bad", bytes.strConcat(helper, "func main() {\n    let ar: mem.Arena = mem.createScratchArena()\n    s := arenaDupStr(&ar, \"hello\")\n    ar.destroy()\n    println(s)\n}\n"))
+    assert(!r1Bad.ok && bytes.strContains(r1Bad.err, "semantic analysis failed"), "arenaDupStr+destroy must fail without unsafe")
+    r1Ok := checkViaDriver(a, "arena_dup_destroy_ok", bytes.strConcat(helper, "func main() {\n    let ar: mem.Arena = mem.createScratchArena()\n    s := arenaDupStr(&ar, \"hello\")\n    unsafe ar.destroy()\n    println(s)\n}\n"))
+    assert(r1Ok.ok, bytes.strConcat("arenaDupStr+destroy should pass with unsafe: ", r1Ok.err))
+
+    // 2. arenaDupStr + reset
+    r2Bad := checkViaDriver(a, "arena_dup_reset_bad", bytes.strConcat(helper, "func main() {\n    let ar: mem.Arena = mem.createScratchArena()\n    s := arenaDupStr(&ar, \"hello\")\n    ar.reset()\n    println(s)\n}\n"))
+    assert(!r2Bad.ok && bytes.strContains(r2Bad.err, "semantic analysis failed"), "arenaDupStr+reset must fail without unsafe")
+    r2Ok := checkViaDriver(a, "arena_dup_reset_ok", bytes.strConcat(helper, "func main() {\n    let ar: mem.Arena = mem.createScratchArena()\n    s := arenaDupStr(&ar, \"hello\")\n    unsafe ar.reset()\n    println(s)\n}\n"))
+    assert(r2Ok.ok, bytes.strConcat("arenaDupStr+reset should pass with unsafe: ", r2Ok.err))
+
+    // 3. arenaConcat + destroy
+    r3Bad := checkViaDriver(a, "arena_concat_destroy_bad", bytes.strConcat(helper, "func main() {\n    let ar: mem.Arena = mem.createScratchArena()\n    s := arenaConcat(&ar, \"a\", \"b\")\n    ar.destroy()\n    println(s)\n}\n"))
+    assert(!r3Bad.ok && bytes.strContains(r3Bad.err, "semantic analysis failed"), "arenaConcat+destroy must fail without unsafe")
+    r3Ok := checkViaDriver(a, "arena_concat_destroy_ok", bytes.strConcat(helper, "func main() {\n    let ar: mem.Arena = mem.createScratchArena()\n    s := arenaConcat(&ar, \"a\", \"b\")\n    unsafe ar.destroy()\n    println(s)\n}\n"))
+    assert(r3Ok.ok, bytes.strConcat("arenaConcat+destroy should pass with unsafe: ", r3Ok.err))
+
+    // 4. ArenaBuf.toString + reset
+    r4Bad := checkViaDriver(a, "arenabuf_reset_bad", bytes.strConcat(helper, "func main() {\n    let ar: mem.Arena = mem.createScratchArena()\n    let b: mem.ArenaBuf = mem.newArenaBuf(&ar, 16)\n    b.appendStr(\"buf\")\n    s := b.toString()\n    ar.reset()\n    println(s)\n}\n"))
+    assert(!r4Bad.ok && bytes.strContains(r4Bad.err, "semantic analysis failed"), "ArenaBuf.toString+reset must fail without unsafe")
+    r4Ok := checkViaDriver(a, "arenabuf_reset_ok", bytes.strConcat(helper, "func main() {\n    let ar: mem.Arena = mem.createScratchArena()\n    let b: mem.ArenaBuf = mem.newArenaBuf(&ar, 16)\n    b.appendStr(\"buf\")\n    s := b.toString()\n    unsafe ar.reset()\n    println(s)\n}\n"))
+    assert(r4Ok.ok, bytes.strConcat("ArenaBuf.toString+reset should pass with unsafe: ", r4Ok.err))
+
+    unsafe a.destroy()
 }
 
 @test
@@ -336,5 +354,5 @@ func test_borrowed_param_return_edge_cases() {
     assertErrAndVerifyTry(a, "func first(xs: List<string>) string {\n    return xs.get(0)\n}\nfunc leak() string {\n    let xs: List<string> = []\n    xs.push(format(\"a\"))\n    return first(xs)\n}\n", "generic_list_leak_e0605.sib", "E0605", true)
     assertErrAndVerifyTry(a, "func firstMap(m: Map<string>) ?string {\n    return m.get(\"k\")\n}\nfunc leakMap() ?string {\n    let m: Map<string> = []\n    m.set(\"k\", format(\"v\"))\n    return firstMap(m)\n}\n", "generic_map_leak_e0605.sib", "E0605", false)
 
-    a.destroy()
+    unsafe a.destroy()
 }

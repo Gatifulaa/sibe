@@ -210,15 +210,15 @@ func resolveGithubDep(a: *mem.Arena, d: *gtt.DepSpec, roots: *arena_list.ArenaLi
         }
     }
 
-    dr := arena_list.arenaAllocZeroed(a, sizeof(DepRoot)) as *DepRoot
+    unsafe dr := arena_list.arenaAllocZeroed(a, sizeof(DepRoot)) as *DepRoot
     dr.name = arena_list.arenaDupStr(a, repo)
     dr.dir = arena_list.arenaDupStr(a, pkgSrcRoot)
-    roots.push(dr as *u8)
+    unsafe roots.push(dr as *u8)
 
-    drFull := arena_list.arenaAllocZeroed(a, sizeof(DepRoot)) as *DepRoot
+    unsafe drFull := arena_list.arenaAllocZeroed(a, sizeof(DepRoot)) as *DepRoot
     drFull.name = arena_list.arenaDupStr(a, d.name)
     drFull.dir = arena_list.arenaDupStr(a, pkgSrcRoot)
-    roots.push(drFull as *u8)
+    unsafe roots.push(drFull as *u8)
     true
 }
 
@@ -226,17 +226,17 @@ func resolveDepRoots(a: *mem.Arena, m: *gtt.Manifest, projDir: string, errOut: *
     roots := arena_list.newArenaList(a, 8)
     let i: usize = 0
     while i < m.deps.len() {
-        d := m.deps.get(i) as *gtt.DepSpec
+        d := m.deps.get(i)
         if d.isLocal && !d.isNative {
             depDir := resolveFromBase(a, projDir, d.spec)
             if !os.isDir(depDir) {
                 *errOut = arena_list.arenaConcat(a, "local dependency path not found: ", depDir)
                 return roots
             }
-            dr := arena_list.arenaAllocZeroed(a, sizeof(DepRoot)) as *DepRoot
+            unsafe dr := arena_list.arenaAllocZeroed(a, sizeof(DepRoot)) as *DepRoot
             dr.name = arena_list.arenaDupStr(a, d.name)
             dr.dir = arena_list.arenaDupStr(a, depDir)
-            roots.push(dr as *u8)
+            unsafe roots.push(dr as *u8)
         } else if !d.isNative && bytes.strStartsWith(d.name, "github/") {
             if !resolveGithubDep(a, d, roots, errOut) {
                 return roots
@@ -273,7 +273,7 @@ pub {
     }
 
     func resolveTarget(a: *mem.Arena, targetArg: string, cwdArg: string) *ResolvedTarget {
-        res := arena_list.arenaAllocZeroed(a, sizeof(ResolvedTarget)) as *ResolvedTarget
+        unsafe res := arena_list.arenaAllocZeroed(a, sizeof(ResolvedTarget)) as *ResolvedTarget
         res.depRoots = arena_list.newArenaList(a, 4)
 
         let cwd: string = cwdArg

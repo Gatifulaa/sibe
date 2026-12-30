@@ -25,18 +25,24 @@ func extractLineBounds(srcPtr: *u8, slen: usize, targetLine: usize, outStart: *u
             break
         }
         if pos == slen { break }
-        if srcPtr[pos] == '\n' {
+        unsafe ch := srcPtr[pos]
+        if ch == '\n' {
             curLine = curLine + 1
         }
         pos = pos + 1
     }
     if !found { return false }
     let lineEnd: usize = lineStart
-    while lineEnd < slen && srcPtr[lineEnd] != '\n' {
+    while lineEnd < slen {
+        unsafe ch := srcPtr[lineEnd]
+        if ch == '\n' { break }
         lineEnd = lineEnd + 1
     }
-    if lineEnd > lineStart && srcPtr[lineEnd - 1] == '\r' {
-        lineEnd = lineEnd - 1
+    if lineEnd > lineStart {
+        unsafe lastCh := srcPtr[lineEnd - 1]
+        if lastCh == '\r' {
+            lineEnd = lineEnd - 1
+        }
     }
     *outStart = lineStart
     *outEnd = lineEnd
@@ -63,7 +69,7 @@ pub {
     }
 
     func newDiagSpan(a: *mem.Arena, line: usize, col: usize, len: usize, isPrimary: bool, label: string) *DiagSpan {
-        sp := arena_list.arenaAllocZeroed(a, sizeof(DiagSpan)) as *DiagSpan
+        unsafe sp := arena_list.arenaAllocZeroed(a, sizeof(DiagSpan)) as *DiagSpan
         sp.line = if line < 1 : usize(1) ? line
         sp.col = if col < 1 : usize(1) ? col
         sp.len = if len < 1 : usize(1) ? len
@@ -75,13 +81,17 @@ pub {
     func replaceSpanInLine(a: *mem.Arena, source: string, line: usize, col: usize, len: usize, repl: string) string {
         slen := bytes.strLen(source)
         if slen == 0 || line < 1 { return "" }
-        srcPtr := __str_to_ptr(source)
+        unsafe srcPtr := __str_to_ptr(source)
         let ls: usize = 0
         let le: usize = 0
         if !extractLineBounds(srcPtr, slen, line, &ls, &le) { return "" }
         let rawStart: usize = ls
         let trimStart: usize = ls
-        while trimStart < le && (srcPtr[trimStart] == ' ' || srcPtr[trimStart] == '\t') { trimStart = trimStart + 1 }
+        while trimStart < le {
+            unsafe ch := srcPtr[trimStart]
+            if ch != ' ' && ch != '\t' { break }
+            trimStart = trimStart + 1
+        }
         let repStart: usize = rawStart + (if col >= 1 : col - 1 ? 0)
         if repStart < trimStart { repStart = trimStart }
         if repStart > le { repStart = le }
@@ -94,7 +104,7 @@ pub {
         b.toString()
     }
 
-    func formatDiagMultiColor(a: *mem.Arena, level: string, filename: string, code: string, line: usize, col: usize, source: string, msg: string, spans: *arena_list.ArenaList, help: string, useColor: bool) string {
+    func formatDiagMultiColor(a: *mem.Arena, level: string, filename: string, code: string, line: usize, col: usize, source: string, msg: string, spans: List<*DiagSpan>, help: string, useColor: bool) string {
         let lvl: string = if bytes.strLen(level) == 0 : "error" ? level
         let fn: string = if bytes.strLen(filename) == 0 : "<input>" ? filename
         let ln: usize = if line < 1 : usize(1) ? line
@@ -138,30 +148,31 @@ pub {
             sorted := arena_list.newArenaList(a, nSpans)
             let si: usize = 0
             while si < nSpans {
-                sorted.push(spans.get(si))
+                unsafe sorted.push(spans.get(si) as *u8)
                 si = si + 1
             }
             si = 1
             while si < nSpans {
-                cur := sorted.get(si) as *DiagSpan
+                unsafe cur := sorted.get(si) as *DiagSpan
                 let sj: usize = si
                 while sj > 0 {
-                    prev := sorted.get(sj - 1) as *DiagSpan
+                    unsafe prev := sorted.get(sj - 1) as *DiagSpan
                     if prev.line > cur.line || (prev.line == cur.line && prev.col > cur.col) {
-                        sorted.set(sj, prev as *u8)
+                        unsafe sorted.set(sj, prev as *u8)
                         sj = sj - 1
                     } else {
                         break
                     }
                 }
-                sorted.set(sj, cur as *u8)
+                unsafe sorted.set(sj, cur as *u8)
                 si = si + 1
             }
 
             // Determine gutter width from max line number
-            let maxLine: usize = (sorted.get(nSpans - 1) as *DiagSpan).line
+            unsafe lastSorted := sorted.get(nSpans - 1) as *DiagSpan
+            let maxLine: usize = lastSorted.line
             gutterW := countDigits(maxLine)
-            srcPtr := __str_to_ptr(source)
+            unsafe srcPtr := __str_to_ptr(source)
 
             // Opening blank gutter row
             b.push('\n')
@@ -177,7 +188,7 @@ pub {
             let idx: usize = 0
             let prevLine: usize = 0
             while idx < nSpans {
-                first := sorted.get(idx) as *DiagSpan
+                unsafe first := sorted.get(idx) as *DiagSpan
                 curLn := first.line
                 if prevLine > 0 && curLn > prevLine + 1 {
                     b.push('\n')
@@ -187,7 +198,9 @@ pub {
                 }
                 // Group all spans on curLn
                 let groupEnd: usize = idx
-                while groupEnd < nSpans && (sorted.get(groupEnd) as *DiagSpan).line == curLn {
+                while groupEnd < nSpans {
+                    unsafe gsp := sorted.get(groupEnd) as *DiagSpan
+                    if gsp.line != curLn { break }
                     groupEnd = groupEnd + 1
                 }
 
@@ -230,11 +243,11 @@ pub {
                     let lastSp: ?*DiagSpan = null
                     let lastPrimary: bool = false
                     while gi < groupEnd {
-                        sp := sorted.get(gi) as *DiagSpan
+                        unsafe sp := sorted.get(gi) as *DiagSpan
                         let spStart: usize = if sp.col >= 1 : sp.col - 1 ? 0
                         if spStart > rawLen { spStart = rawLen }
                         while byteCursor < spStart && byteCursor < rawLen {
-                            ch := srcPtr[ls + byteCursor]
+                            unsafe ch := srcPtr[ls + byteCursor]
                             if ch == '\t' {
                                 b.push('\t')
                             } else if !isUtf8Cont(ch) {
@@ -248,7 +261,8 @@ pub {
                         b.appendStr(if sp.isPrimary : cLvl ? cBlue)
                         let drew: usize = 0
                         while byteCursor < spEnd && byteCursor < rawLen {
-                            if !isUtf8Cont(srcPtr[ls + byteCursor]) {
+                            unsafe ch := srcPtr[ls + byteCursor]
+                            if !isUtf8Cont(ch) {
                                 b.push(mark)
                                 drew = drew + 1
                             }
@@ -295,7 +309,7 @@ pub {
         b.toString()
     }
 
-    func formatDiagMulti(a: *mem.Arena, level: string, filename: string, code: string, line: usize, col: usize, source: string, msg: string, spans: *arena_list.ArenaList, help: string) string {
+    func formatDiagMulti(a: *mem.Arena, level: string, filename: string, code: string, line: usize, col: usize, source: string, msg: string, spans: List<*DiagSpan>, help: string) string {
         formatDiagMultiColor(a, level, filename, code, line, col, source, msg, spans, help, shouldUseColor())
     }
 
@@ -328,7 +342,7 @@ pub {
 
         slen := bytes.strLen(source)
         if slen > 0 {
-            srcPtr := __str_to_ptr(source)
+            unsafe srcPtr := __str_to_ptr(source)
             // Find the raw line `ln` (1-based)
             let curLine: usize = 1
             let pos: usize = 0
@@ -341,7 +355,8 @@ pub {
                     break
                 }
                 if pos == slen { break }
-                if srcPtr[pos] == '\n' {
+                unsafe ch := srcPtr[pos]
+                if ch == '\n' {
                     curLine = curLine + 1
                 }
                 pos = pos + 1
@@ -349,11 +364,16 @@ pub {
 
             if found {
                 let lineEnd: usize = lineStart
-                while lineEnd < slen && srcPtr[lineEnd] != '\n' {
+                while lineEnd < slen {
+                    unsafe ch := srcPtr[lineEnd]
+                    if ch == '\n' { break }
                     lineEnd = lineEnd + 1
                 }
-                if lineEnd > lineStart && srcPtr[lineEnd - 1] == '\r' {
-                    lineEnd = lineEnd - 1
+                if lineEnd > lineStart {
+                    unsafe lastCh := srcPtr[lineEnd - 1]
+                    if lastCh == '\r' {
+                        lineEnd = lineEnd - 1
+                    }
                 }
                 rawLen := lineEnd - lineStart
 
@@ -380,7 +400,7 @@ pub {
                 let ci: usize = 0
                 limit := cl - 1
                 while ci < limit && ci < rawLen {
-                    ch := srcPtr[lineStart + ci]
+                    unsafe ch := srcPtr[lineStart + ci]
                     if ch == '\t' {
                         b.push('\t')
                     } else {
@@ -390,12 +410,17 @@ pub {
                 }
 
                 let tokLen: usize = 1
-                if limit < rawLen && isIdentChar(srcPtr[lineStart + limit]) {
-                    tokLen = 0
-                    let ti: usize = limit
-                    while ti < rawLen && isIdentChar(srcPtr[lineStart + ti]) {
-                        tokLen = tokLen + 1
-                        ti = ti + 1
+                if limit < rawLen {
+                    unsafe ch0 := srcPtr[lineStart + limit]
+                    if isIdentChar(ch0) {
+                        tokLen = 0
+                        let ti: usize = limit
+                        while ti < rawLen {
+                            unsafe tch := srcPtr[lineStart + ti]
+                            if !isIdentChar(tch) { break }
+                            tokLen = tokLen + 1
+                            ti = ti + 1
+                        }
                     }
                 }
                 if tokLen < 1 { tokLen = 1 }
@@ -483,7 +508,7 @@ pub {
 
         slen := bytes.strLen(source)
         if slen > 0 {
-            srcPtr := __str_to_ptr(source)
+            unsafe srcPtr := __str_to_ptr(source)
             let curLine: usize = 1
             let pos: usize = 0
             let lineStart: usize = 0
@@ -495,7 +520,8 @@ pub {
                     break
                 }
                 if pos == slen { break }
-                if srcPtr[pos] == '\n' {
+                unsafe ch := srcPtr[pos]
+                if ch == '\n' {
                     curLine = curLine + 1
                 }
                 pos = pos + 1
@@ -503,11 +529,16 @@ pub {
 
             if found {
                 let lineEnd: usize = lineStart
-                while lineEnd < slen && srcPtr[lineEnd] != '\n' {
+                while lineEnd < slen {
+                    unsafe ch := srcPtr[lineEnd]
+                    if ch == '\n' { break }
                     lineEnd = lineEnd + 1
                 }
-                if lineEnd > lineStart && srcPtr[lineEnd - 1] == '\r' {
-                    lineEnd = lineEnd - 1
+                if lineEnd > lineStart {
+                    unsafe lastCh := srcPtr[lineEnd - 1]
+                    if lastCh == '\r' {
+                        lineEnd = lineEnd - 1
+                    }
                 }
                 rawLen := lineEnd - lineStart
 
@@ -549,25 +580,32 @@ pub {
                 let ci: usize = 0
                 limit := cl - 1
                 while ci < limit && ci < rawLen {
-                    ch := srcPtr[lineStart + ci]
+                    unsafe ch := srcPtr[lineStart + ci]
                     if ch == '\t' { b.push('\t') } else { b.push(' ') }
                     ci = ci + 1
                 }
 
                 let tokLen: usize = 1
-                if limit < rawLen && isIdentChar(srcPtr[lineStart + limit]) {
-                    tokLen = 0
-                    let ti: usize = limit
-                    while ti < rawLen && isIdentChar(srcPtr[lineStart + ti]) {
-                        tokLen = tokLen + 1
-                        ti = ti + 1
-                    }
-                } else if limit < rawLen && srcPtr[lineStart + limit] != ' ' && srcPtr[lineStart + limit] != '\t' {
-                    tokLen = 0
-                    let ti: usize = limit
-                    while ti < rawLen && srcPtr[lineStart + ti] != ' ' && srcPtr[lineStart + ti] != '\t' && srcPtr[lineStart + ti] != ',' && srcPtr[lineStart + ti] != ';' && srcPtr[lineStart + ti] != '{' && srcPtr[lineStart + ti] != '}' {
-                        tokLen = tokLen + 1
-                        ti = ti + 1
+                if limit < rawLen {
+                    unsafe ch0 := srcPtr[lineStart + limit]
+                    if isIdentChar(ch0) {
+                        tokLen = 0
+                        let ti: usize = limit
+                        while ti < rawLen {
+                            unsafe tch := srcPtr[lineStart + ti]
+                            if !isIdentChar(tch) { break }
+                            tokLen = tokLen + 1
+                            ti = ti + 1
+                        }
+                    } else if ch0 != ' ' && ch0 != '\t' {
+                        tokLen = 0
+                        let ti: usize = limit
+                        while ti < rawLen {
+                            unsafe tch := srcPtr[lineStart + ti]
+                            if tch == ' ' || tch == '\t' || tch == ',' || tch == ';' || tch == '{' || tch == '}' { break }
+                            tokLen = tokLen + 1
+                            ti = ti + 1
+                        }
                     }
                 }
                 if tokLen < 1 { tokLen = 1 }
@@ -615,7 +653,7 @@ pub {
 
         slen := bytes.strLen(source)
         if slen > 0 && ctxLine >= 1 {
-            srcPtr := __str_to_ptr(source)
+            unsafe srcPtr := __str_to_ptr(source)
             let curLine: usize = 1
             let pos: usize = 0
             let lineStart: usize = 0
@@ -627,13 +665,21 @@ pub {
                     break
                 }
                 if pos == slen { break }
-                if srcPtr[pos] == '\n' { curLine = curLine + 1 }
+                unsafe ch := srcPtr[pos]
+                if ch == '\n' { curLine = curLine + 1 }
                 pos = pos + 1
             }
             if found {
                 let lineEnd: usize = lineStart
-                while lineEnd < slen && srcPtr[lineEnd] != '\n' { lineEnd = lineEnd + 1 }
-                if lineEnd > lineStart && srcPtr[lineEnd - 1] == '\r' { lineEnd = lineEnd - 1 }
+                while lineEnd < slen {
+                    unsafe ch := srcPtr[lineEnd]
+                    if ch == '\n' { break }
+                    lineEnd = lineEnd + 1
+                }
+                if lineEnd > lineStart {
+                    unsafe lastCh := srcPtr[lineEnd - 1]
+                    if lastCh == '\r' { lineEnd = lineEnd - 1 }
+                }
                 rawLen := lineEnd - lineStart
                 numBuf := arena_list.newArenaBuf(a, 16)
                 numBuf.appendU64(u64(ctxLine))
@@ -659,16 +705,22 @@ pub {
                 let ci: usize = 0
                 limit := if ctxCol >= 1 : ctxCol - 1 ? 0
                 while ci < limit && ci < rawLen {
-                    if srcPtr[lineStart + ci] == '\t' { b.push('\t') } else { b.push(' ') }
+                    unsafe ch := srcPtr[lineStart + ci]
+                    if ch == '\t' { b.push('\t') } else { b.push(' ') }
                     ci = ci + 1
                 }
                 let tokLen: usize = 1
-                if limit < rawLen && isIdentChar(srcPtr[lineStart + limit]) {
-                    tokLen = 0
-                    let ti: usize = limit
-                    while ti < rawLen && isIdentChar(srcPtr[lineStart + ti]) {
-                        tokLen = tokLen + 1
-                        ti = ti + 1
+                if limit < rawLen {
+                    unsafe ch0 := srcPtr[lineStart + limit]
+                    if isIdentChar(ch0) {
+                        tokLen = 0
+                        let ti: usize = limit
+                        while ti < rawLen {
+                            unsafe tch := srcPtr[lineStart + ti]
+                            if !isIdentChar(tch) { break }
+                            tokLen = tokLen + 1
+                            ti = ti + 1
+                        }
                     }
                 }
                 if tokLen < 1 { tokLen = 1 }

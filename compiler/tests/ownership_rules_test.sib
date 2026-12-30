@@ -11,7 +11,7 @@ func assertHasErr(a: *mem.Arena, src: string, name: string, code: string) {
     an := sema.newAnalyzer(a, "Main")
     sema.analyzeProgram(an, prog)
     assert(an.errors.len() >= 1, name)
-    assert(bytes.strContains(__ptr_to_str(an.errors.get(0)), code), name)
+    unsafe assert(bytes.strContains(__ptr_to_str(an.errors.get(0)), code), name)
 }
 
 func assertOk(a: *mem.Arena, src: string, name: string) {
@@ -36,7 +36,7 @@ func test_e0624_field_list_map_global() {
     // Map set of &x
     assertHasErr(a, "struct M { pub n: i32 }\nimpl M { func set(self: *M, k: string, p: *i32) { } }\nfunc main() {\n    x := 1\n    m := M { n: 0 }\n    m.set(\"k\", &x)\n}\n", "map_set.sib", "E0624")
 
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -50,7 +50,7 @@ func test_e0622_borrowed_slice_and_get_mutations() {
     assertHasErr(a, "struct Slice { pub v: i32 }\nstruct Buf { pub n: i32 }\nimpl Buf {\n    func slice(self: *Buf, s: i32, e: i32) Slice { Slice { v: self.n } }\n}\nfunc main() {\n    data := Buf { n: 1 }\n    part := data.slice(0, 1)\n    data = Buf { n: 2 }\n}\n", "slice_reassign.sib", "E0622")
     assertHasErr(a, "struct Slice { pub v: i32 }\nstruct Buf { pub n: i32 }\nimpl Buf {\n    func slice(self: *Buf, s: i32, e: i32) Slice { Slice { v: self.n } }\n}\nfunc take(b:: Buf) i32 { b.n }\nfunc main() {\n    data := Buf { n: 1 }\n    part := data.slice(0, 1)\n    _ := take(data)\n}\n", "slice_move.sib", "E0602")
 
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -64,7 +64,7 @@ func test_return_borrowed_from_one_and_two_params() {
     // Two parameter borrow return (conservative union) is allowed
     assertOk(a, "func pick(cond: bool, a: *i32, b: *i32) *i32 {\n    if cond { return a }\n    return b\n}\n", "ret_two_params.sib")
 
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -84,5 +84,5 @@ func test_verified_ref_origin_propagation_and_escapes() {
     // 4. return identidade(&x)
     assertHasErr(a, "func id(p: *i32) *i32 { return p }\nfunc bad() *i32 {\n    x := 7\n    return id(&x)\n}\n", "ret_id_call.sib", "E0623")
 
-    a.destroy()
+    unsafe a.destroy()
 }

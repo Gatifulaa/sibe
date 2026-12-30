@@ -150,7 +150,7 @@ pub {
     }
 
     func newScope(a: *mem.Arena, parent: ?*Scope, pkg: string) *Scope {
-        s := arena_list.arenaAllocZeroed(a, sizeof(Scope)) as *Scope
+        unsafe s := arena_list.arenaAllocZeroed(a, sizeof(Scope)) as *Scope
         s.arena = a
         s.parent = parent
         s.symbols = arena_map.newArenaStrMap(a, 32)
@@ -163,7 +163,7 @@ pub {
     }
 
     func newPackageInfo(a: *mem.Arena, name: string) *PackageInfo {
-        p := arena_list.arenaAllocZeroed(a, sizeof(PackageInfo)) as *PackageInfo
+        unsafe p := arena_list.arenaAllocZeroed(a, sizeof(PackageInfo)) as *PackageInfo
         p.name = arena_list.arenaDupStr(a, name)
         p.structs = arena_map.newArenaStrMap(a, 16)
         p.enums = arena_map.newArenaStrMap(a, 16)
@@ -175,7 +175,7 @@ pub {
     }
 
     func newNullEnv(a: *mem.Arena) *NullEnv {
-        e := arena_list.arenaAllocZeroed(a, sizeof(NullEnv)) as *NullEnv
+        unsafe e := arena_list.arenaAllocZeroed(a, sizeof(NullEnv)) as *NullEnv
         e.arena = a
         e.entries = arena_map.newArenaStrMap(a, 32)
         e
@@ -212,7 +212,7 @@ pub {
             k := a.entries.keys.get(i)
             eaOpt := a.entries.get(k)
             if eaOpt != null {
-                ea := eaOpt as *NullEntry
+                unsafe ea := eaOpt as *NullEntry
                 sb := b.get(k)
                 res.set(k, ea.rootSym, joinNullState(ea.state, sb))
             }
@@ -224,7 +224,7 @@ pub {
             if !a.entries.has(k) {
                 ebOpt := b.entries.get(k)
                 if ebOpt != null {
-                    eb := ebOpt as *NullEntry
+                    unsafe eb := ebOpt as *NullEntry
                     res.set(k, eb.rootSym, joinNullState(NULL_MAYBE, eb.state))
                 }
             }
@@ -241,7 +241,7 @@ pub {
     }
 
     func newOwnershipTracker(a: *mem.Arena) *OwnershipTracker {
-        ot := arena_list.arenaAllocZeroed(a, sizeof(OwnershipTracker)) as *OwnershipTracker
+        unsafe ot := arena_list.arenaAllocZeroed(a, sizeof(OwnershipTracker)) as *OwnershipTracker
         ot.arena = a
         ot.scopeDepth = 0
         ot.loopStack = arena_list.newArenaList(a, 8)
@@ -252,7 +252,7 @@ pub {
     }
 
     func joinOwnSnapshots(a: *mem.Arena, s1: *OwnSnapshot, s2: *OwnSnapshot) *OwnSnapshot {
-        res := arena_list.arenaAllocZeroed(a, sizeof(OwnSnapshot)) as *OwnSnapshot
+        unsafe res := arena_list.arenaAllocZeroed(a, sizeof(OwnSnapshot)) as *OwnSnapshot
         res.states = arena_map.newArenaPtrMap(a, s1.states.cap)
         let i: usize = 0
         while i < s1.states.keys.len() {
@@ -260,19 +260,19 @@ pub {
             v1Opt := s1.states.get(kp)
             v2Opt := s2.states.get(kp)
             if v1Opt != null {
-                e1 := v1Opt as *OwnSnapEntry
+                unsafe e1 := v1Opt as *OwnSnapEntry
                 let st: i32 = e1.state
                 if v2Opt != null {
-                    e2 := v2Opt as *OwnSnapEntry
+                    unsafe e2 := v2Opt as *OwnSnapEntry
                     if e2.state == OWN_FREED { st = OWN_FREED }
                     else if e1.state != OWN_FREED && e2.state == OWN_MOVED { st = OWN_MOVED }
                     else if e1.state != e2.state && (e1.state == OWN_UNINIT || e2.state == OWN_UNINIT) { st = OWN_UNINIT }
                     else if e1.state != e2.state && (e1.state == OWN_NULL || e2.state == OWN_NULL) { st = OWN_OWNED }
                 }
-                ne := arena_list.arenaAllocZeroed(a, sizeof(OwnSnapEntry)) as *OwnSnapEntry
+                unsafe ne := arena_list.arenaAllocZeroed(a, sizeof(OwnSnapEntry)) as *OwnSnapEntry
                 ne.sym = e1.sym
                 ne.state = st
-                res.states.set(kp, ne as *u8)
+                unsafe res.states.set(kp, ne as *u8)
             }
             i = i + 1
         }
@@ -286,7 +286,7 @@ pub impl Scope {
             return false
         }
         sym.scopeDepth = s.depth
-        s.symbols.set(name, sym as *u8)
+        unsafe s.symbols.set(name, sym as *u8)
         true
     }
 
@@ -296,7 +296,8 @@ pub impl Scope {
             let cur: *Scope = curOpt
             got := cur.symbols.get(name)
             if got != null {
-                return got as *Symbol
+                unsafe res := got as *Symbol
+                return res
             }
             curOpt = cur.parent
         }
@@ -306,7 +307,8 @@ pub impl Scope {
     func resolveInCurrent(s: *Scope, name: string) ?*Symbol {
         got := s.symbols.get(name)
         if got != null {
-            return got as *Symbol
+            unsafe res := got as *Symbol
+            return res
         }
         null
     }
@@ -326,11 +328,11 @@ pub impl NullEnv {
             k := e.entries.keys.get(i)
             vOpt := e.entries.get(k)
             if vOpt != null {
-                old := vOpt as *NullEntry
-                cp := arena_list.arenaAllocZeroed(e.arena, sizeof(NullEntry)) as *NullEntry
+                unsafe old := vOpt as *NullEntry
+                unsafe cp := arena_list.arenaAllocZeroed(e.arena, sizeof(NullEntry)) as *NullEntry
                 cp.state = old.state
                 cp.rootSym = old.rootSym
-                c.entries.set(k, cp as *u8)
+                unsafe c.entries.set(k, cp as *u8)
             }
             i = i + 1
         }
@@ -340,7 +342,7 @@ pub impl NullEnv {
     func get(e: *NullEnv, key: string) i32 {
         vOpt := e.entries.get(key)
         if vOpt != null {
-            ent := vOpt as *NullEntry
+            unsafe ent := vOpt as *NullEntry
             return ent.state
         }
         NULL_MAYBE
@@ -348,10 +350,10 @@ pub impl NullEnv {
 
     func set(e: *NullEnv, key: string, root: ?*Symbol, state: i32) {
         if bytes.strLen(key) == 0 { return }
-        ent := arena_list.arenaAllocZeroed(e.arena, sizeof(NullEntry)) as *NullEntry
+        unsafe ent := arena_list.arenaAllocZeroed(e.arena, sizeof(NullEntry)) as *NullEntry
         ent.state = state
         ent.rootSym = root
-        e.entries.set(key, ent as *u8)
+        unsafe e.entries.set(key, ent as *u8)
     }
 
     func invalidateSymbol(e: *NullEnv, sym: *Symbol) {
@@ -360,7 +362,7 @@ pub impl NullEnv {
             k := e.entries.keys.get(i)
             vOpt := e.entries.get(k)
             if vOpt != null {
-                ent := vOpt as *NullEntry
+                unsafe ent := vOpt as *NullEntry
                 if ent.rootSym == sym {
                     ent.state = NULL_MAYBE
                 }
@@ -379,7 +381,7 @@ pub impl NullEnv {
             if k == prefix || bytes.strStartsWith(k, dotPfx) || bytes.strStartsWith(k, brkPfx) {
                 vOpt := e.entries.get(k)
                 if vOpt != null {
-                    ent := vOpt as *NullEntry
+                    unsafe ent := vOpt as *NullEntry
                     ent.state = NULL_MAYBE
                 }
             }
@@ -389,13 +391,13 @@ pub impl NullEnv {
 }
 
 func pushOwnErr(ot: *OwnershipTracker, line: usize, col: usize, code: string, msg: string, help: string) {
-    d := arena_list.arenaAllocZeroed(ot.arena, sizeof(OwnDiag)) as *OwnDiag
+    unsafe d := arena_list.arenaAllocZeroed(ot.arena, sizeof(OwnDiag)) as *OwnDiag
     d.line = line
     d.col = col
     d.code = arena_list.arenaDupStr(ot.arena, code)
     d.msg = arena_list.arenaDupStr(ot.arena, msg)
     d.help = arena_list.arenaDupStr(ot.arena, help)
-    ot.errs.push(d as *u8)
+    unsafe ot.errs.push(d as *u8)
 }
 
 pub impl OwnershipTracker {
@@ -407,9 +409,9 @@ pub impl OwnershipTracker {
         keep := arena_list.newArenaList(ot.arena, 16)
         let i: usize = 0
         while i < ot.borrows.len() {
-            b := ot.borrows.get(i) as *BorrowRecord
+            unsafe b := ot.borrows.get(i) as *BorrowRecord
             if b.borrowScope < ot.scopeDepth {
-                keep.push(b as *u8)
+                unsafe keep.push(b as *u8)
             }
             i = i + 1
         }
@@ -420,9 +422,9 @@ pub impl OwnershipTracker {
     }
 
     func enterLoop(ot: *OwnershipTracker) {
-        depthPtr := arena_list.arenaAllocZeroed(ot.arena, sizeof(i32)) as *i32
+        unsafe depthPtr := arena_list.arenaAllocZeroed(ot.arena, sizeof(i32)) as *i32
         *depthPtr = ot.scopeDepth
-        ot.loopStack.push(depthPtr as *u8)
+        unsafe ot.loopStack.push(depthPtr as *u8)
     }
 
     func exitLoop(ot: *OwnershipTracker) {
@@ -432,7 +434,7 @@ pub impl OwnershipTracker {
     }
 
     func declare(ot: *OwnershipTracker, sym: *Symbol, ty: *types.Type, initialized: bool, isNull: bool, alias: ?*Symbol) {
-        vo := arena_list.arenaAllocZeroed(ot.arena, sizeof(VarOwnership)) as *VarOwnership
+        unsafe vo := arena_list.arenaAllocZeroed(ot.arena, sizeof(VarOwnership)) as *VarOwnership
         vo.sym = sym
         vo.ty = ty
         vo.state = if !initialized : OWN_UNINIT ? (if isNull : OWN_NULL ? OWN_OWNED)
@@ -444,9 +446,9 @@ pub impl OwnershipTracker {
         vo.isVerifiedRef = sym.isVerifiedRef
         if alias != null {
             let ap: *Symbol = alias
-            vo.aliases.push(ap as *u8)
+            unsafe vo.aliases.push(ap as *u8)
         }
-        ot.vars.set(sym as *u8, vo as *u8)
+        unsafe ot.vars.set(sym as *u8, vo as *u8)
     }
 
     func isBorrowedSource(ot: *OwnershipTracker, src: *Symbol) bool {
@@ -455,11 +457,12 @@ pub impl OwnershipTracker {
             k := ot.vars.keys.get(i)
             vOpt := ot.vars.get(k)
             if vOpt != null {
-                vo := vOpt as *VarOwnership
+                unsafe vo := vOpt as *VarOwnership
                 if vo.scopeDepth <= ot.scopeDepth && vo.state == OWN_OWNED && vo.borrowedFrom != null {
                     let bi: usize = 0
                     while bi < vo.borrowedFrom.len() {
-                        if vo.borrowedFrom.get(bi) as *Symbol == src {
+                        unsafe bs := vo.borrowedFrom.get(bi) as *Symbol
+                        if bs == src {
                             return true
                         }
                         bi = bi + 1
@@ -474,7 +477,7 @@ pub impl OwnershipTracker {
     func hasActiveBorrows(ot: *OwnershipTracker, sym: *Symbol) bool {
         let i: usize = 0
         while i < ot.borrows.len() {
-            b := ot.borrows.get(i) as *BorrowRecord
+            unsafe b := ot.borrows.get(i) as *BorrowRecord
             if b.target == sym {
                 return true
             }
@@ -484,9 +487,9 @@ pub impl OwnershipTracker {
     }
 
     func checkUse(ot: *OwnershipTracker, sym: *Symbol, line: usize, col: usize, moveIfNonCopy: bool) {
-        vOpt := ot.vars.get(sym as *u8)
+        unsafe vOpt := ot.vars.get(sym as *u8)
         if vOpt == null { return }
-        vo := vOpt as *VarOwnership
+        unsafe vo := vOpt as *VarOwnership
         if vo.state == OWN_MOVED {
             if bytes.strLen(vo.moveFunc) > 0 {
                 msg := arena_list.arenaConcat(ot.arena, "cannot use '", arena_list.arenaConcat(ot.arena, sym.name, arena_list.arenaConcat(ot.arena, "' after passing it to '", arena_list.arenaConcat(ot.arena, vo.moveFunc, "'"))))
@@ -511,7 +514,7 @@ pub impl OwnershipTracker {
                 return
             }
             if ot.loopStack.len() > 0 {
-                lp := ot.loopStack.get(ot.loopStack.len() - 1) as *i32
+                unsafe lp := ot.loopStack.get(ot.loopStack.len() - 1) as *i32
                 if vo.scopeDepth < *lp {
                     pushOwnErr(ot, line, col, "E0602", arena_list.arenaConcat(ot.arena, "cannot move variable declared outside loop: ", sym.name), "borrow with '&' or move after loop")
                     return
@@ -522,9 +525,9 @@ pub impl OwnershipTracker {
     }
 
     func checkBorrow(ot: *OwnershipTracker, sym: *Symbol, isMut: bool, line: usize, col: usize) {
-        vOpt := ot.vars.get(sym as *u8)
+        unsafe vOpt := ot.vars.get(sym as *u8)
         if vOpt == null { return }
-        vo := vOpt as *VarOwnership
+        unsafe vo := vOpt as *VarOwnership
         if vo.state == OWN_MOVED {
             pushOwnErr(ot, line, col, "E0602", arena_list.arenaConcat(ot.arena, "borrow of moved value ", sym.name), "cannot borrow moved value")
             return
@@ -539,7 +542,7 @@ pub impl OwnershipTracker {
         }
         let i: usize = 0
         while i < ot.borrows.len() {
-            b := ot.borrows.get(i) as *BorrowRecord
+            unsafe b := ot.borrows.get(i) as *BorrowRecord
             if b.target == sym {
                 if isMut {
                     pushOwnErr(ot, line, col, "E0604", arena_list.arenaConcat(ot.arena, "cannot borrow as mutable while already borrowed: ", sym.name), "end the earlier borrow before taking a mutable reference")
@@ -552,14 +555,14 @@ pub impl OwnershipTracker {
             }
             i = i + 1
         }
-        rec := arena_list.arenaAllocZeroed(ot.arena, sizeof(BorrowRecord)) as *BorrowRecord
+        unsafe rec := arena_list.arenaAllocZeroed(ot.arena, sizeof(BorrowRecord)) as *BorrowRecord
         rec.target = sym
         rec.targetScope = vo.scopeDepth
         rec.borrowScope = ot.scopeDepth
         rec.isMut = isMut
         rec.line = line
         rec.col = col
-        ot.borrows.push(rec as *u8)
+        unsafe ot.borrows.push(rec as *u8)
     }
 
     func checkAssign(ot: *OwnershipTracker, sym: *Symbol, line: usize, col: usize, isNull: bool, alias: ?*Symbol) {
@@ -567,58 +570,60 @@ pub impl OwnershipTracker {
             pushOwnErr(ot, line, col, "E0604", arena_list.arenaConcat(ot.arena, "cannot assign while borrowed: ", sym.name), "ensure active borrows expire before mutating")
             return
         }
-        vOpt := ot.vars.get(sym as *u8)
+        unsafe vOpt := ot.vars.get(sym as *u8)
         if vOpt != null {
-            vo := vOpt as *VarOwnership
+            unsafe vo := vOpt as *VarOwnership
             vo.state = if isNull : OWN_NULL ? OWN_OWNED
             vo.aliasTarget = alias
             vo.aliases = arena_list.newArenaList(ot.arena, 4)
             vo.borrowedFrom = arena_list.newArenaList(ot.arena, 4)
             if alias != null {
                 let ap: *Symbol = alias
-                vo.aliases.push(ap as *u8)
+                unsafe vo.aliases.push(ap as *u8)
             }
         }
     }
 
     func setBorrowedStr(ot: *OwnershipTracker, sym: *Symbol, isBorrowed: bool, isParam: bool) {
-        vOpt := ot.vars.get(sym as *u8)
+        unsafe vOpt := ot.vars.get(sym as *u8)
         if vOpt == null { return }
-        vo := vOpt as *VarOwnership
+        unsafe vo := vOpt as *VarOwnership
         vo.isBorrowedStr = isBorrowed
         vo.isBorrowedStrParam = isParam
     }
 
     func isBorrowedStrVar(ot: *OwnershipTracker, sym: *Symbol) bool {
-        vOpt := ot.vars.get(sym as *u8)
+        unsafe vOpt := ot.vars.get(sym as *u8)
         if vOpt == null { return false }
-        (vOpt as *VarOwnership).isBorrowedStr
+        unsafe vo := vOpt as *VarOwnership
+        vo.isBorrowedStr
     }
 
     func isBorrowedStrParamOnly(ot: *OwnershipTracker, sym: *Symbol) bool {
-        vOpt := ot.vars.get(sym as *u8)
+        unsafe vOpt := ot.vars.get(sym as *u8)
         if vOpt == null { return false }
-        let vo: *VarOwnership = vOpt as *VarOwnership
+        unsafe let vo: *VarOwnership = vOpt as *VarOwnership
         vo.isBorrowedStr && vo.isBorrowedStrParam
     }
 
     func clearBorrowedFrom(ot: *OwnershipTracker, sym: *Symbol) {
-        vOpt := ot.vars.get(sym as *u8)
+        unsafe vOpt := ot.vars.get(sym as *u8)
         if vOpt == null { return }
-        (vOpt as *VarOwnership).borrowedFrom = arena_list.newArenaList(ot.arena, 4)
+        unsafe vo := vOpt as *VarOwnership
+        vo.borrowedFrom = arena_list.newArenaList(ot.arena, 4)
     }
 
     func markStrMoved(ot: *OwnershipTracker, sym: *Symbol, fnName: string, paramName: string, line: usize, col: usize) {
-        vOpt := ot.vars.get(sym as *u8)
+        unsafe vOpt := ot.vars.get(sym as *u8)
         if vOpt == null { return }
-        vo := vOpt as *VarOwnership
+        unsafe vo := vOpt as *VarOwnership
         if vo.state == OWN_MOVED { return }
         if ot.hasActiveBorrows(sym) {
             pushOwnErr(ot, line, col, "E0602", arena_list.arenaConcat(ot.arena, "cannot move borrowed variable '", arena_list.arenaConcat(ot.arena, sym.name, "'")), "note: end active borrows or pass a copy with '.copy()'")
             return
         }
         if ot.loopStack.len() > 0 {
-            lp := ot.loopStack.get(ot.loopStack.len() - 1) as *i32
+            unsafe lp := ot.loopStack.get(ot.loopStack.len() - 1) as *i32
             if vo.scopeDepth < *lp {
                 pushOwnErr(ot, line, col, "E0602", arena_list.arenaConcat(ot.arena, "cannot move variable '", arena_list.arenaConcat(ot.arena, sym.name, "' declared outside loop")), "note: pass a copy with '.copy()' or move after the loop")
                 return
@@ -631,9 +636,9 @@ pub impl OwnershipTracker {
     }
 
     func markMovedByParam(ot: *OwnershipTracker, sym: *Symbol, fnName: string, paramName: string, line: usize) {
-        vOpt := ot.vars.get(sym as *u8)
+        unsafe vOpt := ot.vars.get(sym as *u8)
         if vOpt == null { return }
-        vo := vOpt as *VarOwnership
+        unsafe vo := vOpt as *VarOwnership
         if vo.ty != null && !types.isCopyType(vo.ty) {
             vo.state = OWN_MOVED
             vo.moveFunc = arena_list.arenaDupStr(ot.arena, fnName)
@@ -643,40 +648,41 @@ pub impl OwnershipTracker {
     }
 
     func addBorrowedFrom(ot: *OwnershipTracker, sym: *Symbol, src: *Symbol) {
-        vOpt := ot.vars.get(sym as *u8)
+        unsafe vOpt := ot.vars.get(sym as *u8)
         if vOpt == null { return }
-        vo := vOpt as *VarOwnership
+        unsafe vo := vOpt as *VarOwnership
         if vo.borrowedFrom == null {
             vo.borrowedFrom = arena_list.newArenaList(ot.arena, 4)
         }
         let i: usize = 0
         while i < vo.borrowedFrom.len() {
-            if vo.borrowedFrom.get(i) as *Symbol == src { return }
+            unsafe bs := vo.borrowedFrom.get(i) as *Symbol
+            if bs == src { return }
             i = i + 1
         }
-        vo.borrowedFrom.push(src as *u8)
+        unsafe vo.borrowedFrom.push(src as *u8)
     }
 
     func setRawPtr(ot: *OwnershipTracker, sym: *Symbol, isRaw: bool) {
         sym.isRawPtr = isRaw
-        vOpt := ot.vars.get(sym as *u8)
+        unsafe vOpt := ot.vars.get(sym as *u8)
         if vOpt == null { return }
-        vo := vOpt as *VarOwnership
+        unsafe vo := vOpt as *VarOwnership
         vo.isRawPtr = isRaw
     }
 
     func setVerifiedRef(ot: *OwnershipTracker, sym: *Symbol, isVer: bool) {
         sym.isVerifiedRef = isVer
-        vOpt := ot.vars.get(sym as *u8)
+        unsafe vOpt := ot.vars.get(sym as *u8)
         if vOpt == null { return }
-        vo := vOpt as *VarOwnership
+        unsafe vo := vOpt as *VarOwnership
         vo.isVerifiedRef = isVer
     }
 
     func setAliases(ot: *OwnershipTracker, sym: *Symbol, list: *arena_list.ArenaList) {
-        vOpt := ot.vars.get(sym as *u8)
+        unsafe vOpt := ot.vars.get(sym as *u8)
         if vOpt == null { return }
-        vo := vOpt as *VarOwnership
+        unsafe vo := vOpt as *VarOwnership
         vo.aliases = arena_list.newArenaList(ot.arena, list.len() + 2)
         seen := arena_map.newArenaPtrMap(ot.arena, 16)
         let i: usize = 0
@@ -689,25 +695,26 @@ pub impl OwnershipTracker {
             i = i + 1
         }
         if vo.aliases.len() > 0 {
-            vo.aliasTarget = vo.aliases.get(0) as *Symbol
+            unsafe al := vo.aliases.get(0) as *Symbol
+            vo.aliasTarget = al
         } else {
             vo.aliasTarget = null
         }
     }
 
     func snapshot(ot: *OwnershipTracker) *OwnSnapshot {
-        s := arena_list.arenaAllocZeroed(ot.arena, sizeof(OwnSnapshot)) as *OwnSnapshot
+        unsafe s := arena_list.arenaAllocZeroed(ot.arena, sizeof(OwnSnapshot)) as *OwnSnapshot
         s.states = arena_map.newArenaPtrMap(ot.arena, ot.vars.cap)
         let i: usize = 0
         while i < ot.vars.keys.len() {
             kp := ot.vars.keys.get(i)
             vOpt := ot.vars.get(kp)
             if vOpt != null {
-                vo := vOpt as *VarOwnership
-                e := arena_list.arenaAllocZeroed(ot.arena, sizeof(OwnSnapEntry)) as *OwnSnapEntry
+                unsafe vo := vOpt as *VarOwnership
+                unsafe e := arena_list.arenaAllocZeroed(ot.arena, sizeof(OwnSnapEntry)) as *OwnSnapEntry
                 e.sym = vo.sym
                 e.state = vo.state
-                s.states.set(kp, e as *u8)
+                unsafe s.states.set(kp, e as *u8)
             }
             i = i + 1
         }
@@ -721,8 +728,8 @@ pub impl OwnershipTracker {
             eOpt := snap.states.get(kp)
             vOpt := ot.vars.get(kp)
             if eOpt != null && vOpt != null {
-                e := eOpt as *OwnSnapEntry
-                vo := vOpt as *VarOwnership
+                unsafe e := eOpt as *OwnSnapEntry
+                unsafe vo := vOpt as *VarOwnership
                 vo.state = e.state
             }
             i = i + 1

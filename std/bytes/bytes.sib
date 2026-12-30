@@ -11,9 +11,11 @@ func maxBytesCap() usize {
 
 func allocChecked(sz: usize, ctx: string) *u8 {
     if sz > maxBytesCap() : panic("{}: allocation size {} exceeds limit", ctx, sz)
-    p := __alloc(sz)
-    if __ptr_to_usize(p) == 0 : panic("{}: out of memory", ctx)
-    p
+    unsafe {
+        p := __alloc(sz)
+        if __ptr_to_usize(p) == 0 : panic("{}: out of memory", ctx)
+        return p
+    }
 }
 
 pub {
@@ -55,7 +57,7 @@ pub {
         if slen >= maxBytesCap() : panic("bytes.fromString: string too large")
         let b: Bytes = withCap(slen + 1)
         if slen > 0 {
-            __memcpy(b.data, __str_to_ptr(s), slen)
+            unsafe __memcpy(b.data, __str_to_ptr(s), slen)
             b.len = slen
         }
         b
@@ -79,7 +81,7 @@ pub impl Bytes {
         }
         newBuf := allocChecked(newCap, "bytes.ensureCap")
         if b.len > 0 {
-            __memcpy(newBuf, b.data, b.len)
+            unsafe __memcpy(newBuf, b.data, b.len)
         }
         b.data = newBuf
         b.cap = newCap
@@ -103,13 +105,13 @@ pub impl Bytes {
 
     func push(b: *Bytes, ch: u8) {
         if b.len < b.cap {
-            b.data[b.len] = ch
+            unsafe b.data[b.len] = ch
             b.len = b.len + 1
             return
         }
         if b.len >= maxBytesCap() : panic("bytes.push: length overflow")
         b.ensureCap(b.len + 1)
-        b.data[b.len] = ch
+        unsafe b.data[b.len] = ch
         b.len = b.len + 1
     }
 
@@ -120,14 +122,16 @@ pub impl Bytes {
         limit := maxBytesCap()
         if n > limit || b.len > limit - n : panic("bytes.appendRaw: length overflow")
         b.ensureCap(b.len + n)
-        dst := __ptr_add(b.data, b.len)
-        __memcpy(dst, src, n)
+        unsafe {
+            dst := __ptr_add(b.data, b.len)
+            __memcpy(dst, src, n)
+        }
         b.len = b.len + n
     }
 
     func appendStr(b: *Bytes, s: string) {
         n := __str_len(s)
-        b.appendRaw(__str_to_ptr(s), n)
+        unsafe b.appendRaw(__str_to_ptr(s), n)
     }
 
     func appendLine(b: *Bytes, s: string) {
@@ -175,7 +179,8 @@ pub impl Bytes {
 
     func at(b: *Bytes, idx: usize) u8 {
         if idx >= b.len : panic("bytes.at: index {} out of bounds (len={})", idx, b.len)
-        b.data[idx]
+        unsafe ch := b.data[idx]
+        ch
     }
 
     func clear(b: *Bytes) {
@@ -186,10 +191,12 @@ pub impl Bytes {
         if b.len >= maxBytesCap() : panic("bytes.toString: length overflow")
         out := allocChecked(b.len + 1, "bytes.toString")
         if b.len > 0 {
-            __memcpy(out, b.data, b.len)
+            unsafe __memcpy(out, b.data, b.len)
         }
-        out[b.len] = '\0'
-        __ptr_len_to_str(out, b.len)
+        unsafe {
+            out[b.len] = '\0'
+            return __ptr_len_to_str(out, b.len)
+        }
     }
 
     func sliceToString(b: *Bytes, start: usize, end: usize) string {
@@ -198,10 +205,12 @@ pub impl Bytes {
         if n >= maxBytesCap() : panic("bytes.sliceToString: length overflow")
         out := allocChecked(n + 1, "bytes.sliceToString")
         if n > 0 {
-            __memcpy(out, __ptr_add(b.data, start), n)
+            unsafe __memcpy(out, __ptr_add(b.data, start), n)
         }
-        out[n] = '\0'
-        __ptr_len_to_str(out, n)
+        unsafe {
+            out[n] = '\0'
+            return __ptr_len_to_str(out, n)
+        }
     }
 
     func equalsStr(b: *Bytes, s: string) bool {
@@ -209,11 +218,13 @@ pub impl Bytes {
         if b.len != slen {
             return false
         }
-        p := __str_to_ptr(s)
+        unsafe p := __str_to_ptr(s)
         let i: usize = 0
         while i < b.len {
-            if b.data[i] != p[i] {
-                return false
+            unsafe {
+                if b.data[i] != p[i] {
+                    return false
+                }
             }
             i = i + 1
         }
@@ -229,7 +240,7 @@ func decodeUtf8Raw(p: *u8, offset: usize, slen: usize) Utf8Step {
     if offset >= slen {
         return Utf8Step{codepoint: 0, byteLen: 0, valid: false}
     }
-    b0 := p[offset]
+    unsafe b0 := p[offset]
     if b0 < 0x80 {
         return Utf8Step{codepoint: u32(b0), byteLen: 1, valid: true}
     }
@@ -237,7 +248,7 @@ func decodeUtf8Raw(p: *u8, offset: usize, slen: usize) Utf8Step {
         if offset + 2 > slen {
             return Utf8Step{codepoint: 0xFFFD, byteLen: 1, valid: false}
         }
-        b1 := p[offset + 1]
+        unsafe b1 := p[offset + 1]
         if !isContByte(b1) {
             return Utf8Step{codepoint: 0xFFFD, byteLen: 1, valid: false}
         }
@@ -251,8 +262,8 @@ func decodeUtf8Raw(p: *u8, offset: usize, slen: usize) Utf8Step {
         if offset + 3 > slen {
             return Utf8Step{codepoint: 0xFFFD, byteLen: 1, valid: false}
         }
-        b1 := p[offset + 1]
-        b2 := p[offset + 2]
+        unsafe b1 := p[offset + 1]
+        unsafe b2 := p[offset + 2]
         if !isContByte(b1) || !isContByte(b2) {
             return Utf8Step{codepoint: 0xFFFD, byteLen: 1, valid: false}
         }
@@ -266,9 +277,9 @@ func decodeUtf8Raw(p: *u8, offset: usize, slen: usize) Utf8Step {
         if offset + 4 > slen {
             return Utf8Step{codepoint: 0xFFFD, byteLen: 1, valid: false}
         }
-        b1 := p[offset + 1]
-        b2 := p[offset + 2]
-        b3 := p[offset + 3]
+        unsafe b1 := p[offset + 1]
+        unsafe b2 := p[offset + 2]
+        unsafe b3 := p[offset + 3]
         if !isContByte(b1) || !isContByte(b2) || !isContByte(b3) {
             return Utf8Step{codepoint: 0xFFFD, byteLen: 1, valid: false}
         }
@@ -323,11 +334,13 @@ pub impl Utf8Iter {
 
 pub {
     func utf8Iter(s: string) Utf8Iter {
-        Utf8Iter{ptr: __str_to_ptr(s), len: __str_len(s), pos: 0}
+        unsafe p := __str_to_ptr(s)
+        Utf8Iter{ptr: p, len: __str_len(s), pos: 0}
     }
 
     func utf8DecodeAt(s: string, offset: usize) Utf8Step {
-        decodeUtf8Raw(__str_to_ptr(s), offset, __str_len(s))
+        unsafe p := __str_to_ptr(s)
+        decodeUtf8Raw(p, offset, __str_len(s))
     }
 
     func utf8Count(s: string) usize {
@@ -428,8 +441,10 @@ pub {
     func strByteAt(s: string, idx: usize) u8 {
         slen := __str_len(s)
         if idx >= slen : panic("bytes.strByteAt: index {} out of bounds (len={})", idx, slen)
-        p := __str_to_ptr(s)
-        p[idx]
+        unsafe {
+            p := __str_to_ptr(s)
+            return p[idx]
+        }
     }
 
     func strByteAtSafe(s: string, idx: usize) ?u8 {
@@ -437,8 +452,10 @@ pub {
         if idx >= slen {
             return null
         }
-        p := __str_to_ptr(s)
-        p[idx]
+        unsafe {
+            p := __str_to_ptr(s)
+            return p[idx]
+        }
     }
 
     func strEq(a: string, b: string) bool {
@@ -452,13 +469,15 @@ pub {
         if la >= limit || lb >= limit || la + lb >= limit : panic("bytes.strConcat: length overflow")
         out := allocChecked(la + lb + 1, "bytes.strConcat")
         if la > 0 {
-            __memcpy(out, __str_to_ptr(a), la)
+            unsafe __memcpy(out, __str_to_ptr(a), la)
         }
         if lb > 0 {
-            __memcpy(__ptr_add(out, la), __str_to_ptr(b), lb)
+            unsafe __memcpy(__ptr_add(out, la), __str_to_ptr(b), lb)
         }
-        out[la + lb] = '\0'
-        __ptr_len_to_str(out, la + lb)
+        unsafe {
+            out[la + lb] = '\0'
+            return __ptr_len_to_str(out, la + lb)
+        }
     }
 
     func strSlice(s: string, start: usize, end: usize) string {
@@ -468,10 +487,12 @@ pub {
         if n >= maxBytesCap() : panic("bytes.strSlice: length overflow")
         out := allocChecked(n + 1, "bytes.strSlice")
         if n > 0 {
-            __memcpy(out, __ptr_add(__str_to_ptr(s), start), n)
+            unsafe __memcpy(out, __ptr_add(__str_to_ptr(s), start), n)
         }
-        out[n] = '\0'
-        __ptr_len_to_str(out, n)
+        unsafe {
+            out[n] = '\0'
+            return __ptr_len_to_str(out, n)
+        }
     }
 
     func strStartsWith(s: string, prefix: string) bool {
@@ -480,12 +501,14 @@ pub {
         if lp > ls {
             return false
         }
-        ps := __str_to_ptr(s)
-        pp := __str_to_ptr(prefix)
+        unsafe ps := __str_to_ptr(s)
+        unsafe pp := __str_to_ptr(prefix)
         let i: usize = 0
         while i < lp {
-            if ps[i] != pp[i] {
-                return false
+            unsafe {
+                if ps[i] != pp[i] {
+                    return false
+                }
             }
             i = i + 1
         }
@@ -498,12 +521,14 @@ pub {
         if lx > ls {
             return false
         }
-        ps := __ptr_add(__str_to_ptr(s), ls - lx)
-        px := __str_to_ptr(suffix)
+        unsafe ps := __ptr_add(__str_to_ptr(s), ls - lx)
+        unsafe px := __str_to_ptr(suffix)
         let i: usize = 0
         while i < lx {
-            if ps[i] != px[i] {
-                return false
+            unsafe {
+                if ps[i] != px[i] {
+                    return false
+                }
             }
             i = i + 1
         }
@@ -512,10 +537,11 @@ pub {
 
     func strIndexOfByte(s: string, target: u8) isize {
         slen := __str_len(s)
-        p := __str_to_ptr(s)
+        unsafe p := __str_to_ptr(s)
         let i: usize = 0
         while i < slen {
-            if p[i] == target {
+            unsafe ch := p[i]
+            if ch == target {
                 return isize(i)
             }
             i = i + 1
@@ -525,10 +551,11 @@ pub {
 
     func strFindLastByte(s: string, target: u8) isize {
         slen := __str_len(s)
-        p := __str_to_ptr(s)
+        unsafe p := __str_to_ptr(s)
         let i: isize = isize(slen) - 1
         while i >= 0 {
-            if p[usize(i)] == target {
+            unsafe ch := p[usize(i)]
+            if ch == target {
                 return i
             }
             i = i - 1
@@ -552,17 +579,19 @@ pub {
         if ln > lh - startPos {
             return -1
         }
-        ph := __str_to_ptr(haystack)
-        pn := __str_to_ptr(needle)
+        unsafe ph := __str_to_ptr(haystack)
+        unsafe pn := __str_to_ptr(needle)
         let i: usize = startPos
         limit := lh - ln
         while i <= limit {
             let j: usize = 0
             let matched: bool = true
             while j < ln {
-                if ph[i + j] != pn[j] {
-                    matched = false
-                    break
+                unsafe {
+                    if ph[i + j] != pn[j] {
+                        matched = false
+                        break
+                    }
                 }
                 j = j + 1
             }
@@ -576,9 +605,11 @@ pub {
 
     func strTrimLeft(s: string) string {
         slen := __str_len(s)
-        p := __str_to_ptr(s)
+        unsafe p := __str_to_ptr(s)
         let start: usize = 0
-        while start < slen && isWhitespace(p[start]) {
+        while start < slen {
+            unsafe ch := p[start]
+            if !isWhitespace(ch) { break }
             start = start + 1
         }
         if start == 0 {
@@ -589,9 +620,11 @@ pub {
 
     func strTrimRight(s: string) string {
         slen := __str_len(s)
-        p := __str_to_ptr(s)
+        unsafe p := __str_to_ptr(s)
         let end: usize = slen
-        while end > 0 && isWhitespace(p[end - 1]) {
+        while end > 0 {
+            unsafe ch := p[end - 1]
+            if !isWhitespace(ch) { break }
             end = end - 1
         }
         if end == slen {
@@ -602,13 +635,17 @@ pub {
 
     func strTrim(s: string) string {
         slen := __str_len(s)
-        p := __str_to_ptr(s)
+        unsafe p := __str_to_ptr(s)
         let start: usize = 0
-        while start < slen && isWhitespace(p[start]) {
+        while start < slen {
+            unsafe ch := p[start]
+            if !isWhitespace(ch) { break }
             start = start + 1
         }
         let end: usize = slen
-        while end > start && isWhitespace(p[end - 1]) {
+        while end > start {
+            unsafe ch := p[end - 1]
+            if !isWhitespace(ch) { break }
             end = end - 1
         }
         if start == 0 && end == slen {
@@ -621,28 +658,32 @@ pub {
         slen := __str_len(s)
         if slen >= maxBytesCap() : panic("bytes.strToLower: length overflow")
         out := allocChecked(slen + 1, "bytes.strToLower")
-        p := __str_to_ptr(s)
+        unsafe p := __str_to_ptr(s)
         let i: usize = 0
         while i < slen {
-            out[i] = asciiToLower(p[i])
+            unsafe out[i] = asciiToLower(p[i])
             i = i + 1
         }
-        out[slen] = '\0'
-        __ptr_len_to_str(out, slen)
+        unsafe {
+            out[slen] = '\0'
+            return __ptr_len_to_str(out, slen)
+        }
     }
 
     func strToUpper(s: string) string {
         slen := __str_len(s)
         if slen >= maxBytesCap() : panic("bytes.strToUpper: length overflow")
         out := allocChecked(slen + 1, "bytes.strToUpper")
-        p := __str_to_ptr(s)
+        unsafe p := __str_to_ptr(s)
         let i: usize = 0
         while i < slen {
-            out[i] = asciiToUpper(p[i])
+            unsafe out[i] = asciiToUpper(p[i])
             i = i + 1
         }
-        out[slen] = '\0'
-        __ptr_len_to_str(out, slen)
+        unsafe {
+            out[slen] = '\0'
+            return __ptr_len_to_str(out, slen)
+        }
     }
 
     func strReplace(s: string, oldSub: string, newSub: string) string {
@@ -719,11 +760,11 @@ pub {
         if slen == 0 {
             return null
         }
-        p := __str_to_ptr(s)
+        unsafe p := __str_to_ptr(s)
         let acc: u64 = 0
         let i: usize = 0
         while i < slen {
-            ch := p[i]
+            unsafe ch := p[i]
             if !isDigit(ch) {
                 return null
             }
@@ -742,10 +783,11 @@ pub {
         if slen == 0 {
             return null
         }
-        p := __str_to_ptr(s)
+        unsafe p := __str_to_ptr(s)
         let neg: bool = false
         let i: usize = 0
-        if p[0] == '-' {
+        unsafe first := p[0]
+        if first == '-' {
             neg = true
             i = 1
             if slen == 1 {
@@ -755,7 +797,7 @@ pub {
         limit := if neg : I64_MIN_MAG ? I64_MAX_MAG
         let acc: u64 = 0
         while i < slen {
-            ch := p[i]
+            unsafe ch := p[i]
             if !isDigit(ch) {
                 return null
             }
@@ -780,13 +822,14 @@ pub {
         if slen == 0 {
             return null
         }
-        p := __str_to_ptr(s)
+        unsafe p := __str_to_ptr(s)
         let i: usize = 0
         let neg: bool = false
-        if p[i] == '-' {
+        unsafe ch0 := p[i]
+        if ch0 == '-' {
             neg = true
             i = i + 1
-        } else if p[i] == '+' {
+        } else if ch0 == '+' {
             i = i + 1
         }
         if i >= slen {
@@ -795,54 +838,73 @@ pub {
 
         let val: f64 = 0.0
         let digits: usize = 0
-        while i < slen && isDigit(p[i]) {
-            val = val * 10.0 + f64(p[i] - '0')
+        while i < slen {
+            unsafe ch := p[i]
+            if !isDigit(ch) { break }
+            val = val * 10.0 + f64(ch - '0')
             digits = digits + 1
             i = i + 1
         }
-        if i < slen && p[i] == '.' {
-            i = i + 1
-            let scale: f64 = 0.1
-            while i < slen && isDigit(p[i]) {
-                val = val + f64(p[i] - '0') * scale
-                scale = scale * 0.1
-                digits = digits + 1
+        if i < slen {
+            unsafe dot := p[i]
+            if dot == '.' {
                 i = i + 1
+                let scale: f64 = 0.1
+                while i < slen {
+                    unsafe ch := p[i]
+                    if !isDigit(ch) { break }
+                    val = val + f64(ch - '0') * scale
+                    scale = scale * 0.1
+                    digits = digits + 1
+                    i = i + 1
+                }
             }
         }
         if digits == 0 {
             return null
         }
-        if i < slen && (p[i] == 'e' || p[i] == 'E') {
-            i = i + 1
-            let expNeg: bool = false
-            if i < slen && p[i] == '-' {
-                expNeg = true
+        if i < slen {
+            unsafe ech := p[i]
+            if ech == 'e' || ech == 'E' {
                 i = i + 1
-            } else if i < slen && p[i] == '+' {
-                i = i + 1
-            }
-            if i >= slen || !isDigit(p[i]) {
-                return null
-            }
-            let expVal: i64 = 0
-            while i < slen && isDigit(p[i]) {
-                if expVal < 10000 {
-                    expVal = expVal * 10 + i64(p[i] - '0')
+                let expNeg: bool = false
+                if i < slen {
+                    unsafe sch := p[i]
+                    if sch == '-' {
+                        expNeg = true
+                        i = i + 1
+                    } else if sch == '+' {
+                        i = i + 1
+                    }
                 }
-                i = i + 1
-            }
-            if expNeg {
-                let k: i64 = 0
-                while k < expVal && val != 0.0 {
-                    val = val / 10.0
-                    k = k + 1
+                if i >= slen {
+                    return null
                 }
-            } else {
-                let k: i64 = 0
-                while k < expVal {
-                    val = val * 10.0
-                    k = k + 1
+                unsafe fdig := p[i]
+                if !isDigit(fdig) {
+                    return null
+                }
+                let expVal: i64 = 0
+                while i < slen {
+                    unsafe ch := p[i]
+                    if !isDigit(ch) { break }
+                    if expVal < 10000 {
+                        expVal = expVal * 10 + i64(ch - '0')
+                    }
+                    i = i + 1
+                }
+                if expNeg {
+                    let k: i64 = 0
+                    while k < expVal && val != 0.0 {
+                        val = val / 10.0
+                        k = k + 1
+                    }
+                } else {
+                    let k: i64 = 0
+                    while k < expVal {
+                        val = val * 10.0
+                        k = k + 1
+                    }
                 }
             }
         }
@@ -858,12 +920,12 @@ pub {
     func offsetToLspPos(text: string, byteOffset: usize) LspPos {
         slen := __str_len(text)
         target := if byteOffset > slen : slen ? byteOffset
-        p := __str_to_ptr(text)
+        unsafe p := __str_to_ptr(text)
         let line: usize = 0
         let col: usize = 0
         let i: usize = 0
         while i < target {
-            b := p[i]
+            unsafe b := p[i]
             if b == '\n' {
                 line = line + 1
                 col = 0
@@ -882,11 +944,12 @@ pub {
 
     func lspPosToOffset(text: string, targetLine: usize, targetChar: usize) usize {
         slen := __str_len(text)
-        p := __str_to_ptr(text)
+        unsafe p := __str_to_ptr(text)
         let line: usize = 0
         let i: usize = 0
         while i < slen && line < targetLine {
-            if p[i] == '\n' {
+            unsafe b := p[i]
+            if b == '\n' {
                 line = line + 1
             }
             i = i + 1
@@ -896,7 +959,7 @@ pub {
         }
         let col: usize = 0
         while i < slen && col < targetChar {
-            b := p[i]
+            unsafe b := p[i]
             if b == '\n' || b == '\r' {
                 break
             }

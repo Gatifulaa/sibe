@@ -17,7 +17,7 @@ func assertHasErr(a: *mem.Arena, src: string, name: string, code: string) {
     an := sema.newAnalyzer(a, "Main")
     sema.analyzeProgram(an, prog)
     assert(an.errors.len() >= 1, name)
-    assert(bytes.strContains(__ptr_to_str(an.errors.get(0)), code), name)
+    unsafe assert(bytes.strContains(__ptr_to_str(an.errors.get(0)), code), name)
 }
 
 func assertOk(a: *mem.Arena, src: string, name: string) {
@@ -41,7 +41,7 @@ func test_signature_based_borrow_first_method() {
     // Copy returned from `first()` MUST allow push()
     assertOk(a, "struct Buf { pub n: i32 }\nimpl Buf {\n    func first(self: *Buf) i32 { self.n }\n    func push(self: *Buf, v: i32) { }\n}\nfunc main() {\n    data := Buf { n: 1 }\n    part := data.first()\n    data.push(2)\n}\n", "first_copy_ok.sib")
 
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -60,7 +60,7 @@ func test_generic_type_parsing_and_invalid_no_hang() {
     assertHasErr(a, "func f(x: Unknown<i32>) { }\n", "unknown_gen.sib", "E0201")
     assertHasErr(a, "func f(x: List<i32 { }\n", "unclosed_gen.sib", "E0101")
 
-    a.destroy()
+    unsafe a.destroy()
 }
 
 struct InnerData { pub a: i32, pub b: i32 }
@@ -90,6 +90,41 @@ func test_list_generic_runtime_push_get_getopt_remove() {
     assertEq(xs.len(), usize(11))
     assertEq(xs.get(1), 20)
     assertEq(xs.get(10), 110)
+
+    // Variable usize index across get, getOpt, remove (exercises 32-bit zext to i64)
+    let sum: i32 = 0
+    let idx: usize = 0
+    while idx < xs.len() {
+        sum = sum + xs.get(idx)
+        opt := xs.getOpt(idx)
+        assert(opt != null, "var idx getOpt hit")
+        idx = idx + 1
+    }
+    assertEq(sum, 650)
+    let rmIdx: usize = 2
+    assertEq(xs.remove(rmIdx), 30)
+    assertEq(xs.len(), usize(10))
+
+    // List<*i32> with variable usize index (arena-allocated pointers satisfy E0624)
+    let pRaw: mem.Arena = mem.createScratchArena()
+    let pa: *mem.Arena = &pRaw
+    unsafe let p0: *i32 = pa.alloc(sizeof(i32)) as *i32
+    unsafe let p1: *i32 = pa.alloc(sizeof(i32)) as *i32
+    unsafe let p2: *i32 = pa.alloc(sizeof(i32)) as *i32
+    *p0 = 100
+    *p1 = 200
+    *p2 = 300
+    let ptrs: List<*i32> = []
+    ptrs.push(p0)
+    ptrs.push(p1)
+    ptrs.push(p2)
+    let pi: usize = 1
+    assertEq(*ptrs.get(pi), 200)
+    assert(ptrs.getOpt(pi) != null, "ptr list var idx getOpt")
+    assertEq(*ptrs.remove(pi), 200)
+    assertEq(ptrs.len(), usize(2))
+    assertEq(*ptrs.get(pi), 300)
+    unsafe pa.destroy()
 }
 
 @test
@@ -205,7 +240,7 @@ func test_map_generic_e0622_noncopy_borrow() {
     assertHasErr(a, "struct Obj { pub v: i32 }\nfunc main() {\n    let m: Map<Obj> = []\n    o := Obj { v: 1 }\n    m.set(\"a\", o)\n    _ := o.v\n}\n", "map_set_move.sib", "E0620")
     assertHasErr(a, "struct Obj { pub v: i32 }\nfunc main() {\n    let m: Map<Obj> = []\n    o1 := Obj { v: 1 }\n    m.set(\"a\", o1)\n    o2 := Obj { v: 2 }\n    m.set(\"a\", o2)\n    _ := o2.v\n}\n", "map_overwrite_move.sib", "E0620")
 
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -327,5 +362,5 @@ func test_generic_list_and_map_enforce_move() {
     assertHasErr(a, "func takeList(xs:: List<i32>) usize { xs.len() }\nfunc main() { let xs: List<i32> = []\n_ := takeList(xs)\n_ := takeList(xs) }\n", "list_move_e0620.sib", "E0620")
     assertHasErr(a, "func takeMap(m:: Map<i32>) usize { m.len() }\nfunc main() { let m: Map<i32> = []\n_ := takeMap(m)\n_ := takeMap(m) }\n", "map_move_e0620.sib", "E0620")
 
-    a.destroy()
+    unsafe a.destroy()
 }

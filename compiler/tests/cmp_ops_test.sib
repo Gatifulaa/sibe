@@ -14,11 +14,11 @@ func assertCmpE0205(src: string, name: string) {
     sema.analyzeProgram(an, prog)
     assert(an.errors.len() >= 1, name)
     if an.errors.len() >= 1 {
-        msg := __ptr_to_str(an.errors.get(0))
+        unsafe msg := __ptr_to_str(an.errors.get(0))
         assert(bytes.strContains(msg, "E0205"), name)
         assert(bytes.strContains(msg, "note:"), name)
     }
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
@@ -44,8 +44,8 @@ func test_supported_string_equality_and_pointer_comparisons() {
     assert(a == b, "string == must compare content")
     assert(a != "world", "string != must compare content")
 
-    p1 := __usize_to_ptr(1)
-    p2 := __usize_to_ptr(2)
+    unsafe p1 := __usize_to_ptr(1)
+    unsafe p2 := __usize_to_ptr(2)
     assert(p1 != p2, "pointer != must work")
     assert(p1 == p1, "pointer == must work")
     assert(p1 < p2, "pointer < must work")

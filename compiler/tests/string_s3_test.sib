@@ -27,16 +27,16 @@ func assertS3E0212(src: string, name: string) {
     sema.analyzeProgram(an, prog)
     assert(an.errors.len() >= 1, name)
     if an.errors.len() >= 1 {
-        msg := __ptr_to_str(an.errors.get(0))
+        unsafe msg := __ptr_to_str(an.errors.get(0))
         assert(bytes.strContains(msg, "E0212"), name)
     }
-    a.destroy()
+    unsafe a.destroy()
 }
 
 @test
 func test_string_s3_sema_rejects_bad_str_to_ptr_and_extern_c() {
-    assertS3E0212("func f(p: *u8) *u8 { __str_to_ptr(p) }\n", "bad_s2p_ptr.sib")
-    assertS3E0212("func f(n: i32) *u8 { __str_to_ptr(n) }\n", "bad_s2p_int.sib")
+    assertS3E0212("func f(p: *u8) *u8 { unsafe return __str_to_ptr(p) }\n", "bad_s2p_ptr.sib")
+    assertS3E0212("func f(n: i32) *u8 { unsafe return __str_to_ptr(n) }\n", "bad_s2p_int.sib")
     assertS3E0212("extern \"C\" { func bad(s: string) }\n", "bad_ext_param.sib")
     assertS3E0212("extern \"C\" { func bad() string }\n", "bad_ext_ret.sib")
 }
