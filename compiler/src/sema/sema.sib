@@ -36,7 +36,7 @@ pub {
         pub astArenas: *arena_list.ArenaList,
         pub structTypes: *arena_map.ArenaStrMap,
         pub enumTypes: *arena_map.ArenaStrMap,
-        pub funcDecls: *arena_map.ArenaStrMap,
+        pub funcDecls: Map<*ast.FuncDecl>,
         pub impls: *arena_map.ArenaStrMap,
         pub nodeTypes: *arena_map.ArenaPtrMap,
         pub formatPlans: *arena_map.ArenaPtrMap,
@@ -100,7 +100,8 @@ pub {
         an.astArenas = arena_list.newArenaList(a, 8)
         an.structTypes = arena_map.newArenaStrMap(a, 32)
         an.enumTypes = arena_map.newArenaStrMap(a, 16)
-        an.funcDecls = arena_map.newArenaStrMap(a, 64)
+        let initFds: Map<*ast.FuncDecl> = []
+        an.funcDecls = initFds
         an.impls = arena_map.newArenaStrMap(a, 32)
         an.nodeTypes = arena_map.newArenaPtrMap(a, 256)
         an.formatPlans = arena_map.newArenaPtrMap(a, 32)
@@ -579,7 +580,7 @@ impl Analyzer {
             fn := prog.funcs.get(fi)
             if bytes.strLen(fn.name) > 0 {
                 key := mangleName(a.arena, a.pkgName, fn.name)
-                a.funcDecls.set(key, fn as *u8)
+                a.funcDecls.set(key.copy(), fn)
                 retTy := if !ast.isNoType(fn.retTy) : a.resolveAstTypeOpt(fn.retTy, a.pkgName) ? a.voidType()
                 sym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
                 sym.name = arena_list.arenaDupStr(a.arena, fn.name)
@@ -4024,12 +4025,12 @@ impl Analyzer {
                     return true
                 }
                 if cal.text == methodName { return true }
-                let fnOpt: ?*u8 = a.funcDecls.get(mangleName(a.arena, methodPkg, cal.text))
+                let fnOpt: ?*ast.FuncDecl = a.funcDecls.get(mangleName(a.arena, methodPkg, cal.text))
                 if fnOpt == null && methodPkg != a.pkgName {
                     piOpt := a.importedPkgs.get(methodPkg)
                     if piOpt != null {
                         pi := piOpt as *null_own.PackageInfo
-                        fnOpt = pi.funcs.get(cal.text)
+                        fnOpt = pi.funcs.get(cal.text) as *ast.FuncDecl
                     }
                 }
                 if fnOpt == null {

@@ -576,12 +576,12 @@ pub {
         codegen_types.newIRVal(cg.arena, "false", "i1", tyBool(cg.arena))
     }
 
-    func emitTypedCall(cg: *codegen_types.CodeGen, fnReg: string, args: *arena_list.ArenaList, retLLVM: string, retSibe: *types.Type) *codegen_types.IRValue {
+    func emitTypedCall(cg: *codegen_types.CodeGen, fnReg: string, args: List<*codegen_types.IRValue>, retLLVM: string, retSibe: *types.Type) *codegen_types.IRValue {
         ab := arena_list.newArenaBuf(cg.arena, 128)
         let i: usize = 0
         while i < args.len() {
             if i > 0 { ab.appendStr(", ") }
-            av := args.get(i) as *codegen_types.IRValue
+            av := args.get(i)
             ab.appendStr(av.llvmType)
             ab.push(' ')
             ab.appendStr(av.reg)
@@ -1212,12 +1212,12 @@ pub {
             }
             gvPtr := cg.globalVars.get(cg.mangleName(cg.packageName, e.text))
             if gvPtr != null {
-                gv := gvPtr as *codegen_types.GlobalVarInfo
+                let gv: *codegen_types.GlobalVarInfo = gvPtr
                 return gv.sibeType
             }
             fnPtr := cg.funcDecls.get(cg.mangleName(cg.packageName, e.text))
             if fnPtr != null {
-                fn := fnPtr as *ast.FuncDecl
+                let fn: *ast.FuncDecl = fnPtr
                 return makeFuncTypeForDecl(cg, fn, cg.packageName)
             }
             return tyI32(cg.arena)
@@ -1315,7 +1315,7 @@ pub {
                 if !isLocal {
                     gvPtr := cg.globalVars.get(cg.mangleName(obj.text, e.text))
                     if gvPtr != null {
-                        gv := gvPtr as *codegen_types.GlobalVarInfo
+                        let gv: *codegen_types.GlobalVarInfo = gvPtr
                         return gv.sibeType
                     }
                     pOpt := cg.importedPkgs.get(obj.text)
@@ -1396,14 +1396,14 @@ pub {
                 if prim != null {
                     let pt: *types.Type = prim
                     if pt.kind != types.KIND_VOID && pt.kind != types.KIND_NULL {
-                        if !cg.funcDecls.has(cg.mangleName(cg.packageName, nm)) {
+                        if cg.funcDecls.get(cg.mangleName(cg.packageName, nm)) == null {
                             return pt
                         }
                     }
                 }
                 fnPtr := cg.funcDecls.get(cg.mangleName(cg.packageName, nm))
                 if fnPtr != null {
-                    fn := fnPtr as *ast.FuncDecl
+                    let fn: *ast.FuncDecl = fnPtr
                     return cg.resolveSibeType(fn.retTy)
                 }
             }
@@ -1422,7 +1422,7 @@ pub {
                     if cg.structTypes.has(cg.mangleName(cg.packageName, obj.text)) {
                         fnPtr := cg.funcDecls.get(cg.mangleName(cg.packageName, arena_list.arenaConcat(cg.arena, arena_list.arenaConcat(cg.arena, obj.text, "_"), fnE.text)))
                         if fnPtr != null {
-                            fn := fnPtr as *ast.FuncDecl
+                            let fn: *ast.FuncDecl = fnPtr
                             return cg.resolveSibeType(fn.retTy)
                         }
                     }
@@ -1441,7 +1441,7 @@ pub {
                         mangled := cg.mangleName(pObj.text, mName)
                         fnPtr := cg.funcDecls.get(mangled)
                         if fnPtr != null {
-                            fn := fnPtr as *ast.FuncDecl
+                            let fn: *ast.FuncDecl = fnPtr
                             return cg.resolveSibeTypeInPkg(fn.retTy, pObj.text)
                         }
                     }
@@ -1460,7 +1460,7 @@ pub {
                         mangled := cg.mangleName(pkg, mName)
                         fnPtr := cg.funcDecls.get(mangled)
                         if fnPtr != null {
-                            fn := fnPtr as *ast.FuncDecl
+                            let fn: *ast.FuncDecl = fnPtr
                             return cg.resolveSibeTypeInPkg(fn.retTy, pkg)
                         }
                     }
@@ -1520,7 +1520,7 @@ pub {
         gv.llvmType = arena_list.arenaDupStr(cg.arena, llvmTy)
         gv.sibeType = sibeTy
         gv.isMut = st.isMut
-        cg.globalVars.set(mangled, gv as *u8)
+        cg.globalVars.set(mangled.copy(), gv)
 
         let initVal: string = cg.zeroValue(llvmTy)
         if !ast.isNoExpr(st.expr) {

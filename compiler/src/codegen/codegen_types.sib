@@ -50,7 +50,7 @@ pub {
         pub llvmName: string,
         pub retType: string,
         pub retSibeType: *types.Type,
-        pub params: *arena_list.ArenaList,
+        pub params: List<*ParamInfo>,
         pub blocks: *arena_list.ArenaList,
         pub currentBB: ?*BasicBlock,
         pub scopes: *arena_list.ArenaList,
@@ -97,10 +97,10 @@ pub {
         pub tgt: target.Target,
         pub useOpaquePointers: bool,
         pub testMode: bool,
-        pub testTargets: *arena_list.ArenaList,
+        pub testTargets: List<*TestTarget>,
         pub out: *mem.ArenaBuf,
         pub structTypes: *arena_map.ArenaStrMap,
-        pub funcDecls: *arena_map.ArenaStrMap,
+        pub funcDecls: Map<*ast.FuncDecl>,
         pub enumTypes: *arena_map.ArenaStrMap,
         pub impls: *arena_map.ArenaStrMap,
         pub importedPkgs: *arena_map.ArenaStrMap,
@@ -117,8 +117,8 @@ pub {
         pub errNarrowMsg: string,
         pub sc: *syscalls.SyscallGen,
         pub currentFunc: ?*FunctionContext,
-        pub globalVars: *arena_map.ArenaStrMap,
-        pub stringGlobals: *arena_map.ArenaStrMap,
+        pub globalVars: Map<*GlobalVarInfo>,
+        pub stringGlobals: Map<*StringGlobal>,
         pub stringOrder: *arena_list.ArenaList,
         pub externalDecls: *arena_map.ArenaStrMap,
         pub structDefs: *arena_list.ArenaList,
@@ -186,7 +186,8 @@ pub {
         fc.llvmName = arena_list.arenaDupStr(a, llvmName)
         fc.retType = arena_list.arenaDupStr(a, retType)
         fc.retSibeType = retSibe
-        fc.params = arena_list.newArenaList(a, 8)
+        let initParams: List<*ParamInfo> = []
+        fc.params = initParams
         fc.blocks = arena_list.newArenaList(a, 16)
         fc.scopes = arena_list.newArenaList(a, 8)
         fc.scopes.push(arena_map.newArenaStrMap(a, 16) as *u8)
@@ -213,10 +214,12 @@ pub {
         }
         cg.useOpaquePointers = opaquePtrs
         cg.testMode = false
-        cg.testTargets = arena_list.newArenaList(a, 16)
+        let initTests: List<*TestTarget> = []
+        cg.testTargets = initTests
         cg.out = arena_list.newArenaBuf(a, 4096)
         cg.structTypes = arena_map.newArenaStrMap(a, 64)
-        cg.funcDecls = arena_map.newArenaStrMap(a, 128)
+        let initFds: Map<*ast.FuncDecl> = []
+        cg.funcDecls = initFds
         cg.enumTypes = arena_map.newArenaStrMap(a, 32)
         cg.impls = arena_map.newArenaStrMap(a, 64)
         cg.importedPkgs = arena_map.newArenaStrMap(a, 32)
@@ -225,8 +228,10 @@ pub {
         cg.formatPlans = arena_map.newArenaPtrMap(a, 64)
         cg.panicPlans = arena_map.newArenaPtrMap(a, 32)
         cg.sc = syscalls.newSyscallGen(a, tgt, opaquePtrs)
-        cg.globalVars = arena_map.newArenaStrMap(a, 64)
-        cg.stringGlobals = arena_map.newArenaStrMap(a, 128)
+        let initGvs: Map<*GlobalVarInfo> = []
+        let initSgs: Map<*StringGlobal> = []
+        cg.globalVars = initGvs
+        cg.stringGlobals = initSgs
         cg.stringOrder = arena_list.newArenaList(a, 128)
         cg.externalDecls = arena_map.newArenaStrMap(a, 64)
         cg.structDefs = arena_list.newArenaList(a, 64)
@@ -505,13 +510,15 @@ pub impl CodeGen {
     func resetModuleState(cg: *CodeGen, modName: string) {
         cg.moduleName = arena_list.arenaDupStr(cg.arena, modName)
         cg.out = arena_list.newArenaBuf(cg.arena, 8192)
-        cg.stringGlobals = arena_map.newArenaStrMap(cg.arena, 128)
+        let initSgs: Map<*StringGlobal> = []
+        cg.stringGlobals = initSgs
         cg.stringOrder = arena_list.newArenaList(cg.arena, 128)
         cg.externalDecls = arena_map.newArenaStrMap(cg.arena, 64)
         cg.structDefs = arena_list.newArenaList(cg.arena, 64)
         cg.funcDeclsIR = arena_list.newArenaList(cg.arena, 64)
         cg.funcDefsIR = arena_list.newArenaList(cg.arena, 128)
-        cg.globalVars = arena_map.newArenaStrMap(cg.arena, 64)
+        let initGvs: Map<*GlobalVarInfo> = []
+        cg.globalVars = initGvs
         cg.nextStringID = 0
         cg.sc = syscalls.newSyscallGen(cg.arena, cg.tgt, cg.useOpaquePointers)
     }
@@ -1601,7 +1608,7 @@ pub impl CodeGen {
     func internString(cg: *CodeGen, val: string) *StringGlobal {
         escKey := escapeLLVMString(cg.arena, val)
         ex := cg.stringGlobals.get(escKey)
-        if ex != null { return ex as *StringGlobal }
+        if ex != null { return ex }
         nb := arena_list.newArenaBuf(cg.arena, 16)
         nb.appendStr("@.str.")
         nb.appendI64(cg.nextStringID)
@@ -1610,7 +1617,7 @@ pub impl CodeGen {
         sg.name = nb.toString()
         sg.value = arena_list.arenaDupStr(cg.arena, val)
         sg.length = bytes.strLen(val) + 1
-        cg.stringGlobals.set(escKey, sg as *u8)
+        cg.stringGlobals.set(escKey.copy(), sg)
         cg.stringOrder.push(__str_to_ptr(escKey))
         sg
     }
@@ -1631,7 +1638,7 @@ pub impl CodeGen {
         // Always key by the injective LLVM-escaped byte sequence (no magic prefix that a literal could imitate).
         escKey := escapeLLVMBytes(cg.arena, rawPtr, rawLen)
         ex := cg.stringGlobals.get(escKey)
-        if ex != null { return ex as *StringGlobal }
+        if ex != null { return ex }
         nb := arena_list.newArenaBuf(cg.arena, 16)
         nb.appendStr("@.str.")
         nb.appendI64(cg.nextStringID)
@@ -1642,7 +1649,7 @@ pub impl CodeGen {
         sg.rawBytes = rawPtr
         sg.rawLen = rawLen
         sg.length = rawLen + 1
-        cg.stringGlobals.set(escKey, sg as *u8)
+        cg.stringGlobals.set(escKey.copy(), sg)
         cg.stringOrder.push(__str_to_ptr(escKey))
         sg
     }

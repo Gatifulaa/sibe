@@ -627,7 +627,7 @@ func visitUnit(
         while j < depUnit.prog.funcs.len() {
             fn := depUnit.prog.funcs.get(j)
             info.funcs.set(fn.name, fn as *u8)
-            unit.analyzer.funcDecls.set(sema.mangleName(a, depUnit.pkgName, fn.name), fn as *u8)
+            unit.analyzer.funcDecls.set(sema.mangleName(a, depUnit.pkgName, fn.name).copy(), fn)
             j = j + 1
         }
         j = 0
@@ -745,8 +745,8 @@ func hasFuncNamed(prog: *ast.Program, name: string) bool {
     false
 }
 
-func collectTestTargets(a: *mem.Arena, units: List<*LoadedPkg>, filter: string) *arena_list.ArenaList {
-    out := arena_list.newArenaList(a, 16)
+func collectTestTargets(a: *mem.Arena, units: List<*LoadedPkg>, filter: string) List<*codegen_types.TestTarget> {
+    let out: List<*codegen_types.TestTarget> = []
     fLow := target.toLowerAscii(a, target.trimAscii(a, filter))
     let ui: usize = 0
     while ui < units.len() {
@@ -773,7 +773,7 @@ func collectTestTargets(a: *mem.Arena, units: List<*LoadedPkg>, filter: string) 
                         tt.name = arena_list.arenaDupStr(a, fn.name)
                         tt.mangledName = arena_list.arenaDupStr(a, mangled)
                         tt.displayName = arena_list.arenaDupStr(a, display)
-                        out.push(tt as *u8)
+                        out.push(tt)
                     }
                 }
                 fi = fi + 1
@@ -949,7 +949,8 @@ pub {
         }
 
         hasMain := hasFuncNamed(entryUnit.prog, "main")
-        testTargets := if cfg.testMode : collectTestTargets(a, graph.order, cfg.testFilter) ? arena_list.newArenaList(a, 1)
+        let emptyTests: List<*codegen_types.TestTarget> = []
+        testTargets := if cfg.testMode : collectTestTargets(a, graph.order, cfg.testFilter) ? emptyTests
         if cfg.testMode {
             hasMain = true
         }
@@ -1009,7 +1010,7 @@ pub {
             useOp := !cfg.emitLl && opaque
             cg := codegen_types.newCodeGenForTarget(a, entryUnit.pkgName, cgTgt, useOp)
             cg.testMode = cfg.testMode
-            cg.testTargets = testTargets
+            cg.testTargets = testTargets.copy()
             ui = 0
             while ui < graph.order.len() {
                 u := graph.order.get(ui)
@@ -1087,7 +1088,7 @@ pub {
                 }
                 let tti: usize = 0
                 while tti < testTargets.len() {
-                    tt := testTargets.get(tti) as *codegen_types.TestTarget
+                    tt := testTargets.get(tti)
                     ltoParts.push(__str_to_ptr(tt.mangledName))
                     tti = tti + 1
                 }
@@ -1109,7 +1110,7 @@ pub {
                     pkgCG.panicPlans = u.analyzer.formatPlans
                     pkgCG.testMode = cfg.testMode
                     if isEntry && cfg.testMode {
-                        pkgCG.testTargets = testTargets
+                        pkgCG.testTargets = testTargets.copy()
                     }
                     pkgIr := codegen.generatePackageIR(pkgCG, programs, u.prog, u.analyzer.importedPkgs, isEntry)
                     if bytes.strLen(arena_list.arenaTrim(a, pkgIr)) == 0 {
@@ -1189,7 +1190,7 @@ pub {
                         }
                         let tti: usize = 0
                         while tti < testTargets.len() {
-                            tt := testTargets.get(tti) as *codegen_types.TestTarget
+                            tt := testTargets.get(tti)
                             pkParts.push(__str_to_ptr(tt.mangledName))
                             tti = tti + 1
                         }
@@ -1214,7 +1215,7 @@ pub {
                     pkgCG.panicPlans = u.analyzer.formatPlans
                     pkgCG.testMode = cfg.testMode
                     if isEntry && cfg.testMode {
-                        pkgCG.testTargets = testTargets
+                        pkgCG.testTargets = testTargets.copy()
                     }
                     pkgIr := codegen.generatePackageIR(pkgCG, programs, u.prog, u.analyzer.importedPkgs, isEntry)
                     if bytes.strLen(arena_list.arenaTrim(a, pkgIr)) == 0 {
