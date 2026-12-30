@@ -122,7 +122,7 @@ impl Parser {
         pe.code = arena_list.arenaDupStr(p.arena, code)
         pe.msg = arena_list.arenaDupStr(p.arena, msg)
         pe.help = arena_list.arenaDupStr(p.arena, help)
-        p.prog.errors.push(pe as *u8)
+        p.prog.errors.push(pe)
     }
 
     func addErr(p: *Parser, tok: *lexer.Token, msg: string) {
@@ -494,7 +494,8 @@ impl Parser {
         sd := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.StructDecl)) as *ast.StructDecl
         sd.isPub = isPub
         sd.doc = arena_list.arenaDupStr(p.arena, doc)
-        sd.fields = arena_list.newArenaList(p.arena, 8)
+        let sfs: List<*ast.FieldDecl> = []
+        sd.fields = sfs
         sd.line = tok.line
         sd.col = tok.col
         if p.atKind(lexer.TOK_IDENT) {
@@ -535,7 +536,7 @@ impl Parser {
             fd.ty = fty
             fd.line = fnTok.line
             fd.col = fnTok.col
-            sd.fields.push(fd as *u8)
+            sd.fields.push(fd)
             if p.atKind(lexer.TOK_COMMA) || p.atKind(lexer.TOK_SEMICOLON) {
                 p.advance()
             }
@@ -549,7 +550,8 @@ impl Parser {
         ed := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.EnumDecl)) as *ast.EnumDecl
         ed.isPub = isPub
         ed.doc = arena_list.arenaDupStr(p.arena, doc)
-        ed.variants = arena_list.newArenaList(p.arena, 8)
+        let evs: List<*ast.VariantDecl> = []
+        ed.variants = evs
         ed.line = tok.line
         ed.col = tok.col
         if p.atKind(lexer.TOK_IDENT) {
@@ -573,7 +575,8 @@ impl Parser {
             vd := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.VariantDecl)) as *ast.VariantDecl
             vd.name = arena_list.arenaDupStr(p.arena, vt.lexeme)
             vd.tupleTypes = ast.newTypeIdList(p.arena, 4)
-            vd.fields = arena_list.newArenaList(p.arena, 4)
+            let vfs: List<*ast.FieldDecl> = []
+            vd.fields = vfs
             vd.line = vt.line
             vd.col = vt.col
             if p.atKind(lexer.TOK_LPAREN) {
@@ -609,14 +612,14 @@ impl Parser {
                     fd.ty = fty
                     fd.line = ft.line
                     fd.col = ft.col
-                    vd.fields.push(fd as *u8)
+                    vd.fields.push(fd)
                     if p.atKind(lexer.TOK_COMMA) {
                         p.advance()
                     }
                 }
                 p.expectKind(lexer.TOK_RBRACE, "expected '}' closing enum struct variant")
             }
-            ed.variants.push(vd as *u8)
+            ed.variants.push(vd)
             if p.atKind(lexer.TOK_COMMA) {
                 p.advance()
             }
@@ -630,7 +633,8 @@ impl Parser {
         fn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.FuncDecl)) as *ast.FuncDecl
         fn.isPub = isPub
         fn.doc = arena_list.arenaDupStr(p.arena, doc)
-        fn.params = arena_list.newArenaList(p.arena, 8)
+        let fps: List<*ast.ParamDecl> = []
+        fn.params = fps
         fn.line = tok.line
         fn.col = tok.col
         if p.atKind(lexer.TOK_IDENT) {
@@ -675,7 +679,7 @@ impl Parser {
             pd.defaultVal = defVal
             pd.line = pt.line
             pd.col = pt.col
-            fn.params.push(pd as *u8)
+            fn.params.push(pd)
             if p.atKind(lexer.TOK_COMMA) {
                 p.advance()
             } else {
@@ -703,7 +707,8 @@ impl Parser {
         fn.isExtern = true
         fn.externAbi = arena_list.arenaDupStr(p.arena, abi)
         fn.doc = arena_list.arenaDupStr(p.arena, doc)
-        fn.params = arena_list.newArenaList(p.arena, 8)
+        let fps: List<*ast.ParamDecl> = []
+        fn.params = fps
         fn.line = tok.line
         fn.col = tok.col
         if p.atKind(lexer.TOK_IDENT) {
@@ -730,7 +735,7 @@ impl Parser {
             pd.ty = pty
             pd.line = pt.line
             pd.col = pt.col
-            fn.params.push(pd as *u8)
+            fn.params.push(pd)
             if p.atKind(lexer.TOK_COMMA) {
                 p.advance()
             } else {
@@ -785,7 +790,7 @@ impl Parser {
                 }
                 if p.atKind(lexer.TOK_FUNC) {
                     fn := p.parseExternFuncDecl(itemPub, abi, itemDoc)
-                    p.prog.funcs.push(fn as *u8)
+                    p.prog.funcs.push(fn)
                 } else {
                     p.addErr(p.cur(), "expected 'func' inside extern block")
                     if p.pos == bp { p.advance() }
@@ -796,7 +801,7 @@ impl Parser {
         }
         if p.atKind(lexer.TOK_FUNC) {
             fn := p.parseExternFuncDecl(isPub, abi, doc)
-            p.prog.funcs.push(fn as *u8)
+            p.prog.funcs.push(fn)
             return
         }
         p.addErr(p.cur(), "expected 'func' or '{' after extern ABI")
@@ -806,7 +811,8 @@ impl Parser {
         tok := p.advance() // 'impl'
         ib := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.ImplBlock)) as *ast.ImplBlock
         ib.isPub = isPub
-        ib.methods = arena_list.newArenaList(p.arena, 8)
+        let ims: List<*ast.FuncDecl> = []
+        ib.methods = ims
         ib.line = tok.line
         ib.col = tok.col
         if p.atKind(lexer.TOK_IDENT) {
@@ -834,12 +840,12 @@ impl Parser {
                 }
                 fn := p.parseFuncDecl(mPub, p.cur().doc)
                 fn.isUnsafe = true
-                ib.methods.push(fn as *u8)
+                ib.methods.push(fn)
                 continue
             }
             if p.atKind(lexer.TOK_FUNC) {
                 md := p.parseFuncDecl(mPub, p.cur().doc)
-                ib.methods.push(md as *u8)
+                ib.methods.push(md)
             } else {
                 p.addErr(p.cur(), "expected 'func' inside impl block")
                 if p.pos == bp { p.advance() }
@@ -1595,7 +1601,8 @@ impl Parser {
         if k == lexer.TOK_FUNC {
             p.advance()
             fn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.FuncDecl)) as *ast.FuncDecl
-            fn.params = arena_list.newArenaList(p.arena, 4)
+            let lps: List<*ast.ParamDecl> = []
+            fn.params = lps
             fn.line = tok.line
             fn.col = tok.col
             p.expectKind(lexer.TOK_LPAREN, "expected '(' in function expression")
@@ -1621,7 +1628,7 @@ impl Parser {
                 pd.isOwned = isOwned
                 pd.line = pt.line
                 pd.col = pt.col
-                fn.params.push(pd as *u8)
+                fn.params.push(pd)
                 if p.atKind(lexer.TOK_COMMA) {
                     p.advance()
                 } else {
@@ -1813,17 +1820,17 @@ impl Parser {
         k := p.cur().kind
         if k == lexer.TOK_STRUCT {
             sd := p.parseStructDecl(isPub, doc)
-            p.prog.structs.push(sd as *u8)
+            p.prog.structs.push(sd)
             return
         }
         if k == lexer.TOK_ENUM {
             ed := p.parseEnumDecl(isPub, doc)
-            p.prog.enums.push(ed as *u8)
+            p.prog.enums.push(ed)
             return
         }
         if k == lexer.TOK_IMPL {
             ib := p.parseImplBlock(isPub)
-            p.prog.impls.push(ib as *u8)
+            p.prog.impls.push(ib)
             return
         }
         if k == lexer.TOK_UNSAFE {
@@ -1835,12 +1842,12 @@ impl Parser {
             }
             fn := p.parseFuncDecl(isPub, doc)
             fn.isUnsafe = true
-            p.prog.funcs.push(fn as *u8)
+            p.prog.funcs.push(fn)
             return
         }
         if k == lexer.TOK_FUNC {
             fn := p.parseFuncDecl(isPub, doc)
-            p.prog.funcs.push(fn as *u8)
+            p.prog.funcs.push(fn)
             return
         }
         if k == lexer.TOK_EXTERN {
@@ -1871,7 +1878,7 @@ impl Parser {
             fn.isTest = true
             fn.testLine = atTok.line
             fn.testCol = atTok.col
-            p.prog.funcs.push(fn as *u8)
+            p.prog.funcs.push(fn)
             return
         }
         if k == lexer.TOK_LET || k == lexer.TOK_CONST {
@@ -1917,7 +1924,7 @@ pub {
             pe.line = le.line
             pe.col = le.col
             pe.msg = arena_list.arenaDupStr(a, le.msg)
-            prog.errors.push(pe as *u8)
+            prog.errors.push(pe)
             li = li + 1
         }
 
@@ -1933,7 +1940,7 @@ pub {
         while p.atKind(lexer.TOK_IMPORT) {
             bp := p.pos
             imp := p.parseImportDecl()
-            prog.imports.push(imp as *u8)
+            prog.imports.push(imp)
             if p.pos == bp { p.advance() }
         }
 
@@ -1962,9 +1969,9 @@ func test_parser_decls_extern_and_test_attr() {
     assertEq(prog.errors.len(), usize(0))
     assertEq(prog.structs.len(), usize(1))
     assertEq(prog.funcs.len(), usize(3))
-    f0 := prog.funcs.get(0) as *ast.FuncDecl
-    f1 := prog.funcs.get(1) as *ast.FuncDecl
-    f2 := prog.funcs.get(2) as *ast.FuncDecl
+    f0 := prog.funcs.get(0)
+    f1 := prog.funcs.get(1)
+    f2 := prog.funcs.get(2)
     assert(f0.isExtern && f0.externAbi == "C", "expected extern C on puts")
     assert(f1.isExtern && f1.isPub, "expected pub extern C on strlen")
     assert(f2.isTest && f2.name == "smoke", "expected @test attr on smoke")
@@ -2003,7 +2010,7 @@ func test_parser_declaration_syntax_enforcement() {
     while i < usize(6) {
         bp := parseProgram(a, badCases[i], "decl_bad.sib")
         assert(bp.errors.len() > 0, "expected declaration syntax error")
-        pe := bp.errors.get(0) as *ast.ParseError
+        pe := bp.errors.get(0)
         assertEq(pe.code, "E0102")
         assert(bytes.strLen(pe.help) > 0, "expected help hint on E0102")
         i = i + 1

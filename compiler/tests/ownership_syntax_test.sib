@@ -42,11 +42,11 @@ func test_parser_param_ownership_markers() {
     assertEq(prog.errors.len(), usize(0))
     assertEq(prog.funcs.len(), usize(1))
 
-    fn := prog.funcs.get(0) as *ast.FuncDecl
+    fn := prog.funcs.get(0)
     assertEq(fn.params.len(), usize(3))
-    p0 := fn.params.get(0) as *ast.ParamDecl
-    p1 := fn.params.get(1) as *ast.ParamDecl
-    p2 := fn.params.get(2) as *ast.ParamDecl
+    p0 := fn.params.get(0)
+    p1 := fn.params.get(1)
+    p2 := fn.params.get(2)
     assert(!p0.isOwned, "a: i32 should borrow")
     assert(!p1.isOwned, "b: *i32 should borrow mutably")
     assert(p2.isOwned, "c:: i32 should take ownership")

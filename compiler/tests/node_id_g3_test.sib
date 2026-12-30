@@ -149,8 +149,8 @@ func test_type_id_generic_func_and_cross_package() {
     // Resolve ForeignItem's field TypeId from progA inside anB using only arenaId lookup
     anB := sema.newAnalyzer(a, "pkgB")
     ast.registerAstArena(anB.astArenas, progA.astArena)
-    sd := progA.structs.get(0) as *ast.StructDecl
-    fd := sd.fields.get(0) as *ast.FieldDecl
+    sd := progA.structs.get(0)
+    fd := sd.fields.get(0)
     assert(!ast.isNoType(fd.ty), "field ty must be valid TypeId")
     assertEq(fd.ty.arenaId, progA.astArena.arenaId)
     tnFromArena := ast.getTypeFromArenas(anB.astArenas, fd.ty)
@@ -212,7 +212,7 @@ func test_expr_id_no_expr_cross_package_and_same_index_arenas() {
     srcOpt := "func f() {\n    return\n}\n"
     progOpt := parser.parseProgram(a, srcOpt, "opt_expr.sib")
     assertEq(progOpt.errors.len(), usize(0))
-    let fnDecl: *ast.FuncDecl = progOpt.funcs.get(0) as *ast.FuncDecl
+    let fnDecl: *ast.FuncDecl = progOpt.funcs.get(0)
     let bodyStmt: *ast.StmtNode = ast.getStmt(progOpt.astArena, fnDecl.body)
     let retStmt: *ast.StmtNode = ast.getStmt(progOpt.astArena, ast.getStmtId(bodyStmt.stmts as *ast.StmtIdList, 0))
     assert(ast.isNoExpr(retStmt.expr), "bare return should have NO_EXPR")

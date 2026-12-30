@@ -76,7 +76,7 @@ pub {
         if implMap.get(key) != null {
             let exList: *arena_list.ArenaList = implMap.get(key) as *arena_list.ArenaList
             while i < ib.methods.len() {
-                exList.push(ib.methods.get(i))
+                exList.push(ib.methods.get(i) as *u8)
                 i = i + 1
             }
             return
@@ -84,7 +84,7 @@ pub {
         let mList: *arena_list.ArenaList = arena_list.newArenaList(arena, 4)
         implMap.set(key, mList as *u8)
         while i < ib.methods.len() {
-            mList.push(ib.methods.get(i))
+            mList.push(ib.methods.get(i) as *u8)
             i = i + 1
         }
     }
@@ -500,7 +500,7 @@ impl Analyzer {
     func registerImports(a: *Analyzer, prog: *ast.Program) {
         let i: usize = 0
         while i < prog.imports.len() {
-            imp := prog.imports.get(i) as *ast.ImportDecl
+            imp := prog.imports.get(i)
             a.warnSemi(imp.hasSemi, imp.semiLine, imp.semiCol)
             if imp.aliases.len() > 0 {
                 let j: usize = 0
@@ -525,7 +525,7 @@ impl Analyzer {
         // Structs
         let si: usize = 0
         while si < prog.structs.len() {
-            sd := prog.structs.get(si) as *ast.StructDecl
+            sd := prog.structs.get(si)
             if bytes.strLen(sd.name) > 0 {
                 key := mangleName(a.arena, a.pkgName, sd.name)
                 a.structTypes.set(key, sd as *u8)
@@ -546,7 +546,7 @@ impl Analyzer {
         // Enums & variants
         let ei: usize = 0
         while ei < prog.enums.len() {
-            ed := prog.enums.get(ei) as *ast.EnumDecl
+            ed := prog.enums.get(ei)
             if bytes.strLen(ed.name) > 0 {
                 key := mangleName(a.arena, a.pkgName, ed.name)
                 a.enumTypes.set(key, ed as *u8)
@@ -567,7 +567,7 @@ impl Analyzer {
         // Impls
         let ii: usize = 0
         while ii < prog.impls.len() {
-            ib := prog.impls.get(ii) as *ast.ImplBlock
+            ib := prog.impls.get(ii)
             key := mangleName(a.arena, a.pkgName, ib.typeName)
             mergeImpl(a.arena, a.impls, key, ib)
             ii = ii + 1
@@ -576,7 +576,7 @@ impl Analyzer {
         // Functions
         let fi: usize = 0
         while fi < prog.funcs.len() {
-            fn := prog.funcs.get(fi) as *ast.FuncDecl
+            fn := prog.funcs.get(fi)
             if bytes.strLen(fn.name) > 0 {
                 key := mangleName(a.arena, a.pkgName, fn.name)
                 a.funcDecls.set(key, fn as *u8)
@@ -771,7 +771,7 @@ impl Analyzer {
             pkg := if bytes.strLen(ty.pkg) == 0 : a.pkgName ? ty.pkg
             let fi: usize = 0
             while fi < s.fields.len() {
-                f := s.fields.get(fi) as *ast.FieldDecl
+                f := s.fields.get(fi)
                 ft := a.resolveAstTypeInPkg(f.ty, pkg)
                 a.validateTypeCycles(ft, visiting, f.line, f.col)
                 fi = fi + 1
@@ -784,11 +784,11 @@ impl Analyzer {
     func validateStructsAndEnums(a: *Analyzer, prog: *ast.Program) {
         let si: usize = 0
         while si < prog.structs.len() {
-            sd := prog.structs.get(si) as *ast.StructDecl
+            sd := prog.structs.get(si)
             seenFields := arena_map.newArenaStrMap(a.arena, 16)
             let fi: usize = 0
             while fi < sd.fields.len() {
-                fd := sd.fields.get(fi) as *ast.FieldDecl
+                fd := sd.fields.get(fi)
                 if seenFields.has(fd.name) {
                     a.addDiag(fd.line, fd.col, "E0106", "redeclaration", arena_list.arenaConcat(a.arena, "duplicate field ", fd.name), "duplicate field", "")
                 }
@@ -807,10 +807,10 @@ impl Analyzer {
         }
         let ei: usize = 0
         while ei < prog.enums.len() {
-            ed := prog.enums.get(ei) as *ast.EnumDecl
+            ed := prog.enums.get(ei)
             let vi: usize = 0
             while vi < ed.variants.len() {
-                vd := ed.variants.get(vi) as *ast.VariantDecl
+                vd := ed.variants.get(vi)
                 let ti: usize = 0
                 while ti < ast.typeIdListLen(vd.tupleTypes) {
                     tid := ast.getTypeId(vd.tupleTypes, ti)
@@ -822,7 +822,7 @@ impl Analyzer {
                 }
                 let fi: usize = 0
                 while fi < vd.fields.len() {
-                    fd := vd.fields.get(fi) as *ast.FieldDecl
+                    fd := vd.fields.get(fi)
                     if a.resolveAstTypeOpt(fd.ty, a.pkgName) == null {
                         a.addDiag(fd.line, fd.col, "E0201", "type", "unknown type in enum struct variant", "unknown type", "")
                     }
@@ -971,7 +971,7 @@ impl Analyzer {
                     pkg := if bytes.strLen(ot.pkg) == 0 : a.pkgName ? ot.pkg
                     let i: usize = 0
                     while i < st.fields.len() {
-                        fd := st.fields.get(i) as *ast.FieldDecl
+                        fd := st.fields.get(i)
                         if fd.name == e.text {
                             return a.resolveAstTypeInPkg(fd.ty, pkg)
                         }
@@ -1505,7 +1505,7 @@ impl Analyzer {
             let anyBorrowed: bool = false
             let pi: usize = 0
             while pi < fnd.params.len() {
-                pd := fnd.params.get(pi) as *ast.ParamDecl
+                pd := fnd.params.get(pi)
                 tainted := arena_map.newArenaStrMap(a.arena, 16)
                 if a.stmtBorrowsFromParam(fnd.body, pd.name, fnd.name, defPkg, tainted, true, 0) {
                     if isMethod && hasImplicitRecv && pi == 0 {
@@ -2176,7 +2176,7 @@ impl Analyzer {
         ptypes := arena_list.newArenaList(a.arena, fn.params.len())
         let pi: usize = 0
         while pi < fn.params.len() {
-            pd := fn.params.get(pi) as *ast.ParamDecl
+            pd := fn.params.get(pi)
             pt := a.resolveAstTypeInPkg(pd.ty, pkg)
             ptypes.push(pt as *u8)
             pi = pi + 1
@@ -2246,7 +2246,7 @@ impl Analyzer {
 
         let pi: usize = 0
         while pi < fn.params.len() {
-            pd := fn.params.get(pi) as *ast.ParamDecl
+            pd := fn.params.get(pi)
             pTypeOpt := a.resolveAstTypeOpt(pd.ty, a.pkgName)
             let pType: *types.Type = a.unknownType()
             if pTypeOpt == null {
@@ -2809,7 +2809,7 @@ impl Analyzer {
         pkg := if bytes.strLen(defPkg) == 0 : a.pkgName ? defPkg
         let startParam: usize = 0
         if recvStruct != null && fn.params.len() > 0 {
-            p0 := fn.params.get(0) as *ast.ParamDecl
+            p0 := fn.params.get(0)
             p0t := a.resolveAstTypeInPkg(p0.ty, pkg)
             let p0Base: *types.Type = p0t
             if p0Base.kind == types.KIND_POINTER && p0Base.elem != null {
@@ -2856,7 +2856,7 @@ impl Analyzer {
                 let found: bool = false
                 let pi: usize = startParam
                 while pi < fn.params.len() {
-                    pd := fn.params.get(pi) as *ast.ParamDecl
+                    pd := fn.params.get(pi)
                     if pd.name == arg.argName {
                         foundIdx = pi - startParam
                         found = true
@@ -2893,7 +2893,7 @@ impl Analyzer {
                 let moveArg: bool = false
                 let pTypeOpt: ?*types.Type = null
                 if ri + startParam < fn.params.len() {
-                    pd := fn.params.get(ri + startParam) as *ast.ParamDecl
+                    pd := fn.params.get(ri + startParam)
                     pt := a.resolveAstTypeInPkg(pd.ty, pkg)
                     pTypeOpt = pt
                     moveArg = pd.isOwned
@@ -2914,7 +2914,7 @@ impl Analyzer {
         } else {
             let si: usize = 0
             while si < expectedCount {
-                pd := fn.params.get(si + startParam) as *ast.ParamDecl
+                pd := fn.params.get(si + startParam)
                 pt := a.resolveAstTypeInPkg(pd.ty, pkg)
                 let moveArg: bool = pd.isOwned
                 slotId := ast.getExprId(slotExprs, si)
@@ -3368,7 +3368,7 @@ impl Analyzer {
                         stPkg := if bytes.strLen(recvT.pkg) == 0 : a.pkgName ? recvT.pkg
                         let fi: usize = 0
                         while fi < sd.fields.len() {
-                            fd := sd.fields.get(fi) as *ast.FieldDecl
+                            fd := sd.fields.get(fi)
                             if fd.name == fnE.text {
                                 ft := a.resolveAstTypeInPkg(fd.ty, stPkg)
                                 if ft.kind == types.KIND_FUNC {
@@ -3497,7 +3497,7 @@ impl Analyzer {
         stPkg := if bytes.strLen(stType.pkg) == 0 : a.pkgName ? stType.pkg
         let i: usize = 0
         while i < sd.fields.len() {
-            fd := sd.fields.get(i) as *ast.FieldDecl
+            fd := sd.fields.get(i)
             if fd.name == fa.text {
                 if stPkg != a.pkgName && !fd.isPub {
                     a.addDiag(fa.line, fa.col, "E0702", "visibility", arena_list.arenaConcat(a.arena, "private field ", fd.name), "private field", "")
@@ -3729,7 +3729,7 @@ impl Analyzer {
                 let foundF: bool = false
                 let si: usize = 0
                 while si < sd.fields.len() {
-                    fd := sd.fields.get(si) as *ast.FieldDecl
+                    fd := sd.fields.get(si)
                     if fd.name == fInit.name {
                         foundF = true
                         ft := a.resolveAstTypeInPkg(fd.ty, pkg)
@@ -3847,7 +3847,7 @@ impl Analyzer {
                 // Bind tuple / struct variant bindings into arm scope
                 let vi: usize = 0
                 while vi < ed.variants.len() {
-                    vd := ed.variants.get(vi) as *ast.VariantDecl
+                    vd := ed.variants.get(vi)
                     if vd.name == arm.variantName {
                         let bi: usize = 0
                         while bi < arm.binds.len() {
@@ -3871,7 +3871,7 @@ impl Analyzer {
                                 let ft: *types.Type = a.unknownType()
                                 let sfi: usize = 0
                                 while sfi < vd.fields.len() {
-                                    fd := vd.fields.get(sfi) as *ast.FieldDecl
+                                    fd := vd.fields.get(sfi)
                                     if fd.name == fName {
                                         ft = a.resolveAstTypeInPkg(fd.ty, enumPkg)
                                         break
@@ -3933,7 +3933,7 @@ impl Analyzer {
             let ed: *ast.EnumDecl = edOpt
             let vi: usize = 0
             while vi < ed.variants.len() {
-                vd := ed.variants.get(vi) as *ast.VariantDecl
+                vd := ed.variants.get(vi)
                 if !covered.has(vd.name) {
                     a.addDiag(me.line, me.col, "E0501", "match", arena_list.arenaConcat(a.arena, "non-exhaustive match missing variant ", vd.name), "missing match arm", "add arm or '_ =>'")
                 }
@@ -4047,7 +4047,7 @@ impl Analyzer {
                         while i < ast.exprIdListLen(args) {
                             let paramIsCopy: bool = false
                             if i < fnd.params.len() {
-                                let pd: *ast.ParamDecl = fnd.params.get(i) as *ast.ParamDecl
+                                let pd: *ast.ParamDecl = fnd.params.get(i)
                                 let pTy: *types.Type = a.resolveAstTypeInPkg(pd.ty, methodPkg)
                                 if pTy.kind == types.KIND_INT || pTy.kind == types.KIND_FLOAT || pTy.kind == types.KIND_BOOL || pTy.kind == types.KIND_CHAR || pTy.kind == types.KIND_VOID {
                                     paramIsCopy = true
@@ -4085,7 +4085,7 @@ impl Analyzer {
                                     let hasImplicitRecv: bool = fnd.params.len() > 0 && argCnt + 1 == fnd.params.len()
                                     if hasImplicitRecv {
                                         if a.exprBorrowsFromParam(cal.left, selfName, methodName, methodPkg, tainted, depth) {
-                                            let p0: *ast.ParamDecl = fnd.params.get(0) as *ast.ParamDecl
+                                            let p0: *ast.ParamDecl = fnd.params.get(0)
                                             let rtTaint: *arena_map.ArenaStrMap = arena_map.newArenaStrMap(a.arena, 16)
                                             if a.stmtBorrowsFromParam(fnd.body, p0.name, fnd.name, mPkg, rtTaint, true, depth + 1) {
                                                 return true
@@ -4098,7 +4098,7 @@ impl Analyzer {
                                         while ai < argCnt {
                                             let pIdx: usize = if hasImplicitRecv : ai + 1 ? ai
                                             if pIdx < fnd.params.len() {
-                                                let pd: *ast.ParamDecl = fnd.params.get(pIdx) as *ast.ParamDecl
+                                                let pd: *ast.ParamDecl = fnd.params.get(pIdx)
                                                 let pTy: *types.Type = a.resolveAstTypeInPkg(pd.ty, mPkg)
                                                 if pTy.kind != types.KIND_INT && pTy.kind != types.KIND_FLOAT && pTy.kind != types.KIND_BOOL && pTy.kind != types.KIND_CHAR {
                                                     if a.exprBorrowsFromParam(ast.getExprId(argsChk, ai), selfName, methodName, methodPkg, tainted, depth) {
@@ -5220,7 +5220,7 @@ impl Analyzer {
             }
             let epi: usize = 0
             while epi < fn.params.len() {
-                pd := fn.params.get(epi) as *ast.ParamDecl
+                pd := fn.params.get(epi)
                 pTyOpt := a.resolveAstTypeOpt(pd.ty, a.pkgName)
                 if pTyOpt == null {
                     a.addDiag(pd.line, pd.col, "E0201", "type", arena_list.arenaConcat(a.arena, "unknown parameter type for ", pd.name), "unknown type", "")
@@ -5249,7 +5249,7 @@ impl Analyzer {
         let parentForFn: ?*null_own.Scope = prevScope
         let hasExplicitReceiver: bool = false
         if bytes.strLen(implStruct) > 0 && fn.params.len() > 0 {
-            p0 := fn.params.get(0) as *ast.ParamDecl
+            p0 := fn.params.get(0)
             p0Opt := a.resolveAstTypeOpt(p0.ty, a.pkgName)
             if p0Opt != null {
                 let pt0: *types.Type = p0Opt
@@ -5281,7 +5281,7 @@ impl Analyzer {
                 a.own.declare(selfSym, selfPtrType, true, false, null)
                 let fi: usize = 0
                 while fi < sd.fields.len() {
-                    fd := sd.fields.get(fi) as *ast.FieldDecl
+                    fd := sd.fields.get(fi)
                     ft := a.resolveAstTypeInPkg(fd.ty, a.pkgName)
                     fsym := arena_list.arenaAllocZeroed(a.arena, sizeof(null_own.Symbol)) as *null_own.Symbol
                     fsym.name = arena_list.arenaDupStr(a.arena, fd.name)
@@ -5317,7 +5317,7 @@ impl Analyzer {
 
         let pi: usize = 0
         while pi < fn.params.len() {
-            pd := fn.params.get(pi) as *ast.ParamDecl
+            pd := fn.params.get(pi)
             pTypeOpt := a.resolveAstTypeOpt(pd.ty, a.pkgName)
             let pType: *types.Type = a.unknownType()
             if pTypeOpt == null {
@@ -5384,15 +5384,15 @@ pub {
         }
         let fi: usize = 0
         while fi < prog.funcs.len() {
-            a.analyzeFunc(prog.funcs.get(fi) as *ast.FuncDecl, "")
+            a.analyzeFunc(prog.funcs.get(fi), "")
             fi = fi + 1
         }
         let ii: usize = 0
         while ii < prog.impls.len() {
-            ib := prog.impls.get(ii) as *ast.ImplBlock
+            ib := prog.impls.get(ii)
             let mi: usize = 0
             while mi < ib.methods.len() {
-                a.analyzeFunc(ib.methods.get(mi) as *ast.FuncDecl, ib.typeName)
+                a.analyzeFunc(ib.methods.get(mi), ib.typeName)
                 mi = mi + 1
             }
             ii = ii + 1

@@ -17,7 +17,7 @@ func test_frontend_comments_and_ternary_parse() {
     prog := parser.parseProgram(a, src, "ternary.sib")
     assertEq(prog.errors.len(), usize(0))
     assertEq(prog.funcs.len(), usize(1))
-    fn := prog.funcs.get(0) as *ast.FuncDecl
+    fn := prog.funcs.get(0)
     assertEq(fn.name, "pick")
     a.destroy()
 }

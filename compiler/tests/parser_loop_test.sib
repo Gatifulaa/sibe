@@ -27,7 +27,7 @@ func test_parser_go_style_array_type_no_loop() {
     let foundTry: bool = false
     let i: usize = 0
     while i < prog.errors.len() {
-        pe := prog.errors.get(i) as *ast.ParseError
+        pe := prog.errors.get(i)
         if bytes.strContains(pe.help, "[*i32; 2]") {
             foundTry = true
         }
@@ -64,7 +64,7 @@ func test_parser_array_repeat_syntax_no_loop() {
     let foundMsg: bool = false
     let i: usize = 0
     while i < prog.errors.len() {
-        pe := prog.errors.get(i) as *ast.ParseError
+        pe := prog.errors.get(i)
         if bytes.strContains(pe.msg, "array repeat syntax") {
             foundMsg = true
         }

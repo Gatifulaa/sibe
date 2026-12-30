@@ -17,7 +17,8 @@ func mergeImplCG(a: *mem.Arena, implMap: *arena_map.ArenaStrMap, key: string, ib
         cp := arena_list.arenaAllocZeroed(a, sizeof(ast.ImplBlock)) as *ast.ImplBlock
         cp.typeName = arena_list.arenaDupStr(a, ib.typeName)
         cp.isPub = ib.isPub
-        cp.methods = arena_list.newArenaList(a, ib.methods.len() + 4)
+        let cpMethods: List<*ast.FuncDecl> = []
+        cp.methods = cpMethods
         cp.line = ib.line
         cp.col = ib.col
         let i: usize = 0
@@ -79,7 +80,7 @@ pub {
                         let st: *ast.StructDecl = stOpt
                         let idx: usize = 0
                         while idx < st.fields.len() {
-                            f := st.fields.get(idx) as *ast.FieldDecl
+                            f := st.fields.get(idx)
                             if f.name == t.text {
                                 structLLVM := arena_list.arenaConcat(cg.arena, "%", cg.mangleName(cg.packageName, st.name))
                                 structPtr := loadSelfStructPtr(cg, structLLVM)
@@ -177,7 +178,7 @@ pub {
         structLLVM := arena_list.arenaConcat(cg.arena, "%", cg.mangleName(pkg, structSibe.name))
         let idx: usize = 0
         while idx < st.fields.len() {
-            f := st.fields.get(idx) as *ast.FieldDecl
+            f := st.fields.get(idx)
             if f.name == fa.text {
                 fieldSibe := cg.resolveSibeTypeInPkg(f.ty, pkg)
                 fieldPtr := cg.newTemp()
@@ -294,7 +295,7 @@ pub {
             out.appendStr("(ptr %__env")
             let pi: usize = 0
             while pi < fn.params.len() {
-                pd := fn.params.get(pi) as *ast.ParamDecl
+                pd := fn.params.get(pi)
                 pSibe := cg.resolveSibeTypeInPkg(pd.ty, defPkg)
                 pLLVM := cg.llvmTypeFromSibe(pSibe)
                 out.appendStr(", ")
@@ -323,7 +324,7 @@ pub {
             let ai: usize = 0
             while ai < fn.params.len() {
                 if ai > 0 { out.appendStr(", ") }
-                pd := fn.params.get(ai) as *ast.ParamDecl
+                pd := fn.params.get(ai)
                 pSibe := cg.resolveSibeTypeInPkg(pd.ty, defPkg)
                 pLLVM := cg.llvmTypeFromSibe(pSibe)
                 out.appendStr(pLLVM)
@@ -698,7 +699,7 @@ pub {
                     let st: *ast.StructDecl = stOpt
                     let idx: usize = 0
                     while idx < st.fields.len() {
-                        f := st.fields.get(idx) as *ast.FieldDecl
+                        f := st.fields.get(idx)
                         if f.name == id.text {
                             structLLVM := arena_list.arenaConcat(cg.arena, "%", cg.mangleName(cg.packageName, st.name))
                             structPtr := loadSelfStructPtr(cg, structLLVM)
@@ -2040,7 +2041,7 @@ pub {
             if fnAST != null {
                 let fn: *ast.FuncDecl = fnAST
                 if i < fn.params.len() {
-                    pd := fn.params.get(i) as *ast.ParamDecl
+                    pd := fn.params.get(i)
                     pSibe = cg.resolveSibeTypeInPkg(pd.ty, defPkg)
                 }
             }
@@ -2615,7 +2616,7 @@ vb.appendStr("__")
                 varLLVM := vb.toString()
                 let idx: usize = 0
                 while idx < v.fields.len() {
-                    f := v.fields.get(idx) as *ast.FieldDecl
+                    f := v.fields.get(idx)
                     feOpt := findFieldInit(sl.items, f.name)
                     if !ast.isNoExpr(feOpt) {
                         fSibe := cg.resolveSibeTypeInPkg(f.ty, pkg)
@@ -2669,7 +2670,7 @@ vb.appendStr("__")
         let st: *ast.StructDecl = stOpt
         let idx: usize = 0
         while idx < st.fields.len() {
-            f := st.fields.get(idx) as *ast.FieldDecl
+            f := st.fields.get(idx)
             feOpt := findFieldInit(sl.items, f.name)
             if !ast.isNoExpr(feOpt) {
                 fieldSibe := cg.resolveSibeTypeInPkg(f.ty, pkg)
@@ -3227,7 +3228,7 @@ vb.appendStr("__")
                 if methodOpt != null {
                     let mfn: *ast.FuncDecl = methodOpt
                     if mfn.params.len() > 0 {
-                        p0 := mfn.params.get(0) as *ast.ParamDecl
+                        p0 := mfn.params.get(0)
                         firstSibe := cg.resolveSibeTypeInPkg(p0.ty, pkg)
                         if ((firstSibe.kind == types.KIND_STRUCT || firstSibe.kind == types.KIND_ENUM) && firstSibe.name == structType.name) ||
                            (firstSibe.kind == types.KIND_POINTER && firstSibe.elem != null && firstSibe.elem.kind == types.KIND_STRUCT && firstSibe.elem.name == structType.name) {
@@ -3281,7 +3282,7 @@ vb.appendStr("__")
                         let mfn: *ast.FuncDecl = methodOpt
                         pIdx := if passReceiver && hasExplicitReceiver : ai + 1 ? ai
                         if pIdx < mfn.params.len() {
-                            pd := mfn.params.get(pIdx) as *ast.ParamDecl
+                            pd := mfn.params.get(pIdx)
                             pSibe = cg.resolveSibeTypeInPkg(pd.ty, pkg)
                         }
                     }
@@ -3600,7 +3601,7 @@ lv.sibeType = fSibe
                         if fbName != "_" {
                             let fi: usize = 0
                             while fi < v.fields.len() {
-                                f := v.fields.get(fi) as *ast.FieldDecl
+                                f := v.fields.get(fi)
                                 if f.name == fbName {
                                     fSibe := cg.resolveSibeTypeInPkg(f.ty, pkg)
                                     fLLVM := cg.llvmTypeFromSibe(fSibe)
@@ -6468,7 +6469,7 @@ out.appendStr(funcName)
         let i: usize = 0
         while i < fn.params.len() {
             if i > 0 { out.appendStr(", ") }
-            pd := fn.params.get(i) as *ast.ParamDecl
+            pd := fn.params.get(i)
             pSibe := cg.resolveSibeType(pd.ty)
             pLLVM := cg.llvmTypeFromSibe(pSibe)
             out.appendStr(pLLVM)
@@ -6521,7 +6522,7 @@ lv.allocaName = alloca
 
         let hasExplicitReceiver: bool = false
         if method.params.len() > 0 {
-            p0 := method.params.get(0) as *ast.ParamDecl
+            p0 := method.params.get(0)
             fs := cg.resolveSibeType(p0.ty)
             if ((fs.kind == types.KIND_STRUCT || fs.kind == types.KIND_ENUM) && fs.name == typeName) ||
                (fs.kind == types.KIND_POINTER && fs.elem != null && fs.elem.kind == types.KIND_STRUCT && fs.elem.name == typeName) {
@@ -6557,7 +6558,7 @@ pi.llvmType = arena_list.arenaDupStr(cg.arena, receiverLLVM)
         let i: usize = 0
         while i < method.params.len() {
             if !hasExplicitReceiver || i > 0 { out.appendStr(", ") }
-            pd := method.params.get(i) as *ast.ParamDecl
+            pd := method.params.get(i)
             pSibe := cg.resolveSibeType(pd.ty)
             pLLVM := cg.llvmTypeFromSibe(pSibe)
             out.appendStr(pLLVM)
@@ -6983,31 +6984,31 @@ out.appendStr(retLLVM)
             p := if bytes.strLen(prog.packageName) == 0 : pkg ? prog.packageName
             let si: usize = 0
             while si < prog.structs.len() {
-                s := prog.structs.get(si) as *ast.StructDecl
+                s := prog.structs.get(si)
                 cg.structTypes.set(s.name, s as *u8)
                 cg.structTypes.set(cg.mangleName(p, s.name), s as *u8)
                 si = si + 1
             }
             let ei: usize = 0
             while ei < prog.enums.len() {
-                en := prog.enums.get(ei) as *ast.EnumDecl
+                en := prog.enums.get(ei)
                 cg.enumTypes.set(en.name, en as *u8)
                 cg.enumTypes.set(cg.mangleName(p, en.name), en as *u8)
                 ei = ei + 1
             }
             let fi: usize = 0
             while fi < prog.funcs.len() {
-                fn := prog.funcs.get(fi) as *ast.FuncDecl
+                fn := prog.funcs.get(fi)
                 cg.funcDecls.set(cg.mangleName(p, fn.name), fn as *u8)
                 fi = fi + 1
             }
             let ii: usize = 0
             while ii < prog.impls.len() {
-                ib := prog.impls.get(ii) as *ast.ImplBlock
+                ib := prog.impls.get(ii)
                 mergeImplCG(cg.arena, cg.impls, cg.mangleName(p, ib.typeName), ib)
                 let mi: usize = 0
                 while mi < ib.methods.len() {
-                    m := ib.methods.get(mi) as *ast.FuncDecl
+                    m := ib.methods.get(mi)
                     mfn := arena_list.arenaConcat(cg.arena, arena_list.arenaConcat(cg.arena, ib.typeName, "_"), m.name)
                     cg.funcDecls.set(cg.mangleName(p, mfn), m as *u8)
                     if prog != targetProg && p != pkg {
@@ -7120,7 +7121,7 @@ gv.llvmType = arena_list.arenaDupStr(cg.arena, llvmTy)
         let mainFuncOpt: ?*ast.FuncDecl = null
         let fi: usize = 0
         while fi < targetProg.funcs.len() {
-            fn := targetProg.funcs.get(fi) as *ast.FuncDecl
+            fn := targetProg.funcs.get(fi)
             if fn.isExtern {
                 cg.externalDecls.set(arena_list.arenaConcat(cg.arena, "extern_", fn.name), __str_to_ptr(cg.formatFuncDecl(pkg, "", fn)))
                 fi = fi + 1
@@ -7136,10 +7137,10 @@ gv.llvmType = arena_list.arenaDupStr(cg.arena, llvmTy)
         }
         let ii: usize = 0
         while ii < targetProg.impls.len() {
-            ib := targetProg.impls.get(ii) as *ast.ImplBlock
+            ib := targetProg.impls.get(ii)
             let mi: usize = 0
             while mi < ib.methods.len() {
-                cg.funcDefsIR.push(__str_to_ptr(generateMethodDef(cg, ib.typeName, ib.methods.get(mi) as *ast.FuncDecl)))
+                cg.funcDefsIR.push(__str_to_ptr(generateMethodDef(cg, ib.typeName, ib.methods.get(mi))))
                 mi = mi + 1
             }
             ii = ii + 1
@@ -7269,31 +7270,31 @@ out.appendStr(cg.tgt.triple)
             pkg := if bytes.strLen(prog.packageName) == 0 : entryPkg ? prog.packageName
             let si: usize = 0
             while si < prog.structs.len() {
-                s := prog.structs.get(si) as *ast.StructDecl
+                s := prog.structs.get(si)
                 cg.structTypes.set(s.name, s as *u8)
                 cg.structTypes.set(cg.mangleName(pkg, s.name), s as *u8)
                 si = si + 1
             }
             let ei: usize = 0
             while ei < prog.enums.len() {
-                en := prog.enums.get(ei) as *ast.EnumDecl
+                en := prog.enums.get(ei)
                 cg.enumTypes.set(en.name, en as *u8)
                 cg.enumTypes.set(cg.mangleName(pkg, en.name), en as *u8)
                 ei = ei + 1
             }
             let fi: usize = 0
             while fi < prog.funcs.len() {
-                fn := prog.funcs.get(fi) as *ast.FuncDecl
+                fn := prog.funcs.get(fi)
                 cg.funcDecls.set(cg.mangleName(pkg, fn.name), fn as *u8)
                 fi = fi + 1
             }
             let ii: usize = 0
             while ii < prog.impls.len() {
-                ib := prog.impls.get(ii) as *ast.ImplBlock
+                ib := prog.impls.get(ii)
                 mergeImplCG(cg.arena, cg.impls, cg.mangleName(pkg, ib.typeName), ib)
                 let mi: usize = 0
                 while mi < ib.methods.len() {
-                    m := ib.methods.get(mi) as *ast.FuncDecl
+                    m := ib.methods.get(mi)
                     mfn := arena_list.arenaConcat(cg.arena, arena_list.arenaConcat(cg.arena, ib.typeName, "_"), m.name)
                     cg.funcDecls.set(cg.mangleName(pkg, mfn), m as *u8)
                     mi = mi + 1
@@ -7323,7 +7324,7 @@ out.appendStr(cg.tgt.triple)
             }
             let fi: usize = 0
             while fi < prog.funcs.len() {
-                fn := prog.funcs.get(fi) as *ast.FuncDecl
+                fn := prog.funcs.get(fi)
                 if fn.isExtern {
                     cg.externalDecls.set(arena_list.arenaConcat(cg.arena, "extern_", fn.name), __str_to_ptr(cg.formatFuncDecl(pkg, "", fn)))
                     fi = fi + 1
@@ -7339,10 +7340,10 @@ out.appendStr(cg.tgt.triple)
             }
             let ii: usize = 0
             while ii < prog.impls.len() {
-                ib := prog.impls.get(ii) as *ast.ImplBlock
+                ib := prog.impls.get(ii)
                 let mi: usize = 0
                 while mi < ib.methods.len() {
-                    cg.funcDefsIR.push(__str_to_ptr(generateMethodDef(cg, ib.typeName, ib.methods.get(mi) as *ast.FuncDecl)))
+                    cg.funcDefsIR.push(__str_to_ptr(generateMethodDef(cg, ib.typeName, ib.methods.get(mi))))
                     mi = mi + 1
                 }
                 ii = ii + 1

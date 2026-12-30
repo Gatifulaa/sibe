@@ -156,7 +156,7 @@ pub {
         pub name: string,
         pub isPub: bool,
         pub doc: string,
-        pub fields: *arena_list.ArenaList,
+        pub fields: List<*FieldDecl>,
         pub line: usize,
         pub col: usize
     }
@@ -164,7 +164,7 @@ pub {
     struct VariantDecl {
         pub name: string,
         pub tupleTypes: *TypeIdList,
-        pub fields: *arena_list.ArenaList,
+        pub fields: List<*FieldDecl>,
         pub line: usize,
         pub col: usize
     }
@@ -173,7 +173,7 @@ pub {
         pub name: string,
         pub isPub: bool,
         pub doc: string,
-        pub variants: *arena_list.ArenaList,
+        pub variants: List<*VariantDecl>,
         pub line: usize,
         pub col: usize
     }
@@ -186,7 +186,7 @@ pub {
         pub externAbi: string,
         pub isTest: bool,
         pub doc: string,
-        pub params: *arena_list.ArenaList,
+        pub params: List<*ParamDecl>,
         pub retTy: TypeId,
         pub body: StmtId,
         pub line: usize,
@@ -198,7 +198,7 @@ pub {
     struct ImplBlock {
         pub typeName: string,
         pub isPub: bool,
-        pub methods: *arena_list.ArenaList,
+        pub methods: List<*FuncDecl>,
         pub line: usize,
         pub col: usize
     }
@@ -217,13 +217,13 @@ pub {
         pub filename: string,
         pub source: string,
         pub astArena: *AstArena,
-        pub imports: *arena_list.ArenaList,
-        pub structs: *arena_list.ArenaList,
-        pub enums: *arena_list.ArenaList,
-        pub impls: *arena_list.ArenaList,
-        pub funcs: *arena_list.ArenaList,
+        pub imports: List<*ImportDecl>,
+        pub structs: List<*StructDecl>,
+        pub enums: List<*EnumDecl>,
+        pub impls: List<*ImplBlock>,
+        pub funcs: List<*FuncDecl>,
         pub stmts: *StmtIdList,
-        pub errors: *arena_list.ArenaList
+        pub errors: List<*ParseError>
     }
 
     func newProgram(a: *mem.Arena, filename: string, src: string) *Program {
@@ -232,13 +232,19 @@ pub {
         p.filename = arena_list.arenaDupStr(a, filename)
         p.source = arena_list.arenaDupStr(a, src)
         p.astArena = newAstArena(a, __next_arena_id())
-        p.imports = arena_list.newArenaList(a, 8)
-        p.structs = arena_list.newArenaList(a, 16)
-        p.enums = arena_list.newArenaList(a, 8)
-        p.impls = arena_list.newArenaList(a, 16)
-        p.funcs = arena_list.newArenaList(a, 32)
+        let imps: List<*ImportDecl> = []
+        let sts: List<*StructDecl> = []
+        let ens: List<*EnumDecl> = []
+        let ibs: List<*ImplBlock> = []
+        let fns: List<*FuncDecl> = []
+        let ers: List<*ParseError> = []
+        p.imports = imps
+        p.structs = sts
+        p.enums = ens
+        p.impls = ibs
+        p.funcs = fns
         p.stmts = newStmtIdList(a, 16)
-        p.errors = arena_list.newArenaList(a, 8)
+        p.errors = ers
         p
     }
 

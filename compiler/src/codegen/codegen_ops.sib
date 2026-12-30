@@ -1062,7 +1062,7 @@ pub {
     func findEnumVariant(en: *ast.EnumDecl, name: string, idxOut: *usize) ?*ast.VariantDecl {
         let i: usize = 0
         while i < en.variants.len() {
-            v := en.variants.get(i) as *ast.VariantDecl
+            v := en.variants.get(i)
             if v.name == name {
                 *idxOut = i
                 return v
@@ -1091,7 +1091,7 @@ pub {
                 let maxPaySize: i64 = 0
                 let vi: usize = 0
                 while vi < en.variants.len() {
-                    v := en.variants.get(vi) as *ast.VariantDecl
+                    v := en.variants.get(vi)
                     let off: i64 = 0
                     let va: i64 = 1
                     let ti: usize = 0
@@ -1105,7 +1105,7 @@ pub {
                     }
                     let fi: usize = 0
                     while fi < v.fields.len() {
-                        f := v.fields.get(fi) as *ast.FieldDecl
+                        f := v.fields.get(fi)
                         let fa: i64 = 1
                         fs := cg.sibeTypeSizeAndAlign(cg.resolveSibeTypeInPkg(f.ty, pkg), 0, &fa)
                         off = codegen_types.alignUp(off, fa) + fs
@@ -1159,7 +1159,7 @@ pub {
         ptypes := arena_list.newArenaList(cg.arena, fn.params.len())
         let pi: usize = 0
         while pi < fn.params.len() {
-            pd := fn.params.get(pi) as *ast.ParamDecl
+            pd := fn.params.get(pi)
             ptypes.push(cg.resolveSibeTypeInPkg(pd.ty, pkg) as *u8)
             pi = pi + 1
         }
@@ -1201,7 +1201,7 @@ pub {
                         let st: *ast.StructDecl = stOpt
                         let fi: usize = 0
                         while fi < st.fields.len() {
-                            f := st.fields.get(fi) as *ast.FieldDecl
+                            f := st.fields.get(fi)
                             if f.name == e.text {
                                 return cg.resolveSibeType(f.ty)
                             }
@@ -1360,7 +1360,7 @@ pub {
                         let st: *ast.StructDecl = stOpt
                         let fi: usize = 0
                         while fi < st.fields.len() {
-                            f := st.fields.get(fi) as *ast.FieldDecl
+                            f := st.fields.get(fi)
                             if f.name == e.text {
                                 return cg.resolveSibeTypeInPkg(f.ty, pkg)
                             }
