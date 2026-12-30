@@ -1,10 +1,10 @@
 pub {
     struct AtomicI64 {
-        pub inner: *i64
+        inner: *i64
     }
 
     struct AtomicBool {
-        pub inner: *i64
+        inner: *i64
     }
 
     func atomicI64(init: i64) AtomicI64 {

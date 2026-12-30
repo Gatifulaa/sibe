@@ -89,6 +89,18 @@ pub {
         pub col: usize
     }
 
+    struct ClosureCapture {
+        pub name: string,
+        pub isMut: bool
+    }
+
+    func newClosureCapture(a: *mem.Arena, name: string, isMut: bool) *ClosureCapture {
+        unsafe c := arena_list.arenaAllocZeroed(a, sizeof(ClosureCapture)) as *ClosureCapture
+        c.name = arena_list.arenaDupStr(a, name)
+        c.isMut = isMut
+        c
+    }
+
     struct MatchArmNode {
         pub isWildcard: bool,
         pub enumName: string,

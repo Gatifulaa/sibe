@@ -115,6 +115,10 @@ pub {
         pub isVerifiedRef: bool,
         pub isBorrowedStr: bool,
         pub isBorrowedStrParam: bool,
+        pub isMoveOnlyClosure: bool,
+        pub isSendSafeClosure: bool,
+        pub hasClosureInfo: bool,
+        pub nonSendReason: string,
         pub moveFunc: string,
         pub moveParam: string,
         pub moveLine: usize,
@@ -632,6 +636,61 @@ pub impl OwnershipTracker {
         vo.state = OWN_MOVED
         vo.moveFunc = arena_list.arenaDupStr(ot.arena, fnName)
         vo.moveParam = arena_list.arenaDupStr(ot.arena, paramName)
+        vo.moveLine = line
+    }
+
+    func markMovedByClosure(ot: *OwnershipTracker, sym: *Symbol, line: usize, col: usize) {
+        unsafe vOpt := ot.vars.get(sym as *u8)
+        if vOpt == null { return }
+        unsafe vo := vOpt as *VarOwnership
+        if vo.state == OWN_MOVED { return }
+        if ot.hasActiveBorrows(sym) {
+            pushOwnErr(ot, line, col, "E0602", arena_list.arenaConcat(ot.arena, "cannot move borrowed variable '", arena_list.arenaConcat(ot.arena, sym.name, "'")), "note: end active borrows before capturing in a closure")
+            return
+        }
+        if ot.loopStack.len() > 0 {
+            unsafe lp := ot.loopStack.get(ot.loopStack.len() - 1) as *i32
+            if vo.scopeDepth < *lp {
+                pushOwnErr(ot, line, col, "E0602", arena_list.arenaConcat(ot.arena, "cannot move variable '", arena_list.arenaConcat(ot.arena, sym.name, "' declared outside loop")), "note: create or move the value inside the loop or capture it before the loop")
+                return
+            }
+        }
+        vo.state = OWN_MOVED
+        vo.moveFunc = "closure"
+        vo.moveParam = arena_list.arenaDupStr(ot.arena, sym.name)
+        vo.moveLine = line
+    }
+
+    func setClosureInfo(ot: *OwnershipTracker, sym: *Symbol, moveOnly: bool, sendSafe: bool, reason: string) {
+        unsafe vOpt := ot.vars.get(sym as *u8)
+        if vOpt == null { return }
+        unsafe vo := vOpt as *VarOwnership
+        vo.hasClosureInfo = true
+        vo.isMoveOnlyClosure = moveOnly
+        vo.isSendSafeClosure = sendSafe
+        vo.nonSendReason = arena_list.arenaDupStr(ot.arena, reason)
+    }
+
+    func markMoveOnlyClosureMoved(ot: *OwnershipTracker, sym: *Symbol, sink: string, line: usize, col: usize) {
+        unsafe vOpt := ot.vars.get(sym as *u8)
+        if vOpt == null { return }
+        unsafe vo := vOpt as *VarOwnership
+        if !vo.isMoveOnlyClosure { return }
+        if vo.state == OWN_MOVED { return }
+        if ot.hasActiveBorrows(sym) {
+            pushOwnErr(ot, line, col, "E0602", arena_list.arenaConcat(ot.arena, "cannot move borrowed closure '", arena_list.arenaConcat(ot.arena, sym.name, "'")), "note: end active borrows before moving this closure")
+            return
+        }
+        if ot.loopStack.len() > 0 {
+            unsafe lp := ot.loopStack.get(ot.loopStack.len() - 1) as *i32
+            if vo.scopeDepth < *lp {
+                pushOwnErr(ot, line, col, "E0602", arena_list.arenaConcat(ot.arena, "cannot move closure '", arena_list.arenaConcat(ot.arena, sym.name, "' declared outside loop")), "note: create the closure inside the loop or move it after the loop")
+                return
+            }
+        }
+        vo.state = OWN_MOVED
+        vo.moveFunc = arena_list.arenaDupStr(ot.arena, sink)
+        vo.moveParam = arena_list.arenaDupStr(ot.arena, sym.name)
         vo.moveLine = line
     }
 

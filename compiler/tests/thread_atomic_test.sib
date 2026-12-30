@@ -116,7 +116,10 @@ func test_std_thread_spawn_join_and_contention() {
         http.text(200, "mt-pong")
     })
     srvWorker :== thread.spawn(func() i64 {
-        if srv.acceptOnce() : i64(1) ? i64(0)
+        let s: http.Server = srv
+        ok := s.acceptOnce()
+        s.close()
+        if ok : i64(1) ? i64(0)
     })
     let ub: bytes.Bytes = bytes.fromString("http://127.0.0.1:")
     ub.appendU64(u64(port))
@@ -132,7 +135,6 @@ func test_std_thread_spawn_join_and_contention() {
         assert(bts == "mt-pong", "expected mt-pong body")
     }
     assertEq(srvWorker.join(), i64(1))
-    srv.close()
 }
 
 @test

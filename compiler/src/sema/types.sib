@@ -33,6 +33,7 @@ pub {
         pub signed: bool,
         pub isSize: bool,
         pub untyped: bool,
+        pub isMoveOnly: bool,
         pub elem: ?*Type,
         pub params: ?*arena_list.ArenaList,
         pub size: i64,
@@ -232,9 +233,16 @@ pub {
         if tOpt == null { return true }
         let t: *Type = tOpt
         if t.kind == KIND_OPTIONAL { return isCopyType(t.elem) }
+        if t.kind == KIND_FUNC { return !t.isMoveOnly }
         if t.kind == KIND_FALLIBLE { return false }
         if t.kind == KIND_ERROR { return false }
-        if t.kind == KIND_STRUCT || t.kind == KIND_ENUM || t.kind == KIND_ARRAY || t.kind == KIND_GENERIC { return false }
+        if t.kind == KIND_STRUCT {
+            if (t.pkg == "atomic" || bytes.strLen(t.pkg) == 0) && (t.name == "AtomicI64" || t.name == "AtomicBool") {
+                return true
+            }
+            return false
+        }
+        if t.kind == KIND_ENUM || t.kind == KIND_ARRAY || t.kind == KIND_GENERIC { return false }
         true
     }
 
