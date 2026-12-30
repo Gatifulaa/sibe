@@ -233,7 +233,7 @@ pub {
         if t.kind == KIND_OPTIONAL { return isCopyType(t.elem) }
         if t.kind == KIND_FALLIBLE { return false }
         if t.kind == KIND_ERROR { return false }
-        if t.kind == KIND_STRUCT || t.kind == KIND_ENUM || t.kind == KIND_ARRAY { return false }
+        if t.kind == KIND_STRUCT || t.kind == KIND_ENUM || t.kind == KIND_ARRAY || t.kind == KIND_GENERIC { return false }
         true
     }
 

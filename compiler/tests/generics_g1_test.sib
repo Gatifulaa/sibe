@@ -313,3 +313,19 @@ func test_generic_ptr_receivers_and_map_string_optional() {
     let miss2: ?string = mp.get("nope")
     assert(miss2 == null, "*Map<string>.get miss")
 }
+
+@test
+func test_generic_list_and_map_enforce_move() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // Move via `ys := xs` rejects subsequent use with E0602
+    assertHasErr(a, "func main() { let xs: List<i32> = []\nys := xs\n_ := xs.len()\n_ := ys.len() }\n", "list_move_e0602.sib", "E0602")
+    assertHasErr(a, "func main() { let m: Map<i32> = []\nm2 := m\n_ := m.len()\n_ := m2.len() }\n", "map_move_e0602.sib", "E0602")
+
+    // Move via `::` param rejects subsequent use with E0620
+    assertHasErr(a, "func takeList(xs:: List<i32>) usize { xs.len() }\nfunc main() { let xs: List<i32> = []\n_ := takeList(xs)\n_ := takeList(xs) }\n", "list_move_e0620.sib", "E0620")
+    assertHasErr(a, "func takeMap(m:: Map<i32>) usize { m.len() }\nfunc main() { let m: Map<i32> = []\n_ := takeMap(m)\n_ := takeMap(m) }\n", "map_move_e0620.sib", "E0620")
+
+    a.destroy()
+}
