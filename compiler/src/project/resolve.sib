@@ -226,7 +226,7 @@ func resolveDepRoots(a: *mem.Arena, m: *gtt.Manifest, projDir: string, errOut: *
     roots := arena_list.newArenaList(a, 8)
     let i: usize = 0
     while i < m.deps.len() {
-        d := m.deps.get(i) as *gtt.DepSpec
+        d := m.deps.get(i)
         if d.isLocal && !d.isNative {
             depDir := resolveFromBase(a, projDir, d.spec)
             if !os.isDir(depDir) {

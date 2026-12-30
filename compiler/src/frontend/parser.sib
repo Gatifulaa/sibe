@@ -31,7 +31,7 @@ func parseImportSegmentOk(k: i32) bool {
 
 struct Parser {
     arena: *mem.Arena,
-    tokens: *arena_list.ArenaList,
+    tokens: List<*lexer.Token>,
     pos: usize,
     prog: *ast.Program,
     allowStructLit: bool,
@@ -85,17 +85,17 @@ func fmtHybridHelp(a: *mem.Arena, kw: string, name: string, shortOp: string) str
 impl Parser {
     func cur(p: *Parser) *lexer.Token {
         if p.pos >= p.tokens.len() {
-            return p.tokens.get(p.tokens.len() - 1) as *lexer.Token
+            return p.tokens.get(p.tokens.len() - 1)
         }
-        p.tokens.get(p.pos) as *lexer.Token
+        p.tokens.get(p.pos)
     }
 
     func peek(p: *Parser) *lexer.Token {
         nxt := p.pos + 1
         if nxt >= p.tokens.len() {
-            return p.tokens.get(p.tokens.len() - 1) as *lexer.Token
+            return p.tokens.get(p.tokens.len() - 1)
         }
-        p.tokens.get(nxt) as *lexer.Token
+        p.tokens.get(nxt)
     }
 
     func atKind(p: *Parser, kind: i32) bool {
@@ -1686,7 +1686,7 @@ impl Parser {
             opTok := p.cur()
             okKind := opTok.kind
             if p.pos > 0 {
-                prevTok := p.tokens.get(p.pos - 1) as *lexer.Token
+                prevTok := p.tokens.get(p.pos - 1)
                 if opTok.line > prevTok.line {
                     if okKind == lexer.TOK_ASTERISK || okKind == lexer.TOK_MINUS ||
                        okKind == lexer.TOK_AMPERSAND || okKind == lexer.TOK_TILDE ||
@@ -1918,7 +1918,7 @@ pub {
 
         let li: usize = 0
         while li < lexRes.errors.len() {
-            le := lexRes.errors.get(li) as *lexer.LexError
+            le := lexRes.errors.get(li)
             pe := arena_list.arenaAllocZeroed(a, sizeof(ast.ParseError)) as *ast.ParseError
             pe.filename = arena_list.arenaDupStr(a, le.filename)
             pe.line = le.line

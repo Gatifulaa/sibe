@@ -45,7 +45,7 @@ pub {
         pub ok: bool,
         pub err: string,
         pub pkg: PackageInfo,
-        pub deps: *arena_list.ArenaList,
+        pub deps: List<*DepSpec>,
         pub dev: BuildProfile,
         pub rel: BuildProfile,
         pub noOpt: BuildProfile,
@@ -86,7 +86,8 @@ pub {
             license: "MIT",
             homepage: ""
         }
-        m.deps = arena_list.newArenaList(a, 8)
+        let ds: List<*DepSpec> = []
+        m.deps = ds
         m.dev = defaultProfile("dev")
         m.rel = defaultProfile("release")
         m.noOpt = defaultProfile("no-opt")
@@ -152,7 +153,8 @@ func makeErrManifest(a: *mem.Arena, filename: string, line: i64, msg: string) *M
     b.appendStr(msg)
     m.ok = false
     m.err = b.toString()
-    m.deps = arena_list.newArenaList(a, 2)
+    let ds: List<*DepSpec> = []
+    m.deps = ds
     m.pkg.authors = arena_list.newArenaList(a, 2)
     m
 }
@@ -341,7 +343,8 @@ pub {
         m.ok = true
         m.err = ""
         m.pkg.authors = arena_list.newArenaList(a, 4)
-        m.deps = arena_list.newArenaList(a, 8)
+        let ds: List<*DepSpec> = []
+        m.deps = ds
         m.dev = defaultProfile("dev")
         m.rel = defaultProfile("release")
         m.noOpt = defaultProfile("no-opt")
@@ -435,7 +438,7 @@ pub {
                         dep.spec = arena_list.arenaDupStr(a, val)
                         dep.isLocal = loc && !nat
                         dep.isNative = nat
-                        m.deps.push(dep as *u8)
+                        m.deps.push(dep)
                     } else if sec == SEC_RELEASE {
                         pErr := applyProfField(a, &m.rel, key, val)
                         if bytes.strLen(pErr) > 0 { return makeErrManifest(a, filename, lineNum, pErr) }
@@ -489,7 +492,7 @@ pub {
         }
         let i: usize = 0
         while i < m.deps.len() {
-            d := m.deps.get(i) as *DepSpec
+            d := m.deps.get(i)
             if d.name == nt {
                 d.spec = arena_list.arenaDupStr(a, st)
                 d.isLocal = loc && !nat
@@ -503,7 +506,7 @@ pub {
         nd.spec = arena_list.arenaDupStr(a, st)
         nd.isLocal = loc && !nat
         nd.isNative = nat
-        m.deps.push(nd as *u8)
+        m.deps.push(nd)
         ""
     }
 
@@ -554,7 +557,7 @@ pub {
             buf.appendStr("\n@deps\n")
             let di: usize = 0
             while di < m.deps.len() {
-                d := m.deps.get(di) as *DepSpec
+                d := m.deps.get(di)
                 buf.appendStr(d.name)
                 buf.appendStr(": ")
                 buf.appendLine(d.spec)
@@ -580,9 +583,9 @@ func test_gtt_parse_and_format() {
     assertEq(__ptr_to_str(m.pkg.authors.get(0)), "Aaron")
     assertEq(__ptr_to_str(m.pkg.authors.get(1)), "Matias")
     assertEq(m.deps.len(), usize(3))
-    d0 := m.deps.get(0) as *DepSpec
-    d1 := m.deps.get(1) as *DepSpec
-    d2 := m.deps.get(2) as *DepSpec
+    d0 := m.deps.get(0)
+    d1 := m.deps.get(1)
+    d2 := m.deps.get(2)
     assertEq(d0.name, "pkg-a")
     assertEq(d0.spec, "^1.2.0")
     assert(!d0.isLocal, "pkg-a should be remote")

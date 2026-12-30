@@ -94,7 +94,7 @@ pub {
         b.toString()
     }
 
-    func formatDiagMultiColor(a: *mem.Arena, level: string, filename: string, code: string, line: usize, col: usize, source: string, msg: string, spans: *arena_list.ArenaList, help: string, useColor: bool) string {
+    func formatDiagMultiColor(a: *mem.Arena, level: string, filename: string, code: string, line: usize, col: usize, source: string, msg: string, spans: List<*DiagSpan>, help: string, useColor: bool) string {
         let lvl: string = if bytes.strLen(level) == 0 : "error" ? level
         let fn: string = if bytes.strLen(filename) == 0 : "<input>" ? filename
         let ln: usize = if line < 1 : usize(1) ? line
@@ -138,7 +138,7 @@ pub {
             sorted := arena_list.newArenaList(a, nSpans)
             let si: usize = 0
             while si < nSpans {
-                sorted.push(spans.get(si))
+                sorted.push(spans.get(si) as *u8)
                 si = si + 1
             }
             si = 1
@@ -295,7 +295,7 @@ pub {
         b.toString()
     }
 
-    func formatDiagMulti(a: *mem.Arena, level: string, filename: string, code: string, line: usize, col: usize, source: string, msg: string, spans: *arena_list.ArenaList, help: string) string {
+    func formatDiagMulti(a: *mem.Arena, level: string, filename: string, code: string, line: usize, col: usize, source: string, msg: string, spans: List<*DiagSpan>, help: string) string {
         formatDiagMultiColor(a, level, filename, code, line, col, source, msg, spans, help, shouldUseColor())
     }
 

@@ -363,7 +363,7 @@ func applyResolvedToConfig(a: *mem.Arena, cfg: *driver.BuildConfig, rt: *resolve
         let m: *gtt.Manifest = rt.manifest
         let di: usize = 0
         while di < m.deps.len() {
-            dep := m.deps.get(di) as *gtt.DepSpec
+            dep := m.deps.get(di)
             if dep.isNative {
                 lowName := target.toLowerAscii(a, dep.name)
                 lowSpec := target.toLowerAscii(a, dep.spec)
@@ -856,7 +856,7 @@ func cmdTest(ws: *mem.Arena, args: *list.StrList) i32 {
                         rtMock.depRoots = arena_list.newArenaList(sa, 4)
                         let di: usize = 0
                         while di < m.deps.len() {
-                            dep := m.deps.get(di) as *gtt.DepSpec
+                            dep := m.deps.get(di)
                             if dep.isLocal && !dep.isNative {
                                 dr := arena_list.arenaAllocZeroed(sa, sizeof(resolve.DepRoot)) as *resolve.DepRoot
                                 dr.name = arena_list.arenaDupStr(sa, dep.name)
