@@ -294,7 +294,7 @@ func cmdCheck(ws: *mem.Arena, args: *list.StrList) i32 {
     {
         sa := &scratch
         cfg := driver.newBuildConfig(sa)
-        cfg.inputFile = rt.entryFile
+        cfg.inputFile = arena_list.arenaDupStr(ws, rt.entryFile)
         applyResolvedToConfig(sa, cfg, rt, targetArg, "dev", -1, false)
         chk := driver.runCheck(sa, cfg)
         ok = chk.ok
@@ -551,9 +551,9 @@ func cmdBuildOrRun(ws: *mem.Arena, cmd: string, args: *list.StrList) i32 {
     {
         sa := &scratch
         cfg := driver.newBuildConfig(sa)
-        cfg.inputFile = rt.entryFile
-        cfg.outputFile = outputFile
-        cfg.targetSpec = targetSpec
+        cfg.inputFile = arena_list.arenaDupStr(ws, rt.entryFile)
+        cfg.outputFile = arena_list.arenaDupStr(ws, outputFile)
+        cfg.targetSpec = arena_list.arenaDupStr(ws, targetSpec)
         cfg.emitLl = emitLl
         cfg.emitObj = emitObj
         cfg.nativeCpu = nativeCpu
@@ -668,7 +668,8 @@ func walkTestFilesRec(a: *mem.Arena, dir: string, inTestsFolder: bool, out: *are
 
 func collectStandaloneTestFiles(a: *mem.Arena, rootDir: string) *arena_list.ArenaList {
     out := arena_list.newArenaList(a, 16)
-    base := os.baseName(os.cleanPath(rootDir))
+    cleanedRoot := os.cleanPath(rootDir)
+    base := os.baseName(cleanedRoot)
     inTests := base == "tests" || base == "TESTS"
     walkTestFilesRec(a, rootDir, inTests, out)
     out
@@ -765,17 +766,17 @@ func cmdTest(ws: *mem.Arena, args: *list.StrList) i32 {
     if posArgs.len() >= 1 {
         p0 := __ptr_to_str(posArgs.get(0))
         if isTestPathArg(p0) {
-            targetArg = p0
+            targetArg = p0.copy()
             if posArgs.len() >= 2 && bytes.strLen(filterStr) == 0 {
                 filterStr = __ptr_to_str(posArgs.get(1))
             }
         } else if bytes.strLen(filterStr) == 0 {
-            filterStr = p0
+            filterStr = p0.copy()
             if posArgs.len() >= 2 {
                 targetArg = __ptr_to_str(posArgs.get(1))
             }
         } else {
-            targetArg = p0
+            targetArg = p0.copy()
         }
     }
 
@@ -787,13 +788,13 @@ func cmdTest(ws: *mem.Arena, args: *list.StrList) i32 {
         {
             sa := &scratch
             cfg := driver.newBuildConfig(sa)
-            cfg.inputFile = rt.entryFile
-            cfg.outputFile = outputFile
-            cfg.targetSpec = targetSpec
+            cfg.inputFile = arena_list.arenaDupStr(sa, rt.entryFile)
+            cfg.outputFile = arena_list.arenaDupStr(sa, outputFile)
+            cfg.targetSpec = arena_list.arenaDupStr(sa, targetSpec)
             cfg.nativeCpu = nativeCpu
             cfg.strip = strip
             cfg.testMode = true
-            cfg.testFilter = filterStr
+            cfg.testFilter = arena_list.arenaDupStr(sa, filterStr)
             applyResolvedToConfig(sa, cfg, rt, targetArg, profile, optOverride, verifyIr)
             if !bytes.strEndsWith(targetArg, ".sib") && !bytes.strEndsWith(targetArg, ".SIB") {
                 scanDir := if bytes.strLen(rt.projectDir) > 0 : rt.projectDir ? os.dirName(rt.entryFile)
@@ -829,13 +830,13 @@ func cmdTest(ws: *mem.Arena, args: *list.StrList) i32 {
             if foundFiles.len() > 0 {
                 handledFallback = true
                 cfg := driver.newBuildConfig(sa)
-                cfg.inputFile = __ptr_to_str(foundFiles.get(0))
-                cfg.outputFile = outputFile
-                cfg.targetSpec = targetSpec
+                cfg.inputFile = arena_list.arenaDupStr(sa, __ptr_to_str(foundFiles.get(0)))
+                cfg.outputFile = arena_list.arenaDupStr(sa, outputFile)
+                cfg.targetSpec = arena_list.arenaDupStr(sa, targetSpec)
                 cfg.nativeCpu = nativeCpu
                 cfg.strip = strip
                 cfg.testMode = true
-                cfg.testFilter = filterStr
+                cfg.testFilter = arena_list.arenaDupStr(sa, filterStr)
                 let fi: usize = 1
                 while fi < foundFiles.len() {
                     cfg.testFiles.push(foundFiles.get(fi))
@@ -849,8 +850,8 @@ func cmdTest(ws: *mem.Arena, args: *list.StrList) i32 {
                     if m.ok {
                         rtMock := arena_list.arenaAllocZeroed(sa, sizeof(resolve.ResolvedTarget)) as *resolve.ResolvedTarget
                         rtMock.ok = true
-                        rtMock.projectDir = mDir
-                        rtMock.manifestPath = mPath
+                        rtMock.projectDir = arena_list.arenaDupStr(sa, mDir)
+                        rtMock.manifestPath = arena_list.arenaDupStr(sa, mPath)
                         rtMock.manifest = m
                         rtMock.depRoots = arena_list.newArenaList(sa, 4)
                         let di: usize = 0
@@ -858,8 +859,10 @@ func cmdTest(ws: *mem.Arena, args: *list.StrList) i32 {
                             dep := m.deps.get(di) as *gtt.DepSpec
                             if dep.isLocal && !dep.isNative {
                                 dr := arena_list.arenaAllocZeroed(sa, sizeof(resolve.DepRoot)) as *resolve.DepRoot
-                                dr.name = dep.name
-                                dr.dir = arena_list.arenaDupStr(sa, os.cleanPath(os.joinPath(mDir, dep.spec)))
+                                dr.name = arena_list.arenaDupStr(sa, dep.name)
+                                joinedDep := os.joinPath(mDir, dep.spec)
+                                cleanedDep := os.cleanPath(joinedDep)
+                                dr.dir = arena_list.arenaDupStr(sa, cleanedDep)
                                 rtMock.depRoots.push(dr as *u8)
                             }
                             di = di + 1
@@ -901,7 +904,7 @@ func resolveSelfExePath(ws: *mem.Arena, argv0: string) string {
 func cleanupOldExe(argv0: string) {
     if !os.isWindows() { return }
     let sc: mem.Arena = mem.createScratchArena()
-    exePath := resolveSelfExePath(&sc, argv0)
+    exePath := resolveSelfExePath(&sc, argv0).copy()
     dir := os.dirName(exePath)
     oldPath := os.joinPath(dir, "sibe.old.exe")
     if io.fileExists(oldPath) {
@@ -943,7 +946,7 @@ func cmdUpdate(ws: *mem.Arena, argv0: string) i32 {
         return 1
     }
 
-    jp := json.parse(apiRes.stdout)
+    jp := json.parse(apiRes.stdout.copy())
     if !jp.ok {
         println("error: failed to parse release metadata from GitHub")
         return 1
@@ -979,8 +982,8 @@ func cmdUpdate(ws: *mem.Arena, argv0: string) i32 {
     dlArgs := list.newStrList()
     dlArgs.push("-fSL")
     dlArgs.push("-o")
-    dlArgs.push(newBin)
-    dlArgs.push(dlUrl)
+    dlArgs.push(newBin.copy())
+    dlArgs.push(dlUrl.copy())
     dlRes := os.exec(curlCmd, dlArgs)
     if dlRes.exitCode != 0 || !io.fileExists(newBin) {
         println("error: failed to download {}", dlUrl)
@@ -1016,7 +1019,7 @@ func cmdUpdate(ws: *mem.Arena, argv0: string) i32 {
     if !os.isWindows() {
         chmodArgs := list.newStrList()
         chmodArgs.push("+x")
-        chmodArgs.push(selfPath)
+        chmodArgs.push(selfPath.copy())
         _ := os.exec("chmod", chmodArgs)
     }
 

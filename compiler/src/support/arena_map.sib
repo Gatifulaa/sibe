@@ -104,7 +104,7 @@ pub impl ArenaStrMap {
                     ns := strSlotAt(newSlots, idx)
                     if !ns.used {
                         ns.used = true
-                        ns.key = old.key
+                        unsafe { __memcpy(&ns.key as *u8, &old.key as *u8, sizeof(string)) }
                         ns.val = old.val
                         break
                     }
@@ -123,21 +123,29 @@ pub impl ArenaStrMap {
         }
         mask := m.cap - 1
         let idx: usize = usize(fnvHashStr(key)) & mask
+        let target: usize = 0
+        let isNew: bool = false
         while true {
             s := strSlotAt(m.slots, idx)
             if !s.used {
-                s.used = true
-                s.key = key
-                s.val = val
-                m.count = m.count + 1
-                m.keys.push(key)
-                return
+                target = idx
+                isNew = true
+                break
             }
             if s.key == key {
                 s.val = val
                 return
             }
             idx = (idx + 1) & mask
+        }
+        if isNew {
+            s := strSlotAt(m.slots, target)
+            s.used = true
+            s.key = arena_list.arenaDupStr(m.arena, key)
+            s.val = val
+            m.count = m.count + 1
+            // Mirror slot into m.keys within the same arena (no extra copy; freed with arena).
+            m.keys.pushMirrorSlot(&s.key)
         }
     }
 

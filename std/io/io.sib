@@ -98,7 +98,8 @@ func parseContentLengthLine(line: string) ?usize {
     if !bytes.strStartsWith(lower, "content-length:") {
         return null
     }
-    rest := bytes.strTrim(bytes.strSlice(line, 15, bytes.strLen(line)))
+    sliced := bytes.strSlice(line, 15, bytes.strLen(line))
+    rest := bytes.strTrim(sliced)
     if bytes.strLen(rest) == 0 {
         return null
     }
@@ -502,10 +503,8 @@ pub {
         }
         let i: usize = 0
         while i < n {
-            ln := lines.get(i)
-            llen := bytes.strLen(ln)
-            if llen > 0 && bytes.strByteAt(ln, llen - 1) == '\r' {
-                lines.set(i, bytes.strSlice(ln, 0, llen - 1))
+            if bytes.strLen(lines.get(i)) > 0 && bytes.strByteAt(lines.get(i), bytes.strLen(lines.get(i)) - 1) == '\r' {
+                lines.set(i, bytes.strSlice(lines.get(i), 0, bytes.strLen(lines.get(i)) - 1))
             }
             i = i + 1
         }

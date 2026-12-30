@@ -852,7 +852,7 @@ pub {
                         posIdx = posIdx + 1
                     } else {
                         part.kind = null_own.FMT_NAMED
-                        part.text = inner
+                        part.text = arena_list.arenaDupStr(cg.arena, inner)
                     }
                     out.push(part as *u8)
                     i = ci + 1
@@ -1436,7 +1436,9 @@ pub {
                         if cg.lookupEnum(pObj.text, obj.text) != null {
                             return types.makeCompositeType(cg.arena, types.KIND_ENUM, obj.text, pObj.text, null, 0)
                         }
-                        mangled := cg.mangleName(pObj.text, arena_list.arenaConcat(cg.arena, arena_list.arenaConcat(cg.arena, obj.text, "_"), fnE.text))
+                        suf := arena_list.arenaConcat(cg.arena, obj.text, "_")
+                        mName := arena_list.arenaConcat(cg.arena, suf, fnE.text)
+                        mangled := cg.mangleName(pObj.text, mName)
                         fnPtr := cg.funcDecls.get(mangled)
                         if fnPtr != null {
                             fn := fnPtr as *ast.FuncDecl
@@ -1453,7 +1455,9 @@ pub {
                     }
                     if os.kind == types.KIND_STRUCT || os.kind == types.KIND_ENUM {
                         pkg := if bytes.strLen(os.pkg) == 0 : cg.packageName ? os.pkg
-                        mangled := cg.mangleName(pkg, arena_list.arenaConcat(cg.arena, arena_list.arenaConcat(cg.arena, os.name, "_"), fnE.text))
+                        suf := arena_list.arenaConcat(cg.arena, os.name, "_")
+                        mName := arena_list.arenaConcat(cg.arena, suf, fnE.text)
+                        mangled := cg.mangleName(pkg, mName)
                         fnPtr := cg.funcDecls.get(mangled)
                         if fnPtr != null {
                             fn := fnPtr as *ast.FuncDecl
@@ -1512,8 +1516,8 @@ pub {
         mangled := cg.mangleName(pkg, st.name)
         gName := arena_list.arenaConcat(cg.arena, "@", mangled)
         gv := arena_list.arenaAllocZeroed(cg.arena, sizeof(codegen_types.GlobalVarInfo)) as *codegen_types.GlobalVarInfo
-        gv.llvmName = gName
-        gv.llvmType = llvmTy
+        gv.llvmName = arena_list.arenaDupStr(cg.arena, gName)
+        gv.llvmType = arena_list.arenaDupStr(cg.arena, llvmTy)
         gv.sibeType = sibeTy
         gv.isMut = st.isMut
         cg.globalVars.set(mangled, gv as *u8)
@@ -1522,22 +1526,22 @@ pub {
         if !ast.isNoExpr(st.expr) {
             let ex: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, st.expr)
             if ex.kind == ast.EXPR_INT {
-                initVal = codegen_types.formatIRInt(cg.arena, ex.text, false, sibeTy)
+                initVal = arena_list.arenaDupStr(cg.arena, codegen_types.formatIRInt(cg.arena, ex.text, false, sibeTy))
             } else if ex.kind == ast.EXPR_CHAR {
                 let cv: u8 = if bytes.strLen(ex.text) > 0 : bytes.strByteAt(ex.text, 0) ? 0
                 cb := arena_list.newArenaBuf(cg.arena, 8)
                 cb.appendU64(u64(cv))
                 initVal = cb.toString()
             } else if ex.kind == ast.EXPR_FLOAT {
-                initVal = codegen_types.parseFloatHex(cg.arena, ex.text, false, sibeTy.bits == 32)
+                initVal = arena_list.arenaDupStr(cg.arena, codegen_types.parseFloatHex(cg.arena, ex.text, false, sibeTy.bits == 32))
             } else if ex.kind == ast.EXPR_BOOL {
                 initVal = if ex.text == "true" : "1" ? "0"
             } else if ex.kind == ast.EXPR_PREFIX && ex.op == "-" && !ast.isNoExpr(ex.right) {
                 let sub: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, ex.right)
                 if sub.kind == ast.EXPR_INT {
-                    initVal = codegen_types.formatIRInt(cg.arena, sub.text, true, sibeTy)
+                    initVal = arena_list.arenaDupStr(cg.arena, codegen_types.formatIRInt(cg.arena, sub.text, true, sibeTy))
                 } else if sub.kind == ast.EXPR_FLOAT {
-                    initVal = codegen_types.parseFloatHex(cg.arena, sub.text, true, sibeTy.bits == 32)
+                    initVal = arena_list.arenaDupStr(cg.arena, codegen_types.parseFloatHex(cg.arena, sub.text, true, sibeTy.bits == 32))
                 }
             } else if ex.kind == ast.EXPR_STRING {
                 sg := cg.internString(ex.text)

@@ -79,7 +79,22 @@ impl StrMap {
         let i: usize = 0
         while i < m.cap {
             if m.states[i] == STATE_OCCUPIED {
-                next.insertRawFull(m.keys[i], m.hashes[i], m.vals[i], m.strVals[i])
+                // Transfer raw string slot ownership from old table to replacement table (no copy).
+                let h: u64 = m.hashes[i]
+                let mask: usize = next.cap - 1
+                let idx: usize = usize(h) & mask
+                while next.states[idx] == STATE_OCCUPIED {
+                    idx = (idx + 1) & mask
+                }
+                next.states[idx] = STATE_OCCUPIED
+                unsafe {
+                    __memcpy(__ptr_add(next.keys as *u8, idx * sizeof(string)), __ptr_add(m.keys as *u8, i * sizeof(string)), sizeof(string))
+                    __memcpy(__ptr_add(next.strVals as *u8, idx * sizeof(string)), __ptr_add(m.strVals as *u8, i * sizeof(string)), sizeof(string))
+                }
+                next.hashes[idx] = h
+                next.vals[idx] = m.vals[i]
+                next.len = next.len + 1
+                next.used = next.used + 1
             }
             i = i + 1
         }
@@ -94,7 +109,7 @@ impl StrMap {
         m.cap = next.cap
     }
 
-    func insertRawFull(m: *StrMap, key: string, h: u64, val: u64, sVal: string) {
+    func insertRawFull(m: *StrMap, key:: string, h: u64, val: u64, sVal:: string) {
         if m.cap == 0 {
             panic("StrMap.insertRaw: zero capacity map")
         }
@@ -102,51 +117,52 @@ impl StrMap {
         let idx: usize = usize(h) & mask
         let firstTomb: isize = -1
 
+        let target: isize = -1
+        let isOverwrite: bool = false
         let probes: usize = 0
         while probes < m.cap {
             st := m.states[idx]
             if st == STATE_EMPTY {
-                target := if firstTomb >= 0 : usize(firstTomb) ? idx
-                if m.states[target] == STATE_TOMBSTONE {
-                    m.tombstones = m.tombstones - 1
-                }
-                m.states[target] = STATE_OCCUPIED
-                m.keys[target] = key
-                m.hashes[target] = h
-                m.vals[target] = val
-                m.strVals[target] = sVal
-                m.len = m.len + 1
-                m.used = m.used + 1
-                return
+                target = if firstTomb >= 0 : firstTomb ? isize(idx)
+                break
             }
             if st == STATE_TOMBSTONE && firstTomb < 0 {
                 firstTomb = isize(idx)
             } else if st == STATE_OCCUPIED && m.hashes[idx] == h {
                 if m.keys[idx] == key {
-                    m.vals[idx] = val
-                    m.strVals[idx] = sVal
-                    return
+                    target = isize(idx)
+                    isOverwrite = true
+                    break
                 }
             }
             idx = (idx + 1) & mask
             probes = probes + 1
         }
-        if firstTomb >= 0 {
-            target := usize(firstTomb)
-            m.tombstones = m.tombstones - 1
-            m.states[target] = STATE_OCCUPIED
-            m.keys[target] = key
-            m.hashes[target] = h
-            m.vals[target] = val
-            m.strVals[target] = sVal
-            m.len = m.len + 1
-            m.used = m.used + 1
+        if target < 0 && firstTomb >= 0 {
+            target = firstTomb
+        }
+        if target < 0 {
+            panic("StrMap.insertRaw: probing exhausted without finding empty or tombstone slot")
+        }
+        let t: usize = usize(target)
+        if isOverwrite {
+            m.vals[t] = val
+            m.strVals[t] = sVal
             return
         }
-        panic("StrMap.insertRaw: probing exhausted without finding empty or tombstone slot")
+        if m.states[t] == STATE_TOMBSTONE {
+            m.tombstones = m.tombstones - 1
+        }
+        m.states[t] = STATE_OCCUPIED
+        m.keys[t] = key
+        m.hashes[t] = h
+        m.vals[t] = val
+        m.strVals[t] = sVal
+        m.len = m.len + 1
+        m.used = m.used + 1
     }
 
-    func insertRaw(m: *StrMap, key: string, h: u64, val: u64) {
+    func insertRaw(m: *StrMap, key:: string, h: u64, val: u64) {
         m.insertRawFull(key, h, val, "")
     }
 
@@ -176,7 +192,7 @@ impl StrMap {
 }
 
 pub impl StrMap {
-    func setU64(m: *StrMap, key: string, val: u64) {
+    func setU64(m: *StrMap, key:: string, val: u64) {
         if m.cap == 0 {
             m.rehash(32)
         } else {
@@ -190,14 +206,15 @@ pub impl StrMap {
                 m.rehash(m.cap)
             }
         }
-        m.insertRaw(key, hash.fnv1a64(key), val)
+        h := hash.fnv1a64(key)
+        m.insertRaw(key, h, val)
     }
 
-    func setPtr(m: *StrMap, key: string, val: *u8) {
+    func setPtr(m: *StrMap, key:: string, val: *u8) {
         m.setU64(key, u64(__ptr_to_usize(val)))
     }
 
-    func setStr(m: *StrMap, key: string, val: string) {
+    func setStr(m: *StrMap, key:: string, val:: string) {
         if m.cap == 0 {
             m.rehash(32)
         } else {
@@ -210,7 +227,8 @@ pub impl StrMap {
                 m.rehash(m.cap)
             }
         }
-        m.insertRawFull(key, hash.fnv1a64(key), 0, val)
+        h := hash.fnv1a64(key)
+        m.insertRawFull(key, h, 0, val)
     }
 
     func has(m: *StrMap, key: string) bool {
@@ -250,7 +268,7 @@ pub impl StrMap {
         let i: usize = 0
         while i < m.cap {
             if m.states[i] == STATE_OCCUPIED {
-                out.push(m.keys[i])
+                out.push(m.keys[i].copy())
             }
             i = i + 1
         }
@@ -280,14 +298,12 @@ pub impl StrMap {
         true
     }
 
-    // NOTE (free blocker): shallow copy of string keys and values (copies slots only).
-    // Must perform a deep copy of owned strings before automatic free is enabled.
     func clone(m: *StrMap) StrMap {
         let out: StrMap = strMapWithCap(if m.cap < 16 : usize(16) ? m.cap)
         let i: usize = 0
         while i < m.cap {
             if m.states[i] == STATE_OCCUPIED {
-                out.insertRawFull(m.keys[i], m.hashes[i], m.vals[i], m.strVals[i])
+                out.insertRawFull(m.keys[i].copy(), m.hashes[i], m.vals[i], m.strVals[i].copy())
             }
             i = i + 1
         }

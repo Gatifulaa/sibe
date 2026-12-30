@@ -91,21 +91,19 @@ func strCmpLex(a: string, b: string) i32 {
     0
 }
 
+func cmpArenaItems(items: *arena_list.ArenaList, a: usize, b: usize) i32 {
+    strCmpLex(__ptr_to_str(items.get(a)), __ptr_to_str(items.get(b)))
+}
+
 func sortStrListDesc(items: *arena_list.ArenaList) {
     n := items.len()
     let i: usize = 1
     while i < n {
-        key := __ptr_to_str(items.get(i))
         let j: usize = i
-        while j > 0 {
-            prev := __ptr_to_str(items.get(j - 1))
-            if strCmpLex(prev, key) >= 0 {
-                break
-            }
-            items.set(j, __str_to_ptr(prev))
+        while j > 0 && cmpArenaItems(items, j - 1, j) < 0 {
+            items.swap(j - 1, j)
             j = j - 1
         }
-        items.set(j, __str_to_ptr(key))
         i = i + 1
     }
 }
@@ -283,7 +281,7 @@ func checkMissingWinLibs(a: *mem.Arena, libDirs: *arena_list.ArenaList, req: *ar
 func buildOptPassArgs(a: *mem.Arena, tc: *Toolchain, tgt: *target.Target, opts: *BuildOptions) list.StrList {
     let args: list.StrList = list.newStrList()
     args.push("-mtriple")
-    args.push(tgt.triple)
+    args.push(tgt.triple.copy())
     if opts.nativeCpu {
         args.push("-mcpu=native")
     }
@@ -352,7 +350,7 @@ func emitObjectExternal(a: *mem.Arena, tc: *Toolchain, irText: string, objPath: 
         llcArgs.push("-mcpu=native")
     }
     llcArgs.push("-o")
-    llcArgs.push(objPath)
+    llcArgs.push(objPath.copy())
     llcArgs.push("-")
 
     llcRes := os.execInput(tc.llcPath, llcArgs, loweredIR)
@@ -411,13 +409,13 @@ func emitParsedModuleViaFFI(a: *mem.Arena, tc: *Toolchain, ctx: *u8, mod: *u8, o
         cpuPtr := llvm_ffi.LLVMGetHostCPUName()
         if cpuPtr != null {
             let cp: *u8 = cpuPtr
-            cpuStr = dupRawCStr(a, cp)
+            cpuStr = dupRawCStr(a, cp).copy()
             llvm_ffi.LLVMDisposeMessage(cp)
         }
         featPtr := llvm_ffi.LLVMGetHostCPUFeatures()
         if featPtr != null {
             let fp: *u8 = featPtr
-            featStr = dupRawCStr(a, fp)
+            featStr = dupRawCStr(a, fp).copy()
             llvm_ffi.LLVMDisposeMessage(fp)
         }
     }
@@ -612,7 +610,7 @@ func runExternalLinker(a: *mem.Arena, cmd: string, args: *arena_list.ArenaList, 
     let cliArgs: list.StrList = list.newStrList()
     let i: usize = 0
     while i < args.len() {
-        cliArgs.push(__ptr_to_str(args.get(i)))
+        cliArgs.push(__ptr_to_str(args.get(i)).copy())
         i = i + 1
     }
     res := os.exec(cmd, cliArgs)
@@ -639,13 +637,13 @@ pub {
             }
         }
         dirs := candidateToolDirs(a)
-        tc.optPath = findTool(a, dirs, "opt")
-        tc.llcPath = findTool(a, dirs, "llc")
-        tc.lldPath = findTool(a, dirs, "lld")
-        tc.lldLinkPath = findTool(a, dirs, "lld-link")
-        tc.ldLldPath = findTool(a, dirs, "ld.lld")
-        tc.ld64LldPath = findTool(a, dirs, "ld64.lld")
-        tc.llvmAsPath = findTool(a, dirs, "llvm-as")
+        tc.optPath = arena_list.arenaDupStr(a, findTool(a, dirs, "opt"))
+        tc.llcPath = arena_list.arenaDupStr(a, findTool(a, dirs, "llc"))
+        tc.lldPath = arena_list.arenaDupStr(a, findTool(a, dirs, "lld"))
+        tc.lldLinkPath = arena_list.arenaDupStr(a, findTool(a, dirs, "lld-link"))
+        tc.ldLldPath = arena_list.arenaDupStr(a, findTool(a, dirs, "ld.lld"))
+        tc.ld64LldPath = arena_list.arenaDupStr(a, findTool(a, dirs, "ld64.lld"))
+        tc.llvmAsPath = arena_list.arenaDupStr(a, findTool(a, dirs, "llvm-as"))
         if tc.llvmMajorVersion == 0 {
             if bytes.strLen(tc.optPath) > 0 {
                 tc.llvmMajorVersion = parseLlvmMajor(a, tc.optPath)
@@ -671,9 +669,9 @@ pub {
         if tgt.os == "windows" {
             if bytes.strLen(tc.lldLinkPath) == 0 && bytes.strLen(tc.lldPath) == 0 {
                 dirs := candidateToolDirs(a)
-                tc.lldLinkPath = findTool(a, dirs, "lld-link")
+                tc.lldLinkPath = arena_list.arenaDupStr(a, findTool(a, dirs, "lld-link"))
                 if bytes.strLen(tc.lldLinkPath) == 0 {
-                    tc.lldPath = findTool(a, dirs, "lld")
+                    tc.lldPath = arena_list.arenaDupStr(a, findTool(a, dirs, "lld"))
                 }
             }
             if bytes.strLen(tc.lldLinkPath) == 0 && bytes.strLen(tc.lldPath) == 0 {
@@ -684,9 +682,9 @@ pub {
         if tgt.os == "darwin" {
             if bytes.strLen(tc.ld64LldPath) == 0 && bytes.strLen(tc.lldPath) == 0 {
                 dirs := candidateToolDirs(a)
-                tc.ld64LldPath = findTool(a, dirs, "ld64.lld")
+                tc.ld64LldPath = arena_list.arenaDupStr(a, findTool(a, dirs, "ld64.lld"))
                 if bytes.strLen(tc.ld64LldPath) == 0 {
-                    tc.lldPath = findTool(a, dirs, "lld")
+                    tc.lldPath = arena_list.arenaDupStr(a, findTool(a, dirs, "lld"))
                 }
             }
             if bytes.strLen(tc.ld64LldPath) == 0 && bytes.strLen(tc.lldPath) == 0 {
@@ -696,9 +694,9 @@ pub {
         }
         if bytes.strLen(tc.ldLldPath) == 0 && bytes.strLen(tc.lldPath) == 0 {
             dirs := candidateToolDirs(a)
-            tc.ldLldPath = findTool(a, dirs, "ld.lld")
+            tc.ldLldPath = arena_list.arenaDupStr(a, findTool(a, dirs, "ld.lld"))
             if bytes.strLen(tc.ldLldPath) == 0 {
-                tc.lldPath = findTool(a, dirs, "lld")
+                tc.lldPath = arena_list.arenaDupStr(a, findTool(a, dirs, "lld"))
             }
         }
         if bytes.strLen(tc.ldLldPath) == 0 && bytes.strLen(tc.lldPath) == 0 {
@@ -911,12 +909,12 @@ pub {
         sr := os.getenv("SIBE_SYSROOT")
         if sr != null {
             t := arena_list.arenaTrim(a, sr)
-            if bytes.strLen(t) > 0 { return t }
+            if bytes.strLen(t) > 0 { return t.copy() }
         }
         sr2 := os.getenv("SDKROOT")
         if sr2 != null {
             t := arena_list.arenaTrim(a, sr2)
-            if bytes.strLen(t) > 0 { return t }
+            if bytes.strLen(t) > 0 { return t.copy() }
         }
         if os.isDir("/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk") {
             return "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"
@@ -972,12 +970,14 @@ pub {
     }
 
     func ensureLLVMZShimObj(a: *mem.Arena, tc: *Toolchain, tgt: *target.Target) string {
-        cacheDir := os.joinPath(os.joinPath(os.tempDir(), "sibe"), "objs")
+        tmpBase := os.tempDir()
+        sibeDir := os.joinPath(tmpBase, "sibe")
+        cacheDir := os.joinPath(sibeDir, "objs")
         _ := os.makeDirAll(cacheDir)
         name := arena_list.arenaConcat(a, arena_list.arenaConcat(a, "sibe_llvm_zshim_", tgt.os), arena_list.arenaConcat(a, "_", arena_list.arenaConcat(a, tgt.arch, ".obj")))
         shimObj := os.joinPath(cacheDir, name)
         if io.fileExists(shimObj) && !os.isDir(shimObj) {
-            return shimObj
+            return shimObj.copy()
         }
         irBuf := arena_list.newArenaBuf(a, 1024)
         irBuf.appendStr("define i32 @crc32(i32 %crc, ptr %buf, i32 %len) nounwind {\nentry:\n")
@@ -1005,12 +1005,13 @@ pub {
         shimOpts := defaultBuildOptions(a)
         shimOpts.optLevel = 2
         shimOpts.hasMain = false
-        err := optimizeAndEmitObject(a, tc, irBuf.toString(), shimObj, tgt, shimOpts)
+        irStr := irBuf.toString()
+        err := optimizeAndEmitObject(a, tc, irStr, shimObj, tgt, shimOpts)
         if bytes.strLen(err) > 0 {
             _ := os.removeFile(shimObj)
             return ""
         }
-        shimObj
+        shimObj.copy()
     }
 
     func resolveLLVMStaticLinkInputs(a: *mem.Arena, tc: *Toolchain, tgt: *target.Target) *arena_list.ArenaList {
@@ -1048,7 +1049,7 @@ pub {
                 cand := __ptr_to_str(cands.get(ci))
                 lp := os.joinPath(cand, "LLVMCore.lib")
                 if io.fileExists(lp) && !os.isDir(lp) {
-                    libDir = cand
+                    libDir = cand.copy()
                     break
                 }
                 ci = ci + 1
@@ -1325,7 +1326,7 @@ pub {
         if tc.hasLlvmFfi {
             let errMsg: string = ""
             if emitObjectViaFFI(a, tc, irText, objPath, tgt, opts, &errMsg) {
-                return errMsg
+                return errMsg.copy()
             }
         }
         emitObjectExternal(a, tc, irText, objPath, tgt, opts)
@@ -1335,7 +1336,7 @@ pub {
         if tc.hasLlvmFfi {
             let errMsg: string = ""
             if emitLinkedModulesViaFFI(a, tc, irTexts, objPath, tgt, opts, &errMsg) {
-                return errMsg
+                return errMsg.copy()
             }
         }
         "whole-program LTO requires LLVM-C FFI"
@@ -1349,7 +1350,7 @@ pub {
         if tgt.os == "windows" {
             wres := findWindowsCRTPaths(a, tgt.arch)
             if bytes.strLen(wres.err) > 0 {
-                return wres.err
+                return wres.err.copy()
             }
             args := arena_list.newArenaList(a, 128)
             args.push(__str_to_ptr("/nologo"))
@@ -1481,7 +1482,7 @@ pub {
         // Linux ELF
         lres := findLinuxCRTFiles(a, tgt)
         if bytes.strLen(lres.err) > 0 {
-            return lres.err
+            return lres.err.copy()
         }
         args := arena_list.newArenaList(a, 64)
         args.push(__str_to_ptr("-o"))

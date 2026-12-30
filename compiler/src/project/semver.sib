@@ -169,37 +169,37 @@ func parseConstraintToken(a: *mem.Arena, tok: string, list: *arena_list.ArenaLis
     tlen := bytes.strLen(tok)
     if bytes.strStartsWith(tok, ">=") {
         r := parseSemVer(a, arena_list.arenaSlice(a, tok, 2, tlen))
-        if !r.ok { return r.err }
+        if !r.ok { return r.err.copy() }
         addComp(a, list, CMP_GTE, r.ver)
         return ""
     }
     if bytes.strStartsWith(tok, "<=") {
         r := parseSemVer(a, arena_list.arenaSlice(a, tok, 2, tlen))
-        if !r.ok { return r.err }
+        if !r.ok { return r.err.copy() }
         addComp(a, list, CMP_LTE, r.ver)
         return ""
     }
     if bytes.strStartsWith(tok, ">") {
         r := parseSemVer(a, arena_list.arenaSlice(a, tok, 1, tlen))
-        if !r.ok { return r.err }
+        if !r.ok { return r.err.copy() }
         addComp(a, list, CMP_GT, r.ver)
         return ""
     }
     if bytes.strStartsWith(tok, "<") {
         r := parseSemVer(a, arena_list.arenaSlice(a, tok, 1, tlen))
-        if !r.ok { return r.err }
+        if !r.ok { return r.err.copy() }
         addComp(a, list, CMP_LT, r.ver)
         return ""
     }
     if bytes.strStartsWith(tok, "=") {
         r := parseSemVer(a, arena_list.arenaSlice(a, tok, 1, tlen))
-        if !r.ok { return r.err }
+        if !r.ok { return r.err.copy() }
         addComp(a, list, CMP_EQ, r.ver)
         return ""
     }
     if bytes.strStartsWith(tok, "^") {
         r := parseSemVer(a, arena_list.arenaSlice(a, tok, 1, tlen))
-        if !r.ok { return r.err }
+        if !r.ok { return r.err.copy() }
         addComp(a, list, CMP_GTE, r.ver)
         if r.ver.major > 0 {
             addComp(a, list, CMP_LT, SemVer{major: r.ver.major + 1, minor: 0, patch: 0, pre: ""})
@@ -212,7 +212,7 @@ func parseConstraintToken(a: *mem.Arena, tok: string, list: *arena_list.ArenaLis
     }
     if bytes.strStartsWith(tok, "~") {
         r := parseSemVer(a, arena_list.arenaSlice(a, tok, 1, tlen))
-        if !r.ok { return r.err }
+        if !r.ok { return r.err.copy() }
         addComp(a, list, CMP_GTE, r.ver)
         addComp(a, list, CMP_LT, SemVer{major: r.ver.major, minor: r.ver.minor + 1, patch: 0, pre: ""})
         return ""
@@ -221,7 +221,7 @@ func parseConstraintToken(a: *mem.Arena, tok: string, list: *arena_list.ArenaLis
         return parseWildcardInto(a, tok, list)
     }
     r := parseSemVer(a, tok)
-    if !r.ok { return r.err }
+    if !r.ok { return r.err.copy() }
     addComp(a, list, CMP_EQ, r.ver)
     ""
 }
@@ -254,25 +254,22 @@ pub {
     }
 
     func parseSemVer(a: *mem.Arena, raw: string) SemVerParseResult {
-        let s: string = arena_list.arenaTrim(a, raw)
-        if bytes.strStartsWith(s, "v") {
-            s = arena_list.arenaSlice(a, s, 1, bytes.strLen(s))
-        }
-        if bytes.strLen(s) == 0 {
+        s0 := arena_list.arenaTrim(a, raw)
+        s1 := if bytes.strStartsWith(s0, "v") : arena_list.arenaSlice(a, s0, 1, bytes.strLen(s0)) ? s0
+        if bytes.strLen(s1) == 0 {
             return SemVerParseResult{ok: false, ver: SemVer{major: 0, minor: 0, patch: 0, pre: ""}, err: "empty semantic version"}
         }
-        plusPos := findByte(s, '+', 0)
-        if plusPos < bytes.strLen(s) {
-            s = arena_list.arenaSlice(a, s, 0, plusPos)
-        }
+        plusPos := findByte(s1, '+', 0)
+        s2 := if plusPos < bytes.strLen(s1) : arena_list.arenaSlice(a, s1, 0, plusPos) ? s1
         let pre: string = ""
-        dashPos := findByte(s, '-', 0)
-        if dashPos < bytes.strLen(s) {
-            pre = arena_list.arenaSlice(a, s, dashPos + 1, bytes.strLen(s))
+        dashPos := findByte(s2, '-', 0)
+        let s: string = s2
+        if dashPos < bytes.strLen(s2) {
+            pre = arena_list.arenaSlice(a, s2, dashPos + 1, bytes.strLen(s2))
             if bytes.strLen(pre) == 0 {
                 return SemVerParseResult{ok: false, ver: SemVer{major: 0, minor: 0, patch: 0, pre: ""}, err: "invalid empty pre-release suffix"}
             }
-            s = arena_list.arenaSlice(a, s, 0, dashPos)
+            s = arena_list.arenaSlice(a, s2, 0, dashPos)
         }
         n := bytes.strLen(s)
         d1 := findByte(s, '.', 0)
@@ -291,7 +288,7 @@ pub {
         let pat: i64 = patOpt
         SemVerParseResult{
             ok: true,
-            ver: SemVer{major: maj, minor: min, patch: pat, pre: pre},
+            ver: SemVer{major: maj, minor: min, patch: pat, pre: pre.copy()},
             err: ""
         }
     }
@@ -301,7 +298,7 @@ pub {
         items := arena_list.newArenaList(a, 4)
         n := bytes.strLen(s)
         if n == 0 {
-            return Constraint{ok: false, raw: raw, items: items, err: "empty version constraint"}
+            return Constraint{ok: false, raw: raw.copy(), items: items, err: "empty version constraint"}
         }
         let i: usize = 0
         while i < n {
@@ -346,13 +343,13 @@ pub {
             tok := buf.toString()
             errMsg := parseConstraintToken(a, tok, items)
             if bytes.strLen(errMsg) > 0 {
-                return Constraint{ok: false, raw: s, items: items, err: errMsg}
+                return Constraint{ok: false, raw: s.copy(), items: items, err: errMsg.copy()}
             }
         }
         if items.len() == 0 {
-            return Constraint{ok: false, raw: s, items: items, err: "empty version constraint"}
+            return Constraint{ok: false, raw: s.copy(), items: items, err: "empty version constraint"}
         }
-        Constraint{ok: true, raw: s, items: items, err: ""}
+        Constraint{ok: true, raw: s.copy(), items: items, err: ""}
     }
 
     func matchesConstraint(c: *Constraint, v: SemVer) bool {

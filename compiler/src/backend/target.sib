@@ -189,7 +189,7 @@ pub {
         }
     }
 
-    func invalidTarget(errMsg: string) Target {
+    func invalidTarget(errMsg:: string) Target {
         Target {
             os: "",
             arch: "",

@@ -242,23 +242,23 @@ func parseAuthorsInto(a: *mem.Arena, list: *arena_list.ArenaList, val: string) {
 
 func applyPkgField(a: *mem.Arena, pkg: *PackageInfo, key: string, val: string) string {
     if key == "name" {
-        pkg.name = val
+        pkg.name = arena_list.arenaDupStr(a, val)
         return ""
     }
     if key == "description" {
-        pkg.description = val
+        pkg.description = arena_list.arenaDupStr(a, val)
         return ""
     }
     if key == "version" {
-        pkg.version = val
+        pkg.version = arena_list.arenaDupStr(a, val)
         return ""
     }
     if key == "syntax" {
-        pkg.syntax = val
+        pkg.syntax = arena_list.arenaDupStr(a, val)
         return ""
     }
     if key == "entry" {
-        pkg.entry = val
+        pkg.entry = arena_list.arenaDupStr(a, val)
         return ""
     }
     if key == "author" {
@@ -269,11 +269,11 @@ func applyPkgField(a: *mem.Arena, pkg: *PackageInfo, key: string, val: string) s
         return ""
     }
     if key == "license" {
-        pkg.license = val
+        pkg.license = arena_list.arenaDupStr(a, val)
         return ""
     }
     if key == "homepage" {
-        pkg.homepage = val
+        pkg.homepage = arena_list.arenaDupStr(a, val)
         return ""
     }
     arena_list.arenaConcat(a, "unknown package field: ", key)
@@ -431,8 +431,8 @@ pub {
                             }
                         }
                         dep := arena_list.arenaAllocZeroed(a, sizeof(DepSpec)) as *DepSpec
-                        dep.name = key
-                        dep.spec = val
+                        dep.name = arena_list.arenaDupStr(a, key)
+                        dep.spec = arena_list.arenaDupStr(a, val)
                         dep.isLocal = loc && !nat
                         dep.isNative = nat
                         m.deps.push(dep as *u8)
@@ -491,7 +491,7 @@ pub {
         while i < m.deps.len() {
             d := m.deps.get(i) as *DepSpec
             if d.name == nt {
-                d.spec = st
+                d.spec = arena_list.arenaDupStr(a, st)
                 d.isLocal = loc && !nat
                 d.isNative = nat
                 return ""
@@ -499,8 +499,8 @@ pub {
             i = i + 1
         }
         nd := arena_list.arenaAllocZeroed(a, sizeof(DepSpec)) as *DepSpec
-        nd.name = nt
-        nd.spec = st
+        nd.name = arena_list.arenaDupStr(a, nt)
+        nd.spec = arena_list.arenaDupStr(a, st)
         nd.isLocal = loc && !nat
         nd.isNative = nat
         m.deps.push(nd as *u8)

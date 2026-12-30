@@ -144,7 +144,7 @@ func emptyResponse() Response {
     }
 }
 
-func failResult(code: i32, msg: string) HttpResult {
+func failResult(code: i32, msg:: string) HttpResult {
     HttpResult{
         ok: false,
         errMsg: msg,
@@ -191,7 +191,7 @@ func parseBindAddr(addr: string) ParsedAddr {
     }
     let p: u16 = portOpt
     host := if bytes.strLen(hostPart) == 0 : "0.0.0.0" ? hostPart
-    ParsedAddr{ok: true, errMsg: "", host: host, port: p}
+    ParsedAddr{ok: true, errMsg: "", host: host.copy(), port: p}
 }
 
 func parseHttpUrl(url: string) ParsedUrl {
@@ -323,8 +323,9 @@ func parseHeaderLines(lines: *list.StrList, startIdx: usize, headers: *map.StrMa
         }
         cidx := usize(colon)
         key := bytes.strToLower(bytes.strTrim(bytes.strSlice(line, 0, cidx)))
-        val := bytes.strTrim(bytes.strSlice(line, cidx + 1, bytes.strLen(line)))
-        headers.setStr(key, val)
+        rawVal := bytes.strSlice(line, cidx + 1, bytes.strLen(line))
+        val := bytes.strTrim(rawVal)
+        headers.setStr(key, val.copy())
         i = i + 1
     }
     true
@@ -349,7 +350,8 @@ func parseHexSize(s: string) ?usize {
     semi := bytes.strIndexOfByte(trimmed, ';')
     let pure: string = trimmed
     if semi >= 0 {
-        pure = bytes.strTrim(bytes.strSlice(trimmed, 0, usize(semi)))
+        semiPart := bytes.strSlice(trimmed, 0, usize(semi))
+        pure = bytes.strTrim(semiPart).copy()
     }
     n := bytes.strLen(pure)
     if n == 0 || n > 12 {
@@ -510,7 +512,7 @@ pub {
         "Unknown"
     }
 
-    func responseBytes(status: i32, body: bytes.Bytes, contentType: string = "application/octet-stream") Response {
+    func responseBytes(status: i32, body: bytes.Bytes, contentType:: string = "application/octet-stream") Response {
         let headers: map.StrMap = map.newStrMap()
         if bytes.strLen(contentType) > 0 {
             headers.setStr("content-type", contentType)
@@ -523,7 +525,7 @@ pub {
         }
     }
 
-    func response(status: i32, body: string, contentType: string = "application/octet-stream") Response {
+    func response(status: i32, body: string, contentType:: string = "application/octet-stream") Response {
         responseBytes(status, bytes.fromString(body), contentType)
     }
 
@@ -546,7 +548,7 @@ pub {
         }
         u := parseHttpUrl(url)
         if !u.ok {
-            return failResult(22, u.errMsg)
+            return failResult(22, u.errMsg.copy())
         }
         if hasControlOrNewline(u.target) {
             return failResult(22, "invalid request target")
@@ -640,7 +642,7 @@ pub {
         }
         if !head.ok {
             stream.close()
-            return failResult(5, head.errMsg)
+            return failResult(5, head.errMsg.copy())
         }
 
         let lines: list.StrList = bytes.strSplit(head.rawHead, "\n")
@@ -658,13 +660,15 @@ pub {
             stream.close()
             return failResult(22, "malformed HTTP status line")
         }
-        afterVer := bytes.strTrimLeft(bytes.strSlice(statusLine, usize(sp1) + 1, bytes.strLen(statusLine)))
+        afterVerRaw := bytes.strSlice(statusLine, usize(sp1) + 1, bytes.strLen(statusLine))
+        afterVer := bytes.strTrimLeft(afterVerRaw)
         let codeStr: string = afterVer
         let reason: string = ""
         sp2 := bytes.strIndexOfByte(afterVer, ' ')
         if sp2 >= 0 {
             codeStr = bytes.strSlice(afterVer, 0, usize(sp2))
-            reason = bytes.strTrim(bytes.strSlice(afterVer, usize(sp2) + 1, bytes.strLen(afterVer)))
+            reasonRaw := bytes.strSlice(afterVer, usize(sp2) + 1, bytes.strLen(afterVer))
+            reason = bytes.strTrim(reasonRaw).copy()
         }
         codeOpt := bytes.parseU64(codeStr)
         if codeOpt == null {
@@ -734,13 +738,13 @@ pub {
         request("POST", url, body, contentType, null, timeoutMs)
     }
 
-    func listen(addr: string, backlog: i32 = 64) Server {
+    func listen(addr:: string, backlog: i32 = 64) Server {
         pa := parseBindAddr(addr)
         if !pa.ok {
             return Server{
                 inner: box(ServerInner{
                     ok: false,
-                    errMsg: pa.errMsg,
+                    errMsg: pa.errMsg.copy(),
                     addr: addr,
                     boundPort: 0,
                     listener: null,
@@ -796,7 +800,7 @@ pub impl Response {
         self.headers.getStr(bytes.strToLower(name))
     }
 
-    func setHeader(self: *Response, name: string, value: string) {
+    func setHeader(self: *Response, name: string, value:: string) {
         if hasControlOrNewline(name) || hasControlOrNewline(value) {
             return
         }
@@ -911,7 +915,7 @@ func readServerRequest(stream: *net.TcpStream) ?Request {
         return null
     }
 
-    let path: string = rawTarget
+    let path: string = rawTarget.copy()
     let query: string = ""
     qmark := bytes.strIndexOfByte(rawTarget, '?')
     if qmark >= 0 {
@@ -938,9 +942,9 @@ func readServerRequest(stream: *net.TcpStream) ?Request {
     Request{
         method: method,
         path: path,
-        rawTarget: rawTarget,
+        rawTarget: rawTarget.copy(),
         query: query,
-        version: version,
+        version: version.copy(),
         headers: reqHeaders,
         body: reqBody
     }
@@ -959,7 +963,7 @@ pub impl Server {
         self.inner.boundPort
     }
 
-    func handle(self: *Server, method: string, path: string, handler: func(Request) Response) {
+    func handle(self: *Server, method: string, path:: string, handler: func(Request) Response) {
         r := box(Route{
             method: bytes.strToUpper(bytes.strTrim(method)),
             path: path,

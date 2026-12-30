@@ -113,6 +113,8 @@ pub {
         pub scopeDepth: i32,
         pub isRawPtr: bool,
         pub isVerifiedRef: bool,
+        pub isBorrowedStr: bool,
+        pub isBorrowedStrParam: bool,
         pub moveFunc: string,
         pub moveParam: string,
         pub moveLine: usize,
@@ -152,7 +154,7 @@ pub {
         s.arena = a
         s.parent = parent
         s.symbols = arena_map.newArenaStrMap(a, 32)
-        s.pkg = pkg
+        s.pkg = arena_list.arenaDupStr(a, pkg)
         if parent != null {
             let p: *Scope = parent
             s.depth = p.depth + 1
@@ -162,7 +164,7 @@ pub {
 
     func newPackageInfo(a: *mem.Arena, name: string) *PackageInfo {
         p := arena_list.arenaAllocZeroed(a, sizeof(PackageInfo)) as *PackageInfo
-        p.name = name
+        p.name = arena_list.arenaDupStr(a, name)
         p.structs = arena_map.newArenaStrMap(a, 16)
         p.enums = arena_map.newArenaStrMap(a, 16)
         p.consts = arena_map.newArenaStrMap(a, 16)
@@ -390,9 +392,9 @@ func pushOwnErr(ot: *OwnershipTracker, line: usize, col: usize, code: string, ms
     d := arena_list.arenaAllocZeroed(ot.arena, sizeof(OwnDiag)) as *OwnDiag
     d.line = line
     d.col = col
-    d.code = code
-    d.msg = msg
-    d.help = help
+    d.code = arena_list.arenaDupStr(ot.arena, code)
+    d.msg = arena_list.arenaDupStr(ot.arena, msg)
+    d.help = arena_list.arenaDupStr(ot.arena, help)
     ot.errs.push(d as *u8)
 }
 
@@ -488,7 +490,7 @@ pub impl OwnershipTracker {
         if vo.state == OWN_MOVED {
             if bytes.strLen(vo.moveFunc) > 0 {
                 msg := arena_list.arenaConcat(ot.arena, "cannot use '", arena_list.arenaConcat(ot.arena, sym.name, arena_list.arenaConcat(ot.arena, "' after passing it to '", arena_list.arenaConcat(ot.arena, vo.moveFunc, "'"))))
-                help := arena_list.arenaConcat(ot.arena, vo.moveFunc, arena_list.arenaConcat(ot.arena, "(", arena_list.arenaConcat(ot.arena, sym.name, ".copy())")))
+                help := arena_list.arenaConcat(ot.arena, "note: pass a copy with '.copy()' when calling '", arena_list.arenaConcat(ot.arena, vo.moveFunc, "'"))
                 pushOwnErr(ot, line, col, "E0620", msg, help)
                 return
             }
@@ -571,11 +573,61 @@ pub impl OwnershipTracker {
             vo.state = if isNull : OWN_NULL ? OWN_OWNED
             vo.aliasTarget = alias
             vo.aliases = arena_list.newArenaList(ot.arena, 4)
+            vo.borrowedFrom = arena_list.newArenaList(ot.arena, 4)
             if alias != null {
                 let ap: *Symbol = alias
                 vo.aliases.push(ap as *u8)
             }
         }
+    }
+
+    func setBorrowedStr(ot: *OwnershipTracker, sym: *Symbol, isBorrowed: bool, isParam: bool) {
+        vOpt := ot.vars.get(sym as *u8)
+        if vOpt == null { return }
+        vo := vOpt as *VarOwnership
+        vo.isBorrowedStr = isBorrowed
+        vo.isBorrowedStrParam = isParam
+    }
+
+    func isBorrowedStrVar(ot: *OwnershipTracker, sym: *Symbol) bool {
+        vOpt := ot.vars.get(sym as *u8)
+        if vOpt == null { return false }
+        (vOpt as *VarOwnership).isBorrowedStr
+    }
+
+    func isBorrowedStrParamOnly(ot: *OwnershipTracker, sym: *Symbol) bool {
+        vOpt := ot.vars.get(sym as *u8)
+        if vOpt == null { return false }
+        let vo: *VarOwnership = vOpt as *VarOwnership
+        vo.isBorrowedStr && vo.isBorrowedStrParam
+    }
+
+    func clearBorrowedFrom(ot: *OwnershipTracker, sym: *Symbol) {
+        vOpt := ot.vars.get(sym as *u8)
+        if vOpt == null { return }
+        (vOpt as *VarOwnership).borrowedFrom = arena_list.newArenaList(ot.arena, 4)
+    }
+
+    func markStrMoved(ot: *OwnershipTracker, sym: *Symbol, fnName: string, paramName: string, line: usize, col: usize) {
+        vOpt := ot.vars.get(sym as *u8)
+        if vOpt == null { return }
+        vo := vOpt as *VarOwnership
+        if vo.state == OWN_MOVED { return }
+        if ot.hasActiveBorrows(sym) {
+            pushOwnErr(ot, line, col, "E0602", arena_list.arenaConcat(ot.arena, "cannot move borrowed variable '", arena_list.arenaConcat(ot.arena, sym.name, "'")), "note: end active borrows or pass a copy with '.copy()'")
+            return
+        }
+        if ot.loopStack.len() > 0 {
+            lp := ot.loopStack.get(ot.loopStack.len() - 1) as *i32
+            if vo.scopeDepth < *lp {
+                pushOwnErr(ot, line, col, "E0602", arena_list.arenaConcat(ot.arena, "cannot move variable '", arena_list.arenaConcat(ot.arena, sym.name, "' declared outside loop")), "note: pass a copy with '.copy()' or move after the loop")
+                return
+            }
+        }
+        vo.state = OWN_MOVED
+        vo.moveFunc = arena_list.arenaDupStr(ot.arena, fnName)
+        vo.moveParam = arena_list.arenaDupStr(ot.arena, paramName)
+        vo.moveLine = line
     }
 
     func markMovedByParam(ot: *OwnershipTracker, sym: *Symbol, fnName: string, paramName: string, line: usize) {
@@ -584,8 +636,8 @@ pub impl OwnershipTracker {
         vo := vOpt as *VarOwnership
         if vo.ty != null && !types.isCopyType(vo.ty) {
             vo.state = OWN_MOVED
-            vo.moveFunc = fnName
-            vo.moveParam = paramName
+            vo.moveFunc = arena_list.arenaDupStr(ot.arena, fnName)
+            vo.moveParam = arena_list.arenaDupStr(ot.arena, paramName)
             vo.moveLine = line
         }
     }

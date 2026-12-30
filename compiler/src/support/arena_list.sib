@@ -32,8 +32,7 @@ pub {
     func arenaDupStr(a: *mem.Arena, s: string) string {
         res := a.dupStr(s)
         if res == null : panic("arena dupStr out of memory")
-        let out: string = res
-        out
+        res
     }
 
     func arenaSlicePtr(a: *mem.Arena, srcPtr: *u8, slen: usize, start: usize, end: usize) string {
@@ -139,6 +138,13 @@ pub impl ArenaList {
         l.items[idx] = item as usize
     }
 
+    func swap(l: *ArenaList, a: usize, b: usize) {
+        if a >= l.len || b >= l.len : panic("ArenaList.swap: index out of bounds (len={})", l.len)
+        let tmp: usize = l.items[a]
+        l.items[a] = l.items[b]
+        l.items[b] = tmp
+    }
+
     func push(l: *ArenaList, item: *u8) {
         if l.len >= l.cap {
             nc := if l.cap == 0 : usize(8) ? (if l.cap > maxArenaElems() / 2 : maxArenaElems() ? l.cap * 2)
@@ -188,12 +194,12 @@ pub impl ArenaStrList {
         l.items[idx]
     }
 
-    func set(l: *ArenaStrList, idx: usize, item: string) {
+    func set(l: *ArenaStrList, idx: usize, item:: string) {
         if idx >= l.len : panic("ArenaStrList.set: index {} out of bounds (len={})", idx, l.len)
         l.items[idx] = item
     }
 
-    func push(l: *ArenaStrList, item: string) {
+    func push(l: *ArenaStrList, item:: string) {
         if l.len >= l.cap {
             nc := if l.cap == 0 : usize(8) ? (if l.cap > maxArenaElems() / 2 : maxArenaElems() ? l.cap * 2)
             nr := arenaAllocZeroed(l.arena, nc * sizeof(string))
@@ -204,6 +210,21 @@ pub impl ArenaStrList {
             l.cap = nc
         }
         l.items[l.len] = item
+        l.len = l.len + 1
+    }
+
+    // Mirrors an already-owned string slot inside the same arena without allocating a copy.
+    func pushMirrorSlot(l: *ArenaStrList, src: *string) {
+        if l.len >= l.cap {
+            nc := if l.cap == 0 : usize(8) ? (if l.cap > maxArenaElems() / 2 : maxArenaElems() ? l.cap * 2)
+            nr := arenaAllocZeroed(l.arena, nc * sizeof(string))
+            if l.len > 0 {
+                unsafe { __memcpy(nr, l.items as *u8, l.len * sizeof(string)) }
+            }
+            unsafe { l.items = nr as *string }
+            l.cap = nc
+        }
+        unsafe { __memcpy(__ptr_add(l.items as *u8, l.len * sizeof(string)), src as *u8, sizeof(string)) }
         l.len = l.len + 1
     }
 }

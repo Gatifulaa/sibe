@@ -3842,11 +3842,13 @@ pub impl SyscallGen {
         }
         if decls.len() > 0 { out.push('\n') }
 
-        gl := replaceAllSub(g.arena, g.globals(), "internal global", "global")
+        glRaw := g.globals()
+        gl := replaceAllSub(g.arena, glRaw, "internal global", "global")
         out.appendStr(gl)
         out.push('\n')
 
-        fnIr := replaceAllSub(g.arena, g.emitFunctions(), "define internal ", "define ")
+        fnRaw := g.emitFunctions()
+        fnIr := replaceAllSub(g.arena, fnRaw, "define internal ", "define ")
         out.appendStr(fnIr)
         out.toString()
     }

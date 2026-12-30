@@ -147,8 +147,8 @@ func strLessThan(a: string, b: string) bool {
 pub {
     func newIRVal(a: *mem.Arena, reg: string, llvmTy: string, sibeTy: ?*types.Type) *IRValue {
         v := arena_list.arenaAllocZeroed(a, sizeof(IRValue)) as *IRValue
-        v.reg = reg
-        v.llvmType = llvmTy
+        v.reg = arena_list.arenaDupStr(a, reg)
+        v.llvmType = arena_list.arenaDupStr(a, llvmTy)
         v.sibeType = sibeTy
         v
     }
@@ -157,17 +157,12 @@ pub {
         if n <= 1 { return }
         let i: usize = 1
         while i < n {
-            keyPtr := l.get(i)
-            keyStr := __ptr_to_str(keyPtr)
             let j: usize = i
             while j > 0 {
-                prevPtr := l.get(j - 1)
-                prevStr := __ptr_to_str(prevPtr)
-                if !strLessThan(keyStr, prevStr) { break }
-                l.set(j, prevPtr)
+                if !strLessThan(__ptr_to_str(l.get(j)), __ptr_to_str(l.get(j - 1))) { break }
+                l.swap(j - 1, j)
                 j = j - 1
             }
-            l.set(j, keyPtr)
             i = i + 1
         }
     }
@@ -187,34 +182,34 @@ pub {
     func newFunctionContext(a: *mem.Arena, name: string, llvmName: string, retType: string, retSibe: *types.Type, implStruct: string) *FunctionContext {
         fc := arena_list.arenaAllocZeroed(a, sizeof(FunctionContext)) as *FunctionContext
         fc.arena = a
-        fc.name = name
-        fc.llvmName = llvmName
-        fc.retType = retType
+        fc.name = arena_list.arenaDupStr(a, name)
+        fc.llvmName = arena_list.arenaDupStr(a, llvmName)
+        fc.retType = arena_list.arenaDupStr(a, retType)
         fc.retSibeType = retSibe
         fc.params = arena_list.newArenaList(a, 8)
         fc.blocks = arena_list.newArenaList(a, 16)
         fc.scopes = arena_list.newArenaList(a, 8)
         fc.scopes.push(arena_map.newArenaStrMap(a, 16) as *u8)
         fc.loops = arena_list.newArenaList(a, 8)
-        fc.implStruct = implStruct
+        fc.implStruct = arena_list.arenaDupStr(a, implStruct)
         fc
     }
 
     func newCodeGenForTarget(a: *mem.Arena, pkgName: string, tgt: target.Target, opaquePtrs: bool) *CodeGen {
         cg := arena_list.arenaAllocZeroed(a, sizeof(CodeGen)) as *CodeGen
         cg.arena = a
-        cg.packageName = pkgName
+        cg.packageName = arena_list.arenaDupStr(a, pkgName)
         cg.tgt = target.Target {
-            os: tgt.os,
-            arch: tgt.arch,
-            triple: tgt.triple,
-            dataLayout: tgt.dataLayout,
-            objExt: tgt.objExt,
-            exeExt: tgt.exeExt,
-            lldMachine: tgt.lldMachine,
-            dynamicLinker: tgt.dynamicLinker,
+            os: arena_list.arenaDupStr(a, tgt.os),
+            arch: arena_list.arenaDupStr(a, tgt.arch),
+            triple: arena_list.arenaDupStr(a, tgt.triple),
+            dataLayout: arena_list.arenaDupStr(a, tgt.dataLayout),
+            objExt: arena_list.arenaDupStr(a, tgt.objExt),
+            exeExt: arena_list.arenaDupStr(a, tgt.exeExt),
+            lldMachine: arena_list.arenaDupStr(a, tgt.lldMachine),
+            dynamicLinker: arena_list.arenaDupStr(a, tgt.dynamicLinker),
             valid: tgt.valid,
-            errMsg: tgt.errMsg
+            errMsg: arena_list.arenaDupStr(a, tgt.errMsg)
         }
         cg.useOpaquePointers = opaquePtrs
         cg.testMode = false
@@ -491,8 +486,8 @@ pub impl FunctionContext {
 
     func pushLoop(fc: *FunctionContext, contBB: string, breakBB: string) {
         lt := arena_list.arenaAllocZeroed(fc.arena, sizeof(LoopTarget)) as *LoopTarget
-        lt.contBB = contBB
-        lt.breakBB = breakBB
+        lt.contBB = arena_list.arenaDupStr(fc.arena, contBB)
+        lt.breakBB = arena_list.arenaDupStr(fc.arena, breakBB)
         fc.loops.push(lt as *u8)
     }
 
@@ -508,7 +503,7 @@ pub impl FunctionContext {
 
 pub impl CodeGen {
     func resetModuleState(cg: *CodeGen, modName: string) {
-        cg.moduleName = modName
+        cg.moduleName = arena_list.arenaDupStr(cg.arena, modName)
         cg.out = arena_list.newArenaBuf(cg.arena, 8192)
         cg.stringGlobals = arena_map.newArenaStrMap(cg.arena, 128)
         cg.stringOrder = arena_list.newArenaList(cg.arena, 128)
@@ -1164,9 +1159,8 @@ pub impl CodeGen {
     func visitDepType(cg: *CodeGen, ft: *types.Type, defPkg: string, entries: *arena_map.ArenaStrMap, visited: *arena_map.ArenaStrMap) {
         let curOpt: ?*types.Type = types.unwrapOptional(ft)
         while curOpt != null {
-            let c: *types.Type = curOpt
-            if c.kind != types.KIND_ARRAY { break }
-            curOpt = types.unwrapOptional(c.elem)
+            if curOpt.kind != types.KIND_ARRAY { break }
+            curOpt = types.unwrapOptional(curOpt.elem)
         }
         if curOpt != null {
             let c: *types.Type = curOpt
@@ -1205,7 +1199,7 @@ pub impl CodeGen {
                 fnm := arena_list.arenaConcat(cg.arena, "%", cg.mangleName(pkg, s.name))
                 if !entries.has(fnm) {
                     ent := arena_list.arenaAllocZeroed(cg.arena, sizeof(StructEntry)) as *StructEntry
-                    ent.pkg = pkg
+                    ent.pkg = arena_list.arenaDupStr(cg.arena, pkg)
                     ent.st = s
                     entries.set(fnm, ent as *u8)
                     orderKeys.push(__str_to_ptr(fnm))
@@ -1218,7 +1212,7 @@ pub impl CodeGen {
                 fnm := arena_list.arenaConcat(cg.arena, "%", cg.mangleName(pkg, en.name))
                 if !entries.has(fnm) {
                     ent := arena_list.arenaAllocZeroed(cg.arena, sizeof(StructEntry)) as *StructEntry
-                    ent.pkg = pkg
+                    ent.pkg = arena_list.arenaDupStr(cg.arena, pkg)
                     ent.en = en
                     entries.set(fnm, ent as *u8)
                     orderKeys.push(__str_to_ptr(fnm))
@@ -1259,7 +1253,7 @@ pub impl CodeGen {
                     fnm := arena_list.arenaConcat(cg.arena, "%", cg.mangleName(pkgName, n))
                     if !entries.has(fnm) {
                         ent := arena_list.arenaAllocZeroed(cg.arena, sizeof(StructEntry)) as *StructEntry
-                        ent.pkg = pkgName
+                        ent.pkg = arena_list.arenaDupStr(cg.arena, pkgName)
                         sp := pkgInfo.structs.get(n)
                         if sp != null { ent.st = sp as *ast.StructDecl }
                         entries.set(fnm, ent as *u8)
@@ -1280,7 +1274,7 @@ pub impl CodeGen {
                     fnm := arena_list.arenaConcat(cg.arena, "%", cg.mangleName(pkgName, n))
                     if !entries.has(fnm) {
                         ent := arena_list.arenaAllocZeroed(cg.arena, sizeof(StructEntry)) as *StructEntry
-                        ent.pkg = pkgName
+                        ent.pkg = arena_list.arenaDupStr(cg.arena, pkgName)
                         ep := pkgInfo.enums.get(n)
                         if ep != null { ent.en = ep as *ast.EnumDecl }
                         entries.set(fnm, ent as *u8)
@@ -1297,7 +1291,7 @@ pub impl CodeGen {
             fnm := arena_list.arenaConcat(cg.arena, "%", cg.mangleName(cg.packageName, s.name))
             if !entries.has(fnm) {
                 ent := arena_list.arenaAllocZeroed(cg.arena, sizeof(StructEntry)) as *StructEntry
-                ent.pkg = cg.packageName
+                ent.pkg = arena_list.arenaDupStr(cg.arena, cg.packageName)
                 ent.st = s
                 entries.set(fnm, ent as *u8)
                 orderKeys.push(__str_to_ptr(fnm))
@@ -1310,7 +1304,7 @@ pub impl CodeGen {
             fnm := arena_list.arenaConcat(cg.arena, "%", cg.mangleName(cg.packageName, en.name))
             if !entries.has(fnm) {
                 ent := arena_list.arenaAllocZeroed(cg.arena, sizeof(StructEntry)) as *StructEntry
-                ent.pkg = cg.packageName
+                ent.pkg = arena_list.arenaDupStr(cg.arena, cg.packageName)
                 ent.en = en
                 entries.set(fnm, ent as *u8)
                 orderKeys.push(__str_to_ptr(fnm))
@@ -1614,7 +1608,7 @@ pub impl CodeGen {
         cg.nextStringID = cg.nextStringID + 1
         sg := arena_list.arenaAllocZeroed(cg.arena, sizeof(StringGlobal)) as *StringGlobal
         sg.name = nb.toString()
-        sg.value = val
+        sg.value = arena_list.arenaDupStr(cg.arena, val)
         sg.length = bytes.strLen(val) + 1
         cg.stringGlobals.set(escKey, sg as *u8)
         cg.stringOrder.push(__str_to_ptr(escKey))
@@ -1644,7 +1638,7 @@ pub impl CodeGen {
         cg.nextStringID = cg.nextStringID + 1
         sg := arena_list.arenaAllocZeroed(cg.arena, sizeof(StringGlobal)) as *StringGlobal
         sg.name = nb.toString()
-        sg.value = fallbackVal
+        sg.value = arena_list.arenaDupStr(cg.arena, fallbackVal)
         sg.rawBytes = rawPtr
         sg.rawLen = rawLen
         sg.length = rawLen + 1
