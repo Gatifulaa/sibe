@@ -417,7 +417,11 @@ pub impl SyscallGen {
         }
         if g.needWrite { t.appendLine("declare i64 @__sibe_sys_write(i32, {P}, i64)") }
         if g.needExit { t.appendLine("declare void @__sibe_sys_exit(i32) noreturn") }
-        if g.needAlloc { t.appendLine("declare {P} @__sibe_alloc(i64)") }
+        if g.needAlloc {
+            t.appendLine("declare {P} @__sibe_alloc(i64)")
+            t.appendLine("declare {P} @__sibe_alloc_raw(i64)")
+            t.appendLine("declare void @__sibe_free({P})")
+        }
         if g.needMemcpy { t.appendLine("declare void @__sibe_memcpy({P}, {P}, i64)") }
         if g.needStrLen { t.appendLine("declare i64 @__sibe_strlen({P})") }
         if g.needStrEq { t.appendLine("declare i1 @__sibe_str_eq({P}, {P})") }
@@ -760,6 +764,17 @@ pub impl SyscallGen {
         t.appendLine("  ret {P} null")
         t.appendLine("oom:")
         t.appendLine("  ret {P} null")
+        t.appendLine("}")
+        t.appendLine("")
+        t.appendLine("define internal {P} @__sibe_alloc_raw(i64 %size) nounwind {")
+        t.appendLine("entry:")
+        t.appendLine("  %r = call {P} @__sibe_alloc(i64 %size)")
+        t.appendLine("  ret {P} %r")
+        t.appendLine("}")
+        t.appendLine("")
+        t.appendLine("define internal void @__sibe_free({P} %ptr) nounwind {")
+        t.appendLine("entry:")
+        t.appendLine("  ret void")
         t.appendLine("}")
         t.appendLine("")
         out := arena_list.newArenaBuf(g.arena, 1536)

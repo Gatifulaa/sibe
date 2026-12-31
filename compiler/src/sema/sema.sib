@@ -2035,7 +2035,7 @@ impl Analyzer {
 
     func checkIntrinsic(a: *Analyzer, name: string, call: *ast.ExprNode, args: *ast.ExprIdList, matchedOut: *bool) *types.Type {
         let ret: ?*types.Type = null
-        if name == "__alloc" || name == "__usize_to_ptr" || name == "__cast_i64_ptr" { ret = a.ptrU8Type() }
+        if name == "__alloc" || name == "__alloc_raw" || name == "__usize_to_ptr" || name == "__cast_i64_ptr" { ret = a.ptrU8Type() }
         else if name == "__ptr_to_usize" { ret = a.usizeType() }
         else if name == "__next_arena_id" { ret = types.makePrimType(a.arena, types.KIND_INT, "u32", 32, false, false, false) }
         else if name == "__sys_entropy" { ret = a.i32Type() }
@@ -2051,7 +2051,7 @@ impl Analyzer {
         else if name == "__ptr_to_str" || name == "__ptr_len_to_str" { ret = a.strType() }
         else if name == "__str_to_ptr" { ret = a.ptrU8Type() }
         else if name == "__ptr_add" { ret = a.ptrU8Type() }
-        else if name == "__memcpy" || name == "__memzero" { ret = a.voidType() }
+        else if name == "__memcpy" || name == "__memzero" || name == "__free" { ret = a.voidType() }
         else if name == "__str_len" { ret = a.usizeType() }
         else if name == "__argc" { ret = a.i32Type() }
         else if name == "__argv" { ret = types.wrapOptional(a.arena, a.strType()) }
