@@ -207,7 +207,7 @@ pub impl Bytes {
         }
         unsafe {
             out[b.len] = '\0'
-            return __ptr_len_to_str(out, b.len)
+            return __ptr_len_cap_to_str(out, b.len, b.len + 1)
         }
     }
 
@@ -221,7 +221,7 @@ pub impl Bytes {
         }
         unsafe {
             out[n] = '\0'
-            return __ptr_len_to_str(out, n)
+            return __ptr_len_cap_to_str(out, n, n + 1)
         }
     }
 
@@ -488,7 +488,7 @@ pub {
         }
         unsafe {
             out[la + lb] = '\0'
-            return __ptr_len_to_str(out, la + lb)
+            return __ptr_len_cap_to_str(out, la + lb, la + lb + 1)
         }
     }
 
@@ -503,7 +503,7 @@ pub {
         }
         unsafe {
             out[n] = '\0'
-            return __ptr_len_to_str(out, n)
+            return __ptr_len_cap_to_str(out, n, n + 1)
         }
     }
 
@@ -678,7 +678,7 @@ pub {
         }
         unsafe {
             out[slen] = '\0'
-            return __ptr_len_to_str(out, slen)
+            return __ptr_len_cap_to_str(out, slen, slen + 1)
         }
     }
 
@@ -694,7 +694,7 @@ pub {
         }
         unsafe {
             out[slen] = '\0'
-            return __ptr_len_to_str(out, slen)
+            return __ptr_len_cap_to_str(out, slen, slen + 1)
         }
     }
 

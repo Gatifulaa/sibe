@@ -740,13 +740,18 @@ pub {
         let errPtr: u64 = 0
         let errLen: u64 = 0
         unsafe rc := __sys_exec_io_len(resolved, ptrs, null, __str_to_ptr(input), __str_len(input), &outPtr, &outLen, &errPtr, &errLen)
+        unsafe __free(raw)
         let outStr: string = ""
         if outPtr != 0 {
-            unsafe outStr = __ptr_len_to_str(__usize_to_ptr(usize(outPtr)), usize(outLen)).copy()
+            unsafe outRaw := __usize_to_ptr(usize(outPtr))
+            unsafe outStr = __ptr_len_to_str(outRaw, usize(outLen)).copy()
+            unsafe __free(outRaw)
         }
         let errStr: string = ""
         if errPtr != 0 {
-            unsafe errStr = __ptr_len_to_str(__usize_to_ptr(usize(errPtr)), usize(errLen)).copy()
+            unsafe errRaw := __usize_to_ptr(usize(errPtr))
+            unsafe errStr = __ptr_len_to_str(errRaw, usize(errLen)).copy()
+            unsafe __free(errRaw)
         }
         ExecResult{exitCode: rc, stdout: outStr, stderr: errStr}
     }
