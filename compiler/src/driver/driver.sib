@@ -1,4 +1,5 @@
 import {
+    std/args
     std/bytes
     std/io
     std/list
@@ -458,7 +459,7 @@ func resolveImportSource(a: *mem.Arena, impPath: string, fromDir: string, depRoo
             unsafe roots.push(__str_to_ptr(arena_list.arenaDupStr(a, os.dirName(st))))
         }
     }
-    cliArgs := os.args()
+    cliArgs := args.raw()
     if cliArgs.len() > 0 {
         exeArg := cliArgs.get(0)
         if bytes.strLen(exeArg) > 0 {
@@ -674,7 +675,7 @@ func compilerSignature(a: *mem.Arena) string {
     b.appendStr("sibe-")
     b.appendStr(VERSION)
     b.appendStr("-inc1")
-    cliArgs := os.args()
+    cliArgs := args.raw()
     if cliArgs.len() > 0 {
         exeArg := cliArgs.get(0)
         if bytes.strLen(exeArg) > 0 {

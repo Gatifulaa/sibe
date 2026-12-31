@@ -8,7 +8,7 @@ import {
 }
 
 func runCombinedSafetyProbe(a: *mem.Arena, tag: string, optLevel: i32) {
-    src := "import { std/os }\n"
+    src := "import { std/args }\n"
     src = bytes.strConcat(src, "struct Box { pub arr: [i32; 3] }\n")
     src = bytes.strConcat(src, "enum Color { Red, Green, Blue }\n")
     src = bytes.strConcat(src, "func parseI64(s: string) i64 {\n")
@@ -27,10 +27,10 @@ func runCombinedSafetyProbe(a: *mem.Arena, tag: string, optLevel: i32) {
     src = bytes.strConcat(src, "    acc\n")
     src = bytes.strConcat(src, "}\n")
     src = bytes.strConcat(src, "func main() {\n")
-    src = bytes.strConcat(src, "    args := os.args()\n")
-    src = bytes.strConcat(src, "    mode := args.get(1)\n")
-    src = bytes.strConcat(src, "    v1 := parseI64(args.get(2))\n")
-    src = bytes.strConcat(src, "    v2 := parseI64(args.get(3))\n")
+    src = bytes.strConcat(src, "    argv := args.raw()\n")
+    src = bytes.strConcat(src, "    mode := argv.get(1)\n")
+    src = bytes.strConcat(src, "    v1 := parseI64(argv.get(2))\n")
+    src = bytes.strConcat(src, "    v2 := parseI64(argv.get(3))\n")
     // 1. string.byteAt OOB
     src = bytes.strConcat(src, "    if mode == \"str_oob\" {\n")
     src = bytes.strConcat(src, "        s := \"hi\"\n")

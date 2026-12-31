@@ -1,4 +1,5 @@
 import {
+    std/args
     std/bytes
     std/list
     std/map
@@ -19,7 +20,7 @@ func main() {
     println("=== Sibe stdlib showcase ===")
     println("Target: {}/{}", os.targetOS(), os.targetArch())
 
-    cli := os.args()
+    cli := args.raw()
     println("CLI args: {}", cli.len())
     for i in (0..i32(cli.len())) {
         println("  arg[{}] = {}", i, cli.get(usize(i)))

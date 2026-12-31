@@ -247,11 +247,11 @@ func runMathCase(exePath: string, mode: string) os.ExecResult {
 }
 
 func runMathProbe(a: *mem.Arena, tag: string, optLevel: i32) {
-    src := "import { std/os }\n"
+    src := "import { std/args }\n"
     src = bytes.strConcat(src, "func main() {\n")
-    src = bytes.strConcat(src, "    args := os.args()\n")
-    src = bytes.strConcat(src, "    mode := args.get(1)\n")
-    src = bytes.strConcat(src, "    let x: f64 = f64(args.len())\n")
+    src = bytes.strConcat(src, "    argv := args.raw()\n")
+    src = bytes.strConcat(src, "    mode := argv.get(1)\n")
+    src = bytes.strConcat(src, "    let x: f64 = f64(argv.len())\n")
     src = bytes.strConcat(src, "    let y: f64 = x + 1.0\n")
     src = bytes.strConcat(src, "    let z: f64 = 0.0\n")
     src = bytes.strConcat(src, "    let nan: f64 = z / z\n")

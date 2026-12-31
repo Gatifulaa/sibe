@@ -94,18 +94,6 @@ pub {
         pub stderr: string
     }
 
-    func args() list.StrList {
-        let out: list.StrList = list.newStrList()
-        n := __argc()
-        for i in (0..n) {
-            arg := __argv(i)
-            if arg != null {
-                out.push(arg)
-            }
-        }
-        out
-    }
-
     func getenv(name: string) ?string {
         __sys_getenv(name)
     }
