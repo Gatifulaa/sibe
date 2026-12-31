@@ -7,6 +7,7 @@ import {
     backend/syscalls_exec
     backend/syscalls_net
     backend/syscalls_thread
+    backend/syscalls_str
 }
 
 pub {
@@ -47,7 +48,8 @@ pub {
         pub needTest: bool,
         pub needStdinPoll: bool,
         pub needNet: bool,
-        pub needThread: bool
+        pub needThread: bool,
+        pub needStrMethods: bool
     }
 
     func newSyscallGen(arena: *mem.Arena, tgt: target.Target, opaquePtrs: bool) *SyscallGen {
@@ -160,6 +162,10 @@ pub impl SyscallGen {
         }
         if g.needThread {
             g.needAlloc = true
+        }
+        if g.needStrMethods {
+            g.needAlloc = true
+            g.needMemcpy = true
         }
     }
 
@@ -593,6 +599,9 @@ pub impl SyscallGen {
         t.appendLine("declare i128 @__sibe_f32_to_i128(float)")
         if g.needThread {
             syscalls_thread.appendThreadProtos(t, p)
+        }
+        if g.needStrMethods {
+            syscalls_str.appendStrMethodProtos(t, p)
         }
         if g.needTest {
             t.appendLine("@__sibe_test_failed = external global i32, align 4")
@@ -3280,6 +3289,7 @@ pub impl SyscallGen {
         if g.needStdinPoll { b.appendStr(g.emitStdinPoll()) }
         if g.needNet { b.appendStr(syscalls_net.emitNetOps(g.arena, g.target, g.opaquePtrs, p, p32, p64)) }
         if g.needThread { b.appendStr(syscalls_thread.emitThreadOps(g.arena, g.target, g.opaquePtrs, p, p32, p64, pp)) }
+        if g.needStrMethods { b.appendStr(syscalls_str.emitStrMethodFunctions(g.arena, p, p32, p64, pp)) }
         if g.needWrite && g.needStrLen && g.needMemcpy && g.needAlloc {
             lg := arena_list.newArenaBuf(g.arena, 2048)
             lg.appendLine("define internal void @__sibe_log_set_level(i32 %lvl) nounwind {")
@@ -3973,6 +3983,7 @@ pub impl SyscallGen {
         g.needStdinPoll = true
         g.needNet = true
         g.needThread = true
+        g.needStrMethods = true
 
         out := arena_list.newArenaBuf(g.arena, 32768)
         out.appendLine("; ModuleID = 'sibe_rt'")
