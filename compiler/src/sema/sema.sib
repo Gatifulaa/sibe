@@ -70,7 +70,8 @@ pub {
         pub pendingErrStmt: ast.StmtId,
         pub autoPropStmts: *arena_map.ArenaPtrMap,
         pub errCheckIfs: *arena_map.ArenaPtrMap,
-        pub errNarrowSym: ?*null_own.Symbol
+        pub errNarrowSym: ?*null_own.Symbol,
+        pub usesMath: bool
     }
 
     func mangleName(arena: *mem.Arena, pkg: string, name: string) string {
@@ -317,6 +318,165 @@ func areAllParamSyms(srcs: *arena_list.ArenaList) bool {
         i = i + 1
     }
     true
+}
+
+func isFloatInlineZeroArg(mNm: string) bool {
+    mNm == "abs" || mNm == "isNan" || mNm == "isInf" || mNm == "isFinite"
+}
+
+func isFloatLibmZeroArg(mNm: string) bool {
+    mNm == "sqrt" || mNm == "floor" || mNm == "ceil" || mNm == "round" || mNm == "trunc" ||
+    mNm == "sin" || mNm == "cos" || mNm == "tan" ||
+    mNm == "asin" || mNm == "acos" || mNm == "atan" ||
+    mNm == "log" || mNm == "log2" || mNm == "log10" ||
+    mNm == "exp" || mNm == "cbrt"
+}
+
+func isFloatLibmOneArg(mNm: string) bool {
+    mNm == "pow" || mNm == "atan2" || mNm == "hypot"
+}
+
+func fmtSmallCount(a: *mem.Arena, n: usize) string {
+    b := arena_list.newArenaBuf(a, 16)
+    b.appendI64(i64(n))
+    b.toString()
+}
+
+func concretizeNumericType(a: *Analyzer, recvT: *types.Type, argTypes: *arena_list.ArenaList) *types.Type {
+    if !recvT.untyped {
+        return recvT
+    }
+    if recvT.kind == types.KIND_INT {
+        let i: usize = 0
+        while i < argTypes.len() {
+            unsafe let at: *types.Type = argTypes.get(i) as *types.Type
+            if at.kind == types.KIND_INT && !at.untyped {
+                return at
+            }
+            i = i + 1
+        }
+        return a.i32Type()
+    }
+    let i: usize = 0
+    while i < argTypes.len() {
+        unsafe let at: *types.Type = argTypes.get(i) as *types.Type
+        if at.kind == types.KIND_FLOAT && !at.untyped {
+            return at
+        }
+        i = i + 1
+    }
+    types.makePrimType(a.arena, types.KIND_FLOAT, "f64", 64, false, false, false)
+}
+
+func checkNumericArgCount(a: *Analyzer, fnE: *ast.ExprNode, tName: string, mNm: string, got: usize, want: usize) bool {
+    if got == want { return true }
+    gotS := fmtSmallCount(a.arena, got)
+    wantS := fmtSmallCount(a.arena, want)
+    msg := arena_list.arenaConcat(a.arena, "cannot call '", arena_list.arenaConcat(a.arena, mNm, arena_list.arenaConcat(a.arena, "' with ", arena_list.arenaConcat(a.arena, gotS, " argument(s)"))))
+    span := arena_list.arenaConcat(a.arena, "expected ", arena_list.arenaConcat(a.arena, wantS, " argument(s)"))
+    help := arena_list.arenaConcat(a.arena, "note: '", arena_list.arenaConcat(a.arena, tName, arena_list.arenaConcat(a.arena, ".", arena_list.arenaConcat(a.arena, mNm, arena_list.arenaConcat(a.arena, "' takes ", arena_list.arenaConcat(a.arena, wantS, " argument(s)"))))))
+    a.addDiag(fnE.line, fnE.col, "E0501", "call", msg, span, help)
+    false
+}
+
+func checkNumericArgTypes(a: *Analyzer, args: *ast.ExprIdList, argTypes: *arena_list.ArenaList, targetT: *types.Type, mNm: string) {
+    tName := types.typeString(a.arena, targetT)
+    let i: usize = 0
+    while i < argTypes.len() {
+        unsafe let at: *types.Type = argTypes.get(i) as *types.Type
+        if at.kind != types.KIND_UNKNOWN && !types.areTypesCompatible(targetT, at) {
+            ae := ast.getExprFromArenas(a.astArenas, ast.getExprId(args, i))
+            aName := types.typeString(a.arena, at)
+            msg := arena_list.arenaConcat(a.arena, "cannot pass a '", arena_list.arenaConcat(a.arena, aName, arena_list.arenaConcat(a.arena, "' value to '", arena_list.arenaConcat(a.arena, tName, arena_list.arenaConcat(a.arena, ".", arena_list.arenaConcat(a.arena, mNm, "'"))))))
+            span := arena_list.arenaConcat(a.arena, "expected a value of type '", arena_list.arenaConcat(a.arena, tName, "'"))
+            help := arena_list.arenaConcat(a.arena, "note: convert the argument to '", arena_list.arenaConcat(a.arena, tName, "'"))
+            a.addDiag(ae.line, ae.col, "E0202", "type", msg, span, help)
+        }
+        i = i + 1
+    }
+}
+
+func checkNumericMethod(a: *Analyzer, call: *ast.ExprNode, fnE: *ast.ExprNode, recvT: *types.Type, args: *ast.ExprIdList) *types.Type {
+    argc := ast.exprIdListLen(args)
+    argTypes := arena_list.newArenaList(a.arena, if argc > 0 : argc ? 1)
+    let ai: usize = 0
+    while ai < argc {
+        at := a.analyzeExpr(ast.getExprId(args, ai), true)
+        unsafe argTypes.push(at as *u8)
+        ai = ai + 1
+    }
+    T := concretizeNumericType(a, recvT, argTypes)
+    tName := types.typeString(a.arena, T)
+    mNm := fnE.text
+
+    if T.kind == types.KIND_INT {
+        if mNm == "abs" {
+            if !T.signed {
+                msg := arena_list.arenaConcat(a.arena, "cannot call 'abs' on unsigned integer type '", arena_list.arenaConcat(a.arena, tName, "'"))
+                a.addDiag(fnE.line, fnE.col, "E0503", "method", msg, "unsigned integers cannot be negative", "note: 'abs' is only available on signed integers and floating-point types")
+                return a.unknownType()
+            }
+            _ := checkNumericArgCount(a, fnE, tName, mNm, argc, 0)
+            unsafe a.nodeTypes.set(call as *u8, T as *u8)
+            return T
+        }
+        if mNm == "min" || mNm == "max" {
+            if checkNumericArgCount(a, fnE, tName, mNm, argc, 1) {
+                checkNumericArgTypes(a, args, argTypes, T, mNm)
+            }
+            unsafe a.nodeTypes.set(call as *u8, T as *u8)
+            return T
+        }
+        if mNm == "clamp" {
+            if checkNumericArgCount(a, fnE, tName, mNm, argc, 2) {
+                checkNumericArgTypes(a, args, argTypes, T, mNm)
+            }
+            unsafe a.nodeTypes.set(call as *u8, T as *u8)
+            return T
+        }
+    } else {
+        if isFloatInlineZeroArg(mNm) {
+            _ := checkNumericArgCount(a, fnE, tName, mNm, argc, 0)
+            if mNm == "isNan" || mNm == "isInf" || mNm == "isFinite" {
+                return a.boolType()
+            }
+            unsafe a.nodeTypes.set(call as *u8, T as *u8)
+            return T
+        }
+        if mNm == "min" || mNm == "max" {
+            if checkNumericArgCount(a, fnE, tName, mNm, argc, 1) {
+                checkNumericArgTypes(a, args, argTypes, T, mNm)
+            }
+            unsafe a.nodeTypes.set(call as *u8, T as *u8)
+            return T
+        }
+        if mNm == "clamp" {
+            if checkNumericArgCount(a, fnE, tName, mNm, argc, 2) {
+                checkNumericArgTypes(a, args, argTypes, T, mNm)
+            }
+            unsafe a.nodeTypes.set(call as *u8, T as *u8)
+            return T
+        }
+        if isFloatLibmZeroArg(mNm) {
+            a.usesMath = true
+            _ := checkNumericArgCount(a, fnE, tName, mNm, argc, 0)
+            unsafe a.nodeTypes.set(call as *u8, T as *u8)
+            return T
+        }
+        if isFloatLibmOneArg(mNm) {
+            a.usesMath = true
+            if checkNumericArgCount(a, fnE, tName, mNm, argc, 1) {
+                checkNumericArgTypes(a, args, argTypes, T, mNm)
+            }
+            unsafe a.nodeTypes.set(call as *u8, T as *u8)
+            return T
+        }
+    }
+
+    msg := arena_list.arenaConcat(a.arena, "cannot find method '", arena_list.arenaConcat(a.arena, mNm, arena_list.arenaConcat(a.arena, "' on type '", arena_list.arenaConcat(a.arena, tName, "'"))))
+    span := arena_list.arenaConcat(a.arena, "method does not exist on '", arena_list.arenaConcat(a.arena, tName, "'"))
+    a.addDiag(fnE.line, fnE.col, "E0503", "method", msg, span, "")
+    a.unknownType()
 }
 
 impl Analyzer {
@@ -4315,6 +4475,9 @@ impl Analyzer {
                     }
                     return a.u8Type()
                 }
+            }
+            if recvT.kind == types.KIND_INT || recvT.kind == types.KIND_FLOAT {
+                return checkNumericMethod(a, call, fnE, recvT, args)
             }
             if recvT.kind == types.KIND_GENERIC && recvT.elem != null {
                 let elemT: *types.Type = recvT.elem

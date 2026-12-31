@@ -1,0 +1,355 @@
+import {
+    std/bytes
+    std/io
+    std/list
+    std/mem
+    std/os
+    frontend/parser
+    sema/sema
+    driver/driver
+}
+
+func assertApproxF64(got: f64, expected: f64, tol: f64, msg: string) {
+    diff := (got - expected).abs()
+    assert(diff <= tol, msg)
+}
+
+func assertApproxF32(got: f32, expected: f32, tol: f32, msg: string) {
+    diff := (got - expected).abs()
+    assert(diff <= tol, msg)
+}
+
+func assertMathError(src: string, code: string, name: string) {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    prog := parser.parseProgram(a, src, name)
+    assertEq(prog.errors.len(), usize(0))
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assert(an.errors.len() >= 1, name)
+    if an.errors.len() >= 1 {
+        unsafe msg := __ptr_to_str(an.errors.get(0))
+        assert(bytes.strContains(msg, code), name)
+    }
+    unsafe a.destroy()
+}
+
+@test
+func test_signed_and_unsigned_int_math_methods() {
+    // i8
+    let a8: i8 = i8(-5)
+    let m8: i8 = i8(-128)
+    assertEq(a8.abs(), i8(5))
+    assertEq(i8(0).abs(), i8(0))
+    assertEq(i8(7).abs(), i8(7))
+    assertEq(m8.abs(), m8)
+    assertEq(a8.min(i8(3)), i8(-5))
+    assertEq(a8.max(i8(3)), i8(3))
+    assertEq(a8.clamp(i8(-2), i8(10)), i8(-2))
+    assertEq(i8(20).clamp(i8(-2), i8(10)), i8(10))
+    assertEq(i8(4).clamp(i8(-2), i8(10)), i8(4))
+
+    // i16
+    let a16: i16 = i16(-123)
+    let m16: i16 = i16(-32768)
+    assertEq(a16.abs(), i16(123))
+    assertEq(m16.abs(), m16)
+    assertEq(a16.min(i16(10)), i16(-123))
+    assertEq(a16.max(i16(10)), i16(10))
+    assertEq(a16.clamp(i16(-50), i16(50)), i16(-50))
+
+    // i32 + pointer receiver + untyped literals
+    let a32: i32 = i32(-42)
+    let m32: i32 = i32(-2147483648)
+    assertEq(a32.abs(), i32(42))
+    assertEq(m32.abs(), m32)
+    let pa32: *i32 = &a32
+    assertEq(pa32.abs(), i32(42))
+    assertEq((-5).abs(), i32(5))
+    assertEq(0.max(a32), i32(0))
+    assertEq(0.min(a32), i32(-42))
+    assertEq(a32.min(i32(100)), i32(-42))
+    assertEq(a32.max(i32(100)), i32(100))
+    assertEq(a32.clamp(i32(-10), i32(10)), i32(-10))
+
+    // i64
+    let a64: i64 = i64(-999999)
+    let m64: i64 = i64(-9223372036854775807) - i64(1)
+    assertEq(a64.abs(), i64(999999))
+    assertEq(m64.abs(), m64)
+    assertEq(a64.min(i64(5)), a64)
+    assertEq(a64.max(i64(5)), i64(5))
+    assertEq(i64(100).clamp(i64(0), i64(50)), i64(50))
+
+    // i128
+    let a128: i128 = i128(-123456789)
+    let umx128: u128 = u128(0) - u128(1)
+    let imx128: i128 = i128(umx128 >> 1)
+    let imn128: i128 = i128(0) - imx128 - i128(1)
+    assertEq(a128.abs(), i128(123456789))
+    assertEq(imn128.abs(), imn128)
+    assertEq(a128.min(i128(10)), a128)
+    assertEq(a128.max(i128(10)), i128(10))
+    assertEq(a128.clamp(i128(-100), i128(100)), i128(-100))
+
+    // isize
+    let asz: isize = isize(-77)
+    assertEq(asz.abs(), isize(77))
+    assertEq(asz.min(isize(12)), isize(-77))
+    assertEq(asz.max(isize(12)), isize(12))
+    assertEq(asz.clamp(isize(-10), isize(10)), isize(-10))
+
+    // Unsigned ints: u8, u16, u32, u64, u128, usize
+    assertEq(u8(5).min(u8(200)), u8(5))
+    assertEq(u8(5).max(u8(200)), u8(200))
+    assertEq(u8(250).clamp(u8(10), u8(200)), u8(200))
+
+    assertEq(u16(500).min(u16(60000)), u16(500))
+    assertEq(u16(500).max(u16(60000)), u16(60000))
+    assertEq(u16(10).clamp(u16(100), u16(200)), u16(100))
+
+    assertEq(u32(3).min(u32(99)), u32(3))
+    assertEq(u32(3).max(u32(99)), u32(99))
+    assertEq(u32(50).clamp(u32(10), u32(90)), u32(50))
+
+    assertEq(u64(10).min(u64(1000)), u64(10))
+    assertEq(u64(10).max(u64(1000)), u64(1000))
+    assertEq(u64(1000).clamp(u64(0), u64(500)), u64(500))
+
+    assertEq(u128(10).min(umx128), u128(10))
+    assertEq(u128(10).max(umx128), umx128)
+    assertEq(umx128.clamp(u128(1), u128(100)), u128(100))
+
+    assertEq(usize(4).min(usize(40)), usize(4))
+    assertEq(usize(4).max(usize(40)), usize(40))
+    assertEq(usize(2).clamp(usize(5), usize(10)), usize(5))
+}
+
+@test
+func test_float_math_f64_f32_and_ieee754_rules() {
+    let z: f64 = 0.0
+    let nz: f64 = -z
+    let nan: f64 = z / z
+    let inf: f64 = 1.0 / z
+    let ninf: f64 = -1.0 / z
+
+    assertApproxF64((-3.5).abs(), 3.5, 0.000001, "f64 abs")
+    assertApproxF64(nz.abs(), 0.0, 0.0, "f64 abs(-0.0)")
+    assert(1.0 / nz.abs() > 0.0, "f64 abs(-0.0) must be +0.0")
+    assertApproxF64(4.0.sqrt(), 2.0, 0.000001, "f64 literal sqrt")
+    assertApproxF64((2.9).floor(), 2.0, 0.000001, "f64 floor")
+    assertApproxF64((-2.1).floor(), -3.0, 0.000001, "f64 floor neg")
+    assertApproxF64((2.1).ceil(), 3.0, 0.000001, "f64 ceil")
+    assertApproxF64((-2.9).ceil(), -2.0, 0.000001, "f64 ceil neg")
+    assertApproxF64((2.6).round(), 3.0, 0.000001, "f64 round")
+    assertApproxF64((-2.6).round(), -3.0, 0.000001, "f64 round neg")
+    assertApproxF64((2.9).trunc(), 2.0, 0.000001, "f64 trunc")
+    assertApproxF64((-2.9).trunc(), -2.0, 0.000001, "f64 trunc neg")
+    assertApproxF64((2.0).pow(10.0), 1024.0, 0.000001, "f64 pow")
+    assertApproxF64((0.0).sin(), 0.0, 0.000001, "f64 sin")
+    assertApproxF64((0.0).cos(), 1.0, 0.000001, "f64 cos")
+    assertApproxF64((0.0).tan(), 0.0, 0.000001, "f64 tan")
+    assertApproxF64((0.5).asin(), 0.523598775, 0.00001, "f64 asin")
+    assertApproxF64((1.0).acos(), 0.0, 0.00001, "f64 acos")
+    assertApproxF64((1.0).atan(), 0.785398163, 0.00001, "f64 atan")
+    assertApproxF64((1.0).atan2(1.0), 0.785398163, 0.00001, "f64 atan2")
+    assertApproxF64((1.0).exp(), 2.718281828, 0.00001, "f64 exp")
+    assertApproxF64((1.0).exp().log(), 1.0, 0.00001, "f64 log")
+    assertApproxF64((8.0).log2(), 3.0, 0.00001, "f64 log2")
+    assertApproxF64((1000.0).log10(), 3.0, 0.00001, "f64 log10")
+    assertApproxF64((27.0).cbrt(), 3.0, 0.00001, "f64 cbrt")
+    assertApproxF64((3.0).hypot(4.0), 5.0, 0.00001, "f64 hypot")
+    assertApproxF64((5.0).clamp(1.0, 3.0), 3.0, 0.0, "f64 clamp hi")
+    assertApproxF64((-1.0).clamp(1.0, 3.0), 1.0, 0.0, "f64 clamp lo")
+    assertApproxF64((2.0).clamp(1.0, 3.0), 2.0, 0.0, "f64 clamp mid")
+
+    // IEEE-754 NaN / Inf / signed zero for f64
+    assert((-1.0).sqrt().isNan(), "sqrt(-1.0) is NaN")
+    assert(nan.isNan(), "nan.isNan()")
+    assert(!nan.isInf(), "!nan.isInf()")
+    assert(!nan.isFinite(), "!nan.isFinite()")
+    assert(inf.isInf(), "inf.isInf()")
+    assert(ninf.isInf(), "ninf.isInf()")
+    assert(!inf.isNan(), "!inf.isNan()")
+    assert(!inf.isFinite(), "!inf.isFinite()")
+    assert((42.0).isFinite(), "42.0.isFinite()")
+    assert(nan.min(1.0).isNan(), "f64 min(NaN, x)")
+    assert((1.0).min(nan).isNan(), "f64 min(x, NaN)")
+    assert(nan.min(nan).isNan(), "f64 min(NaN, NaN)")
+    assert(nan.max(1.0).isNan(), "f64 max(NaN, x)")
+    assert((1.0).max(nan).isNan(), "f64 max(x, NaN)")
+    assert(nan.max(nan).isNan(), "f64 max(NaN, NaN)")
+    assert(nan.clamp(0.0, 1.0).isNan(), "f64 NaN.clamp")
+    assert(1.0 / nz.min(z) < 0.0, "f64 min(-0.0, +0.0) == -0.0")
+    assert(1.0 / z.min(nz) < 0.0, "f64 min(+0.0, -0.0) == -0.0")
+    assert(1.0 / nz.max(z) > 0.0, "f64 max(-0.0, +0.0) == +0.0")
+    assert(1.0 / z.max(nz) > 0.0, "f64 max(+0.0, -0.0) == +0.0")
+
+    // f32
+    let z32: f32 = 0.0
+    let nz32: f32 = -z32
+    let nan32: f32 = z32 / z32
+    let inf32: f32 = f32(1.0) / z32
+    let ninf32: f32 = f32(-1.0) / z32
+    let f4: f32 = 4.0
+    let f3: f32 = 3.0
+    let f27: f32 = 27.0
+    let f8: f32 = 8.0
+    let f1000: f32 = 1000.0
+    let f1: f32 = 1.0
+    let f05: f32 = 0.5
+    let fn35: f32 = -3.5
+
+    assertApproxF32(fn35.abs(), f32(3.5), f32(0.0001), "f32 abs")
+    assertApproxF32(f4.sqrt(), f32(2.0), f32(0.0001), "f32 sqrt")
+    assertApproxF32(f32(2.9).floor(), f32(2.0), f32(0.0001), "f32 floor")
+    assertApproxF32(f32(2.1).ceil(), f32(3.0), f32(0.0001), "f32 ceil")
+    assertApproxF32(f32(2.6).round(), f32(3.0), f32(0.0001), "f32 round")
+    assertApproxF32(f32(-2.9).trunc(), f32(-2.0), f32(0.0001), "f32 trunc")
+    assertApproxF32(f32(2.0).pow(f32(5.0)), f32(32.0), f32(0.001), "f32 pow")
+    assertApproxF32(z32.sin(), f32(0.0), f32(0.0001), "f32 sin")
+    assertApproxF32(z32.cos(), f32(1.0), f32(0.0001), "f32 cos")
+    assertApproxF32(z32.tan(), f32(0.0), f32(0.0001), "f32 tan")
+    assertApproxF32(f05.asin(), f32(0.5235988), f32(0.0005), "f32 asin")
+    assertApproxF32(f1.acos(), f32(0.0), f32(0.0005), "f32 acos")
+    assertApproxF32(f1.atan(), f32(0.7853982), f32(0.0005), "f32 atan")
+    assertApproxF32(f1.atan2(f1), f32(0.7853982), f32(0.0005), "f32 atan2")
+    assertApproxF32(f1.exp(), f32(2.7182818), f32(0.001), "f32 exp")
+    assertApproxF32(f1.exp().log(), f32(1.0), f32(0.001), "f32 log")
+    assertApproxF32(f8.log2(), f32(3.0), f32(0.001), "f32 log2")
+    assertApproxF32(f1000.log10(), f32(3.0), f32(0.001), "f32 log10")
+    assertApproxF32(f27.cbrt(), f32(3.0), f32(0.001), "f32 cbrt")
+    assertApproxF32(f3.hypot(f4), f32(5.0), f32(0.001), "f32 hypot")
+    assertApproxF32(f32(5.0).clamp(f32(1.0), f32(3.0)), f32(3.0), f32(0.0), "f32 clamp")
+
+    // IEEE-754 NaN / Inf / signed zero for f32
+    assert(nan32.isNan(), "f32 nan.isNan()")
+    assert(inf32.isInf(), "f32 inf.isInf()")
+    assert(ninf32.isInf(), "f32 ninf.isInf()")
+    assert(!inf32.isFinite(), "f32 !inf.isFinite()")
+    assert(!nan32.isFinite(), "f32 !nan.isFinite()")
+    assert(f4.isFinite(), "f32 f4.isFinite()")
+    assert(nan32.min(f1).isNan(), "f32 min(NaN, x)")
+    assert(f1.min(nan32).isNan(), "f32 min(x, NaN)")
+    assert(nan32.min(nan32).isNan(), "f32 min(NaN, NaN)")
+    assert(nan32.max(f1).isNan(), "f32 max(NaN, x)")
+    assert(f1.max(nan32).isNan(), "f32 max(x, NaN)")
+    assert(nan32.max(nan32).isNan(), "f32 max(NaN, NaN)")
+    assert(nan32.clamp(z32, f1).isNan(), "f32 NaN.clamp")
+    assert(f1 / nz32.min(z32) < f32(0.0), "f32 min(-0.0, +0.0) == -0.0")
+    assert(f1 / nz32.max(z32) > f32(0.0), "f32 max(-0.0, +0.0) == +0.0")
+}
+
+func runMathCase(exePath: string, mode: string) os.ExecResult {
+    args := list.newStrList()
+    args.push(mode.copy())
+    os.exec(exePath, args)
+}
+
+func runMathProbe(a: *mem.Arena, tag: string, optLevel: i32) {
+    src := "import { std/os }\n"
+    src = bytes.strConcat(src, "func main() {\n")
+    src = bytes.strConcat(src, "    args := os.args()\n")
+    src = bytes.strConcat(src, "    mode := args.get(1)\n")
+    src = bytes.strConcat(src, "    let x: f64 = f64(args.len())\n")
+    src = bytes.strConcat(src, "    let y: f64 = x + 1.0\n")
+    src = bytes.strConcat(src, "    let z: f64 = 0.0\n")
+    src = bytes.strConcat(src, "    let nan: f64 = z / z\n")
+    src = bytes.strConcat(src, "    if mode == \"ok\" {\n")
+    src = bytes.strConcat(src, "        let s1: f64 = y.sqrt() + y.floor() + y.ceil() + y.round() + y.trunc()\n")
+    src = bytes.strConcat(src, "        let s2: f64 = y.pow(2.0) + (0.25).sin() + (0.25).cos() + (0.25).tan()\n")
+    src = bytes.strConcat(src, "        let s3: f64 = (0.25).asin() + (0.25).acos() + (0.5).atan() + (1.0).atan2(y)\n")
+    src = bytes.strConcat(src, "        let s4: f64 = y.log() + y.log2() + y.log10() + (0.5).exp() + y.cbrt() + (3.0).hypot(4.0)\n")
+    src = bytes.strConcat(src, "        let f32v: f32 = f32(y)\n")
+    src = bytes.strConcat(src, "        let s5: f32 = f32v.sqrt() + f32v.cbrt() + f32v.hypot(f32(4.0)) + f32v.tan() + f32v.atan2(f32(1.0))\n")
+    src = bytes.strConcat(src, "        let total: f64 = s1 + s2 + s3 + s4 + f64(s5)\n")
+    src = bytes.strConcat(src, "        if !total.isFinite() || total <= 0.0 { panic(\"bad total\") }\n")
+    src = bytes.strConcat(src, "        if !nan.min(1.0).isNan() || !(1.0).max(nan).isNan() { panic(\"bad nan\") }\n")
+    src = bytes.strConcat(src, "        return\n")
+    src = bytes.strConcat(src, "    }\n")
+    src = bytes.strConcat(src, "    if mode == \"clamp_i32\" { _ := i32(5).clamp(i32(10), i32(5)); return }\n")
+    src = bytes.strConcat(src, "    if mode == \"clamp_u32\" { _ := u32(5).clamp(u32(10), u32(5)); return }\n")
+    src = bytes.strConcat(src, "    if mode == \"clamp_f64_ord\" { _ := (1.5).clamp(2.0, 1.0); return }\n")
+    src = bytes.strConcat(src, "    if mode == \"clamp_f64_lo_nan\" { _ := (1.5).clamp(nan, 1.0); return }\n")
+    src = bytes.strConcat(src, "    if mode == \"clamp_f64_hi_nan\" { _ := (1.5).clamp(0.0, nan); return }\n")
+    src = bytes.strConcat(src, "}\n")
+
+    td := os.tempDir()
+    srcName := bytes.strConcat("sibe_math_", bytes.strConcat(tag, ".sib"))
+    exeName := bytes.strConcat("sibe_math_", bytes.strConcat(tag, os.exeExt()))
+    srcPath := os.joinPath(td, srcName)
+    exePath := os.joinPath(td, exeName)
+    assert(io.writeFile(srcPath, src), "failed to write math probe")
+
+    cfg := driver.newBuildConfig(a)
+    cfg.inputFile = srcPath.copy()
+    cfg.outputFile = exePath.copy()
+    cfg.optLevel = optLevel
+    cfg.forceRebuild = true
+    cfg.quiet = true
+    assertEq(driver.runBuild(a, cfg), "")
+
+    rOk := runMathCase(exePath, "ok")
+    assertEq(rOk.exitCode, i32(0))
+
+    panicModes := ["clamp_i32", "clamp_u32", "clamp_f64_ord", "clamp_f64_lo_nan", "clamp_f64_hi_nan"]
+    let i: usize = 0
+    while i < 5 {
+        r := runMathCase(exePath, panicModes[i])
+        assertEq(r.exitCode, i32(1))
+        assert(bytes.strContains(r.stderr, "panic: clamp:"), panicModes[i])
+        i = i + 1
+    }
+
+    _ := os.removeFile(exePath)
+    _ := os.removeFile(srcPath)
+}
+
+@test
+func test_math_runtime_o0_and_o3() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    runMathProbe(a, "O0", 0)
+    runMathProbe(a, "O3", 3)
+    unsafe a.destroy()
+}
+
+@test
+func test_math_no_libm_when_unused_on_linux() {
+    if !os.isLinux() { return }
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    td := os.tempDir()
+    srcPath := os.joinPath(td, "sibe_nomath_probe.sib")
+    exePath := os.joinPath(td, "sibe_nomath_probe")
+    src := "func main() { let x: i32 = (-5).abs(); let y: f64 = (-1.5).abs(); if x + i32(y) < 0 { panic(\"no\") } }\n"
+    assert(io.writeFile(srcPath, src), "failed to write nomath probe")
+    cfg := driver.newBuildConfig(a)
+    cfg.inputFile = srcPath.copy()
+    cfg.outputFile = exePath.copy()
+    cfg.optLevel = 1
+    cfg.forceRebuild = true
+    cfg.quiet = true
+    assertEq(driver.runBuild(a, cfg), "")
+
+    rArgs := list.newStrList()
+    rArgs.push("-d".copy())
+    rArgs.push(exePath.copy())
+    rr := os.exec("readelf", rArgs)
+    if rr.exitCode == i32(0) {
+        assert(!bytes.strContains(rr.stdout, "libm.so"), "binary without libm math must not link libm.so")
+    }
+    _ := os.removeFile(exePath)
+    _ := os.removeFile(srcPath)
+    unsafe a.destroy()
+}
+
+@test
+func test_math_invalid_calls_rejected() {
+    assertMathError("func main() { _ := (5 as u32).abs() }\n", "E0503", "unsigned_abs.sib")
+    assertMathError("func main() { _ := (5 as i32).sqrt() }\n", "E0503", "int_sqrt.sib")
+    assertMathError("func main() { _ := (1.0).min(2.0, 3.0) }\n", "E0501", "min_arity.sib")
+    assertMathError("func main() { _ := (1.0 as f32).min(2.0 as f64) }\n", "E0202", "min_f32_f64.sib")
+    assertMathError("func main() { _ := (1 as i32).clamp(0 as i64, 10 as i64) }\n", "E0202", "clamp_i32_i64.sib")
+    assertMathError("func main() { _ := (1.0).noSuchMath() }\n", "E0503", "unknown_math.sib")
+}

@@ -969,6 +969,15 @@ pub {
         opts.strip = cfg.strip
         opts.verifyIr = cfg.verifyIr
         opts.hasMain = hasMain
+        let mi: usize = 0
+        while mi < graph.order.len() {
+            mu := graph.order.get(mi)
+            if mu.analyzer.usesMath {
+                opts.needMath = true
+                break
+            }
+            mi = mi + 1
+        }
         let xi: usize = 0
         while xi < cfg.linkInputs.len() {
             opts.extraLinkInputs.push(cfg.linkInputs.get(xi))
@@ -1278,6 +1287,7 @@ pub {
         unsafe linkParts.push(__str_to_ptr(tgtTriple))
         unsafe linkParts.push(__str_to_ptr(manifestSig))
         unsafe linkParts.push(__str_to_ptr(formatOptTag(a, opts, tc.llvmMajorVersion, hasMain, true)))
+        unsafe linkParts.push(__str_to_ptr(if opts.needMath : "math1" ? "math0"))
         let li0: usize = 0
         while li0 < objPaths.len() {
             linkParts.push(objPaths.get(li0))
