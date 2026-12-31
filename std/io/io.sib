@@ -184,14 +184,17 @@ pub {
         }
         unsafe n := __sys_read(0, scratch, maxBytes)
         if n < 0 {
+            unsafe __free(scratch)
             return IoBytesResult{ok: false, errCode: i32(0 - n), data: emptyIoBytes()}
         }
         if n == 0 {
+            unsafe __free(scratch)
             return IoBytesResult{ok: true, errCode: ERR_NONE, data: emptyIoBytes()}
         }
         un := usize(n)
         let out: bytes.Bytes = bytes.withCap(un + 1)
         out.appendRaw(scratch, un)
+        unsafe __free(scratch)
         IoBytesResult{ok: true, errCode: ERR_NONE, data: out}
     }
 
@@ -234,15 +237,18 @@ pub {
         while total < count {
             unsafe n := __sys_read(fd, __ptr_add(scratch, total), count - total)
             if n < 0 {
+                unsafe __free(scratch)
                 return IoBytesResult{ok: false, errCode: i32(0 - n), data: emptyIoBytes()}
             }
             if n == 0 {
+                unsafe __free(scratch)
                 return IoBytesResult{ok: false, errCode: ERR_IO, data: emptyIoBytes()}
             }
             total = total + usize(n)
         }
         let out: bytes.Bytes = bytes.withCap(count + 1)
         out.appendRaw(scratch, count)
+        unsafe __free(scratch)
         IoBytesResult{ok: true, errCode: ERR_NONE, data: out}
     }
 
@@ -467,20 +473,29 @@ pub {
         while true {
             unsafe n := __sys_read(fd, scratch, 4096)
             if n < 0 {
-                unsafe __sys_close(fd)
+                unsafe {
+                    __free(scratch)
+                    __sys_close(fd)
+                }
                 return IoBytesResult{ok: false, errCode: i32(0 - n), data: emptyIoBytes()}
             }
             if n == 0 {
                 break
             }
             if usize(n) > limit || buf.len() > limit - usize(n) {
-                unsafe __sys_close(fd)
+                unsafe {
+                    __free(scratch)
+                    __sys_close(fd)
+                }
                 return IoBytesResult{ok: false, errCode: ERR_NOMEM, data: emptyIoBytes()}
             }
             buf.appendRaw(scratch, usize(n))
         }
 
-        unsafe __sys_close(fd)
+        unsafe {
+            __free(scratch)
+            __sys_close(fd)
+        }
         IoBytesResult{ok: true, errCode: ERR_NONE, data: buf}
     }
 
@@ -580,6 +595,7 @@ pub {
             }
         }
         unsafe {
+            __free(chunk)
             __sys_close(outFd)
             __sys_close(inFd)
         }

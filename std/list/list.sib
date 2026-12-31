@@ -386,7 +386,7 @@ pub impl StrList {
         }
         unsafe {
             out[total] = '\0'
-            return __ptr_len_to_str(out, total)
+            return __ptr_len_cap_to_str(out, total, total + 1)
         }
     }
 }

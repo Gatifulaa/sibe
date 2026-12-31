@@ -65,7 +65,8 @@ pub {
         pub selfType: string,
         pub nextTemp: i64,
         pub nextBlock: i64,
-        pub mutatedLocals: *arena_map.ArenaStrMap
+        pub bodyStmt: ast.StmtId,
+        pub mutatedLocals: ?*arena_map.ArenaStrMap
     }
 
     struct GlobalVarInfo {
@@ -139,7 +140,8 @@ pub {
         pub nextDropGlueID: i64,
         pub zeroCapStrFuncs: *arena_map.ArenaStrMap,
         pub zeroCapProgsPtr: ?*u8,
-        pub zeroCapProgCount: usize
+        pub zeroCapProgCount: usize,
+        pub typeNeedsDropCache: *arena_map.ArenaStrMap
     }
 }
 
@@ -208,7 +210,8 @@ pub {
         unsafe fc.scopes.push(arena_map.newArenaStrMap(a, 16) as *u8)
         fc.loops = arena_list.newArenaList(a, 8)
         fc.implStruct = arena_list.arenaDupStr(a, implStruct)
-        fc.mutatedLocals = arena_map.newArenaStrMap(a, 16)
+        fc.bodyStmt = ast.noStmt(0)
+        fc.mutatedLocals = null
         fc
     }
 
@@ -261,6 +264,7 @@ pub {
         cg.zeroCapStrFuncs = arena_map.newArenaStrMap(a, 64)
         cg.zeroCapProgsPtr = null
         cg.zeroCapProgCount = 0
+        cg.typeNeedsDropCache = arena_map.newArenaStrMap(a, 64)
         cg
     }
 
@@ -548,6 +552,7 @@ pub impl CodeGen {
         cg.nextStringID = 0
         cg.dropGlueMap = arena_map.newArenaStrMap(cg.arena, 32)
         cg.nextDropGlueID = 0
+        cg.typeNeedsDropCache = arena_map.newArenaStrMap(cg.arena, 64)
         cg.sc = syscalls.newSyscallGen(cg.arena, cg.tgt, cg.useOpaquePointers)
     }
 

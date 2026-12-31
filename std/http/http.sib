@@ -331,7 +331,8 @@ func parseHeaderLines(lines: *list.StrList, startIdx: usize, headers: *map.StrMa
             return false
         }
         cidx := usize(colon)
-        key := bytes.strToLower(bytes.strTrim(bytes.strSlice(line, 0, cidx)))
+        rawKey := bytes.strSlice(line, 0, cidx)
+        key := bytes.strToLower(bytes.strTrim(rawKey))
         rawVal := bytes.strSlice(line, cidx + 1, bytes.strLen(line))
         val := bytes.strTrim(rawVal)
         headers.setStr(key, val.copy())
@@ -718,13 +719,14 @@ pub {
         }
 
         stream.close()
+        finalReason := if bytes.strLen(reason) > 0 : reason.copy() ? reasonPhrase(i32(statusCode64))
         HttpResult{
             ok: true,
             errMsg: "",
             errCode: 0,
             value: Response{
                 status: i32(statusCode64),
-                reason: if bytes.strLen(reason) > 0 : reason ? reasonPhrase(i32(statusCode64)),
+                reason: finalReason,
                 headers: respHeaders,
                 body: respBody
             }

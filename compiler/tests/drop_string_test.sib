@@ -242,3 +242,28 @@ func test_drop_string_closure_if_match_and_e0602() {
     assertStrDropSemaCode(ar, "struct User { pub name: string }\nstruct Outer { pub user: User }\nfunc main() {\n    o := Outer { user: User { name: \"a\" } }\n    u := o.user\n    _ := u\n}\n", "move_struct_with_string.sib", "E0602")
     unsafe ar.destroy()
 }
+
+@test
+func test_ptr_len_cap_to_str_unsafe_and_owned_drop() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let ar: *mem.Arena = &raw
+    assertStrDropSemaCode(ar, "func main() {\n    unsafe p := __alloc(6)\n    s := __ptr_len_cap_to_str(p, 5, 6)\n    _ := s\n}\n", "ptr_len_cap_no_unsafe.sib", "E0625")
+    unsafe ar.destroy()
+
+    let i: i64 = 0
+    while i < 2000 {
+        unsafe p := __alloc(6)
+        unsafe {
+            p[0] = 'h'
+            p[1] = 'e'
+            p[2] = 'l'
+            p[3] = 'l'
+            p[4] = 'o'
+            p[5] = '\0'
+        }
+        unsafe s := __ptr_len_cap_to_str(p, 5, 6)
+        assertEq(s, "hello")
+        assertEq(s.len(), usize(5))
+        i = i + 1
+    }
+}

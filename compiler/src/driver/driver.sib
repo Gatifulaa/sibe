@@ -220,7 +220,8 @@ func stripExt(a: *mem.Arena, name: string) string {
 }
 
 func importQualifier(a: *mem.Arena, impPath: string, depDir: string, fromDep: bool) string {
-    p := trimTrailingSlash(a, arena_list.arenaTrim(a, impPath))
+    ti := arena_list.arenaTrim(a, impPath)
+    p := trimTrailingSlash(a, ti)
     let last: string = p
     idx := bytes.strFindLastByte(p, '/')
     if idx >= 0 {
@@ -575,7 +576,8 @@ func visitUnit(
             return null
         }
 
-        trimmedImp := trimTrailingSlash(a, arena_list.arenaTrim(a, impPath))
+        ti := arena_list.arenaTrim(a, impPath)
+        trimmedImp := trimTrailingSlash(a, ti)
         let firstSeg: string = trimmedImp
         sidx := bytes.strIndexOfByte(trimmedImp, '/')
         if sidx >= 0 {
