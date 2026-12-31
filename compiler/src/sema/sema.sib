@@ -2647,7 +2647,7 @@ impl Analyzer {
         } else if expr.kind == ast.EXPR_CALL {
             res = a.analyzeCallExpr(expr)
         } else if expr.kind == ast.EXPR_FIELD {
-            res = a.analyzeFieldExpr(exprId)
+            res = a.analyzeFieldExpr(exprId, moveIfNonCopy)
         } else if expr.kind == ast.EXPR_INDEX {
             res = a.analyzeIndexExpr(expr)
         } else if expr.kind == ast.EXPR_CAST {
@@ -2701,8 +2701,109 @@ impl Analyzer {
             res = a.neverType()
         }
 
+        if moveIfNonCopy && a.unsafeDepth == 0 && a.typeNeedsOwnedMove(res) {
+            if expr.kind == ast.EXPR_INDEX {
+                a.addDiag(expr.line, expr.col, "E0602", "ownership", "cannot move element out of an indexed slot", "moving an owned value out of an array or pointer index would duplicate ownership", "note: borrow with '&' or clone/copy the element instead")
+            } else if expr.kind == ast.EXPR_PREFIX && expr.op == "*" {
+                a.addDiag(expr.line, expr.col, "E0602", "ownership", "cannot move value out of a dereferenced pointer", "moving an owned value out of '*p' would leave the pointed memory uninitialized", "note: borrow through the pointer or clone/copy the value instead")
+            }
+        }
+
         unsafe ast.setExprType(a.astArenas, exprId, res as *u8)
         res
+    }
+
+    func typeHasInnerDrop(a: *Analyzer, tOpt: ?*types.Type, visited: *arena_map.ArenaStrMap, depth: i32) bool {
+        if tOpt == null || depth > 16 { return false }
+        let t: *types.Type = tOpt
+        if t.kind == types.KIND_GENERIC || t.kind == types.KIND_FUNC { return true }
+        if t.kind == types.KIND_STRUCT {
+            if (t.pkg == "mem" || (bytes.strLen(t.pkg) == 0 && a.pkgName == "mem")) && t.name == "Arena" {
+                return false
+            }
+            if isCopyStdHandle(t, a.pkgName) { return true }
+            if a.lookupMethod(t, "drop") != null { return true }
+            key := typeVisitKey(a.arena, t, a.pkgName)
+            if visited.has(key) { return false }
+            unsafe visited.set(key, t as *u8)
+            sdOpt := a.lookupStructDecl(t)
+            if sdOpt == null { return false }
+            let sd: *ast.StructDecl = sdOpt
+            dp := if bytes.strLen(t.pkg) == 0 : a.pkgName ? t.pkg
+            let fi: usize = 0
+            while fi < sd.fields.len() {
+                fd := sd.fields.get(fi)
+                ft := a.resolveAstTypeInPkg(fd.ty, dp)
+                if a.typeHasInnerDrop(ft, visited, depth + 1) { return true }
+                fi = fi + 1
+            }
+            return false
+        }
+        if t.kind == types.KIND_ENUM {
+            key := typeVisitKey(a.arena, t, a.pkgName)
+            if visited.has(key) { return false }
+            unsafe visited.set(key, t as *u8)
+            edOpt := a.lookupEnumDecl(t)
+            if edOpt == null { return false }
+            let ed: *ast.EnumDecl = edOpt
+            dp := if bytes.strLen(t.pkg) == 0 : a.pkgName ? t.pkg
+            let vi: usize = 0
+            while vi < ed.variants.len() {
+                vd := ed.variants.get(vi)
+                let ti: usize = 0
+                while ti < ast.typeIdListLen(vd.tupleTypes) {
+                    tt := ast.getTypeId(vd.tupleTypes, ti)
+                    ft := a.resolveAstTypeInPkg(tt, dp)
+                    if a.typeHasInnerDrop(ft, visited, depth + 1) { return true }
+                    ti = ti + 1
+                }
+                let fi: usize = 0
+                while fi < vd.fields.len() {
+                    fd := vd.fields.get(fi)
+                    ft := a.resolveAstTypeInPkg(fd.ty, dp)
+                    if a.typeHasInnerDrop(ft, visited, depth + 1) { return true }
+                    fi = fi + 1
+                }
+                vi = vi + 1
+            }
+            return false
+        }
+        if t.kind == types.KIND_ARRAY {
+            return a.typeHasInnerDrop(t.elem, visited, depth + 1)
+        }
+        if t.kind == types.KIND_OPTIONAL {
+            if t.elem != null {
+                let el: *types.Type = t.elem
+                if el.kind == types.KIND_POINTER || el.kind == types.KIND_STRING { return false }
+                return a.typeHasInnerDrop(el, visited, depth + 1)
+            }
+            return false
+        }
+        if t.kind == types.KIND_FALLIBLE {
+            if t.elem != null {
+                let el: *types.Type = t.elem
+                if el.kind != types.KIND_VOID {
+                    return a.typeHasInnerDrop(el, visited, depth + 1)
+                }
+            }
+            return false
+        }
+        false
+    }
+
+    func typeNeedsOwnedMove(a: *Analyzer, tOpt: ?*types.Type) bool {
+        if tOpt == null { return false }
+        let t: *types.Type = tOpt
+        if t.kind == types.KIND_STRING { return false }
+        if t.kind == types.KIND_FUNC { return t.isMoveOnly }
+        if t.kind == types.KIND_STRUCT && isCopyStdHandle(t, a.pkgName) { return false }
+        if t.kind == types.KIND_OPTIONAL && t.elem != null {
+            let el: *types.Type = t.elem
+            if el.kind == types.KIND_POINTER || el.kind == types.KIND_STRING { return false }
+            if el.kind == types.KIND_FUNC && !el.isMoveOnly { return false }
+            if el.kind == types.KIND_STRUCT && isCopyStdHandle(el, a.pkgName) { return false }
+        }
+        a.typeHasInnerDrop(t, arena_map.newArenaStrMap(a.arena, 8), 0)
     }
 
     func funcDeclToType(a: *Analyzer, fn: *ast.FuncDecl, defPkg: string) *types.Type {
@@ -3040,6 +3141,8 @@ impl Analyzer {
             a.own.declare(sym, pType, true, false, null)
             if isStringLikeType(pType) {
                 a.own.setBorrowedStr(sym, !pd.isOwned, !pd.isOwned)
+            } else if !pd.isOwned {
+                a.own.setBorrowedVal(sym, true)
             }
             pi = pi + 1
         }
@@ -3098,8 +3201,18 @@ impl Analyzer {
                     hasNonCopyCap = true
                 } else {
                     if !a.isCopyCaptureType(cc.ty, vCopy) {
-                        a.own.markMovedByClosure(cs, ex.line, ex.col)
-                        a.flushOwnErrors()
+                        if a.unsafeDepth == 0 && a.own.isBorrowedValVar(cs) && a.typeNeedsOwnedMove(cc.ty) {
+                            msg := arena_list.arenaConcat(a.arena, "cannot move borrowed value '", arena_list.arenaConcat(a.arena, cs.name, "' into a closure"))
+                            note := "note: clone/copy the value before the closure or accept ownership with '::'"
+                            if cs.line >= 1 {
+                                a.addDiagCtx(ex.line, ex.col, cs.line, cs.col, "declared here", "E0602", "ownership", msg, "closures capture non-Copy values by move, but this value is borrowed", note)
+                            } else {
+                                a.addDiag(ex.line, ex.col, "E0602", "ownership", msg, "closures capture non-Copy values by move, but this value is borrowed", note)
+                            }
+                        } else {
+                            a.own.markMovedByClosure(cs, ex.line, ex.col)
+                            a.flushOwnErrors()
+                        }
                         hasNonCopyCap = true
                     }
                     if !a.isSendSafeType(cc.ty, vSend) {
@@ -3146,12 +3259,22 @@ impl Analyzer {
         }
         let sym: *null_own.Symbol = symOpt
         unsafe a.resolvedSyms.set(id as *u8, sym as *u8)
-        a.own.checkUse(sym, id.line, id.col, moveIfNonCopy)
+        let baseT: *types.Type = if sym.resolvedType != null : sym.resolvedType ? a.unknownType()
+        let blockBorrowedMove: bool = moveIfNonCopy && a.unsafeDepth == 0 && (a.own.isBorrowedValVar(sym) || a.isCapturedOuterSym(sym)) && a.typeNeedsOwnedMove(baseT)
+        if blockBorrowedMove {
+            if a.isCapturedOuterSym(sym) {
+                msg := arena_list.arenaConcat(a.arena, "cannot move captured value '", arena_list.arenaConcat(a.arena, sym.name, "' out of a closure"))
+                a.addDiag(id.line, id.col, "E0602", "ownership", msg, "moving an owned value out of a closure environment would duplicate ownership", "note: borrow the captured value through methods or '&', or clone/copy it instead")
+            } else {
+                msg := arena_list.arenaConcat(a.arena, "cannot move borrowed value '", arena_list.arenaConcat(a.arena, sym.name, "'"))
+                a.addDiag(id.line, id.col, "E0602", "ownership", msg, "this value is borrowed from the caller or enclosing container", "note: clone/copy the value or accept ownership with '::'")
+            }
+        }
+        a.own.checkUse(sym, id.line, id.col, moveIfNonCopy && !blockBorrowedMove)
         a.flushOwnErrors()
         if sym.kind == null_own.SYM_FUNC && sym.node != null {
             unsafe return a.funcDeclToType(sym.node as *ast.FuncDecl, sym.pkg)
         }
-        let baseT: *types.Type = if sym.resolvedType != null : sym.resolvedType ? a.unknownType()
         a.recordClosureCapture(sym, baseT)
         a.applyNullRefinement(idId, baseT)
     }
@@ -3226,7 +3349,7 @@ impl Analyzer {
             return types.makePtrType(a.arena, rt)
         }
         if pe.op == "*" {
-            rt := a.analyzeExpr(pe.right, true)
+            rt := a.analyzeExpr(pe.right, false)
             if !ast.isNoExpr(pe.right) {
                 let r: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, pe.right)
                 if r.kind == ast.EXPR_NULL {
@@ -3263,7 +3386,7 @@ impl Analyzer {
             a.analyzeCondition(ieId, a.nullEnv, &tE, &fE)
             return a.boolType()
         }
-        moveOps := ie.op != "==" && ie.op != "!="
+        moveOps := false
         lt := a.analyzeExpr(ie.left, moveOps)
         rt := a.analyzeExpr(ie.right, moveOps)
 
@@ -4197,13 +4320,31 @@ impl Analyzer {
                 if mNm == "len" { return a.usizeType() }
                 if isList {
                     if mNm == "push" { return a.voidType() }
-                    if mNm == "get" { return elemT }
-                    if mNm == "getOpt" { return types.wrapOptional(a.arena, elemT) }
+                    if mNm == "get" {
+                        if a.unsafeDepth == 0 && a.typeNeedsOwnedMove(elemT) {
+                            msg := arena_list.arenaConcat(a.arena, "cannot copy owned element out of '", arena_list.arenaConcat(a.arena, recvT.name, "' with 'get'"))
+                            a.addDiag(fnE.line, fnE.col, "E0602", "ownership", msg, "returning an owned value by copy would duplicate ownership", "note: use '.remove()' to take ownership or store a copyable handle")
+                        }
+                        return elemT
+                    }
+                    if mNm == "getOpt" {
+                        if a.unsafeDepth == 0 && a.typeNeedsOwnedMove(elemT) {
+                            msg := arena_list.arenaConcat(a.arena, "cannot copy owned element out of '", arena_list.arenaConcat(a.arena, recvT.name, "' with 'getOpt'"))
+                            a.addDiag(fnE.line, fnE.col, "E0602", "ownership", msg, "returning an owned value by copy would duplicate ownership", "note: use '.remove()' to take ownership or store a copyable handle")
+                        }
+                        return types.wrapOptional(a.arena, elemT)
+                    }
                     if mNm == "remove" { return elemT }
                     if mNm == "copy" { return recvT }
                 } else {
                     if mNm == "set" { return a.voidType() }
-                    if mNm == "get" { return types.wrapOptional(a.arena, elemT) }
+                    if mNm == "get" {
+                        if a.unsafeDepth == 0 && a.typeNeedsOwnedMove(elemT) {
+                            msg := arena_list.arenaConcat(a.arena, "cannot copy owned element out of '", arena_list.arenaConcat(a.arena, recvT.name, "' with 'get'"))
+                            a.addDiag(fnE.line, fnE.col, "E0602", "ownership", msg, "returning an owned value by copy would duplicate ownership", "note: use '.remove()' to take ownership or store a copyable handle")
+                        }
+                        return types.wrapOptional(a.arena, elemT)
+                    }
                     if mNm == "remove" { return types.wrapOptional(a.arena, elemT) }
                 }
                 a.addDiag(fnE.line, fnE.col, "E0503", "method", arena_list.arenaConcat(a.arena, "unknown method '", arena_list.arenaConcat(a.arena, mNm, arena_list.arenaConcat(a.arena, "' on ", recvT.name))), "method not found", "")
@@ -4257,7 +4398,7 @@ impl Analyzer {
             return a.validateCallArgs(method, defPkg, recvT, call, args)
         }
 
-        fnValT := a.analyzeExpr(call.left, true)
+        fnValT := a.analyzeExpr(call.left, false)
         if fnValT.kind == types.KIND_FUNC {
             return a.validateFuncValCall(fnValT, call, args)
         }
@@ -4269,7 +4410,7 @@ impl Analyzer {
         a.unknownType()
     }
 
-    func analyzeFieldExpr(a: *Analyzer, faId: ast.ExprId) *types.Type {
+    func analyzeFieldExpr(a: *Analyzer, faId: ast.ExprId, moveIfNonCopy: bool) *types.Type {
         let fa: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, faId)
         if ast.isNoExpr(fa.left) { return a.unknownType() }
         let obj: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, fa.left)
@@ -4364,6 +4505,10 @@ impl Analyzer {
                     a.addDiag(fa.line, fa.col, "E0702", "visibility", arena_list.arenaConcat(a.arena, "private field ", fd.name), "private field", "")
                 }
                 ft := a.resolveAstTypeInPkg(fd.ty, stPkg)
+                if moveIfNonCopy && a.unsafeDepth == 0 && a.typeNeedsOwnedMove(ft) {
+                    msg := arena_list.arenaConcat(a.arena, "cannot move field '", arena_list.arenaConcat(a.arena, fa.text, "' out of a struct"))
+                    a.addDiag(fa.line, fa.col, "E0602", "ownership", msg, "moving an owned value out of a field would duplicate ownership", "note: borrow with '&' or clone/copy the value instead")
+                }
                 return a.applyNullRefinement(faId, ft)
             }
             i = i + 1
@@ -4672,7 +4817,7 @@ impl Analyzer {
     }
 
     func analyzeMatchExpr(a: *Analyzer, me: *ast.ExprNode, expected: ?*types.Type) *types.Type {
-        targetType := a.analyzeExpr(me.cond, true)
+        targetType := a.analyzeExpr(me.cond, false)
         if targetType.kind == types.KIND_OPTIONAL || targetType.kind == types.KIND_NULL {
             a.addDiag(me.line, me.col, "E0301", "null-safety", "cannot match on nullable value without null check", "may be null", "")
             return a.unknownType()
@@ -4729,6 +4874,7 @@ impl Analyzer {
                                 sym.pkg = arena_list.arenaDupStr(a.arena, a.pkgName)
                                 a.scope.define(bName, sym)
                                 a.own.declare(sym, bt, true, false, null)
+                                a.own.setBorrowedVal(sym, true)
                             }
                             bi = bi + 1
                         }
@@ -4753,6 +4899,7 @@ impl Analyzer {
                                 sym.pkg = arena_list.arenaDupStr(a.arena, a.pkgName)
                                 a.scope.define(fName, sym)
                                 a.own.declare(sym, ft, true, false, null)
+                                a.own.setBorrowedVal(sym, true)
                             }
                             fbi = fbi + 1
                         }
@@ -6040,7 +6187,7 @@ impl Analyzer {
     }
 
     func analyzeForInStmt(a: *Analyzer, st: *ast.StmtNode) {
-        itType := a.analyzeExpr(st.expr, true)
+        itType := a.analyzeExpr(st.expr, false)
         let elemT: *types.Type = a.i32Type()
         if itType.kind == types.KIND_RANGE && itType.elem != null {
             let el: *types.Type = itType.elem
@@ -6063,6 +6210,7 @@ impl Analyzer {
         sym.pkg = arena_list.arenaDupStr(a.arena, a.pkgName)
         a.scope.define(st.name, sym)
         a.own.declare(sym, elemT, true, false, null)
+        a.own.setBorrowedVal(sym, true)
 
         _ := a.analyzeBlock(st.body, false)
 
@@ -6347,6 +6495,8 @@ impl Analyzer {
             a.own.declare(sym, pType, true, false, null)
             if isStringLikeType(pType) {
                 a.own.setBorrowedStr(sym, !pd.isOwned, !pd.isOwned)
+            } else if !pd.isOwned {
+                a.own.setBorrowedVal(sym, true)
             }
             if !ast.isNoExpr(pd.defaultVal) {
                 dt := a.analyzeExpr(pd.defaultVal, true)

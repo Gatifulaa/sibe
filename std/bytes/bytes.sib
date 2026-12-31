@@ -80,11 +80,23 @@ pub impl Bytes {
             newCap = newCap * 2
         }
         newBuf := allocChecked(newCap, "bytes.ensureCap")
+        oldData := b.data
+        oldCap := b.cap
         if b.len > 0 {
-            unsafe __memcpy(newBuf, b.data, b.len)
+            unsafe __memcpy(newBuf, oldData, b.len)
+        }
+        if oldCap > 0 {
+            unsafe __free(oldData)
         }
         b.data = newBuf
         b.cap = newCap
+    }
+
+    func drop(self: *Bytes) {
+        if self.cap > 0 {
+            unsafe __free(self.data)
+            self.cap = 0
+        }
     }
 
     func len(b: *Bytes) usize {

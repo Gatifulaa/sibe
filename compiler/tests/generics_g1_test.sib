@@ -152,10 +152,12 @@ func test_list_generic_nested_structs_and_list_of_lists() {
     matrix.push(inner1)
     matrix.push(inner2)
     assertEq(matrix.len(), usize(2))
-    let r0: List<i32> = matrix.get(0)
-    assertEq(r0.len(), usize(2))
-    assertEq(r0.get(1), 22)
-    let r1: List<i32> = matrix.get(1)
+    {
+        let r0: List<i32> = matrix.remove(0)
+        assertEq(r0.len(), usize(2))
+        assertEq(r0.get(1), 22)
+    }
+    let r1: List<i32> = matrix.remove(0)
     assertEq(r1.get(0), 33)
 }
 
@@ -218,7 +220,7 @@ func test_map_generic_runtime_all_ops_and_many_keys() {
     row.push(42)
     row.push(99)
     ml.set("r", row)
-    lOpt := ml.get("r")
+    lOpt := ml.remove("r")
     assert(lOpt != null, "Map<List<i32>> hit")
     if lOpt != null {
         let lVal: List<i32> = lOpt

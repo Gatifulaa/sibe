@@ -1,0 +1,206 @@
+import {
+    std/atomic
+    std/bytes
+    std/http
+    std/json
+    std/list
+    std/map
+    std/mem
+    std/thread
+    frontend/parser
+    sema/sema
+}
+
+struct RouteDropCounter {
+    pub count: atomic.AtomicI64,
+    pub tag: i64
+}
+
+impl RouteDropCounter {
+    func drop(self: *RouteDropCounter) {
+        _ := self.count.add(1)
+    }
+}
+
+@test
+func test_drop_generic_lists_and_maps_stress() {
+    let iter: i64 = 0
+    while iter < 1000 {
+        let li: List<i64> = []
+        let ls: List<string> = []
+        let mi: Map<i64> = []
+        let ms: Map<string> = []
+
+        let k: i64 = 0
+        while k < 20 {
+            li.push(k)
+            ls.push("item")
+            kk := format("k{}", k)
+            mi.set(kk.copy(), k)
+            ms.set(kk, "val")
+            k = k + 1
+        }
+        // Overwrite & remove trigger old-value/key cleanup
+        mi.set("k0", 999)
+        ms.set("k0", "newval")
+        _ := mi.remove("k1")
+        _ := ms.remove("k1")
+        assertEq(li.len(), usize(20))
+        assertEq(ls.len(), usize(20))
+        assertEq(mi.len(), usize(19))
+        assertEq(ms.len(), usize(19))
+        iter = iter + 1
+    }
+}
+
+@test
+func test_drop_std_containers_stress() {
+    let iter: i64 = 0
+    while iter < 1000 {
+        let b: bytes.Bytes = bytes.withCap(16)
+        b.appendStr("abcdefghijklmnopqrstuvwxyz0123456789")
+        assert(b.len() >= usize(36), "bytes growth")
+
+        let pl: list.PtrList = list.newPtrList()
+        let sl: list.StrList = list.newStrList()
+        let il: list.I64List = list.newI64List()
+        let ul: list.U8List = list.newU8List()
+        let zl: list.UsizeList = list.newUsizeList()
+        let sm: map.StrMap = map.newStrMap()
+
+        let k: i64 = 0
+        while k < 24 {
+            pl.push(null as *u8)
+            sl.push("abc")
+            il.push(k)
+            ul.push(u8(k))
+            zl.push(usize(k))
+            sm.setU64(format("m{}", k), u64(k))
+            sm.setStr(format("s{}", k), "val")
+            k = k + 1
+        }
+        assertEq(pl.len(), usize(24))
+        assertEq(sl.len(), usize(24))
+        assertEq(il.len(), usize(24))
+        assertEq(ul.len(), usize(24))
+        assertEq(zl.len(), usize(24))
+        assertEq(sm.len(), usize(48))
+        iter = iter + 1
+    }
+}
+
+@test
+func test_drop_json_nested_overwrite_and_clone() {
+    let iter: i64 = 0
+    while iter < 200 {
+        res := json.parse("{\"a\":[1,2,{\"b\":\"hi\"}],\"c\":{\"d\":true}}")
+        assert(res.ok, "json parse ok")
+        let root: json.JsonValue = res.value.clone()
+        _ := root.objSet("extra", json.intVal(42))
+        _ := root.objSet("extra", json.strVal("replaced"))
+        let arr: json.JsonValue = json.arrayVal()
+        _ := arr.arrPush(json.intVal(1))
+        _ := arr.arrPush(json.intVal(2))
+        _ := arr.arrSet(0, json.strVal("zero"))
+        _ := root.objSet("arr2", arr)
+        s := root.stringify()
+        assert(bytes.strContains(s, "replaced"), "json replaced")
+        iter = iter + 1
+    }
+}
+
+@test
+func test_drop_http_server_releases_route_closure_once() {
+    drops := atomic.atomicI64(0)
+    if true {
+        let srv: http.Server = http.listen("127.0.0.1:0")
+        if !srv.isOk() {
+            panic("http.listen failed")
+        }
+        port := srv.port()
+        dc := RouteDropCounter { count: drops, tag: 7 }
+        srv.handle("GET", "/ping", func(req: http.Request) http.Response {
+            _ := req.path
+            http.text(200, format("ok-{}", dc.tag))
+        })
+
+        worker := thread.spawn(func() i64 {
+            if srv.acceptOnce() { return 1 }
+            0
+        })
+
+        url := format("http://127.0.0.1:{}/ping", port)
+        resp := http.get(url)
+        assert(resp.ok, "http loopback ok")
+        assertEq(resp.value.status, 200)
+        assertEq(resp.value.body.toString(), "ok-7")
+        assertEq(worker.join(), i64(1))
+    }
+    assertEq(drops.load(), i64(1))
+}
+
+struct PodPair {
+    pub a: i64,
+    pub b: i64
+}
+
+struct AtomicHolder {
+    pub counter: atomic.AtomicI64
+}
+
+func assertContainerSemaCode(a: *mem.Arena, src: string, name: string, code: string) {
+    prog := parser.parseProgram(a, src, name)
+    assertEq(prog.errors.len(), usize(0))
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assert(an.errors.len() >= 1, name)
+    let found: bool = false
+    let i: usize = 0
+    while i < an.errors.len() {
+        unsafe {
+            if bytes.strContains(__ptr_to_str(an.errors.get(i)), code) {
+                found = true
+            }
+        }
+        i = i + 1
+    }
+    assert(found, name)
+}
+
+@test
+func test_copy_pod_and_atomic_field_copy_ok() {
+    p := PodPair { a: 11, b: 22 }
+    pa := p.a
+    assertEq(pa + p.b, i64(33))
+
+    h := AtomicHolder { counter: atomic.atomicI64(10) }
+    c := h.counter
+    assertEq(c.add(5), i64(10))
+    assertEq(h.counter.load(), i64(15))
+}
+
+@test
+func test_non_copy_move_out_sema_errors() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // 1. Moving a droppable field out of a struct
+    assertContainerSemaCode(a, "struct Own { pub n: i64 }\nimpl Own { func drop(self: *Own) { } }\nstruct Wrap { pub item: Own }\nfunc main() {\n    w := Wrap { item: Own { n: 1 } }\n    x := w.item\n    _ := x\n}\n", "move_struct_field.sib", "E0602")
+
+    // 2. Moving a droppable element out of an array
+    assertContainerSemaCode(a, "struct Own { pub n: i64 }\nimpl Own { func drop(self: *Own) { } }\nfunc main() {\n    let arr: [Own; 2] = [Own { n: 1 }, Own { n: 2 }]\n    x := arr[0]\n    _ := x\n}\n", "move_array_elem.sib", "E0602")
+
+    // 3. Moving a droppable value out of *p outside unsafe
+    assertContainerSemaCode(a, "struct Own { pub n: i64 }\nimpl Own { func drop(self: *Own) { } }\nfunc bad(p: *Own) {\n    x := *p\n    _ := x\n}\n", "move_deref.sib", "E0602")
+
+    // 4. Moving a borrowed droppable parameter
+    assertContainerSemaCode(a, "struct Own { pub n: i64 }\nimpl Own { func drop(self: *Own) { } }\nfunc bad(b: Own) {\n    x := b\n    _ := x\n}\n", "move_borrowed_param.sib", "E0602")
+
+    // 5. Calling .get(0) on List<List<i64>>
+    assertContainerSemaCode(a, "func main() {\n    let outer: List<List<i64>> = []\n    x := outer.get(0)\n    _ := x\n}\n", "copy_list_elem.sib", "E0602")
+
+    // 6. Moving a captured non-Copy value out of a closure environment
+    assertContainerSemaCode(a, "struct Own { pub n: i64 }\nimpl Own { func drop(self: *Own) { } }\nfunc main() {\n    o := Own { n: 1 }\n    f := func() {\n        x := o\n        _ := x\n    }\n    f()\n}\n", "move_captured_own.sib", "E0602")
+
+    unsafe a.destroy()
+}

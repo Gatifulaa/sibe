@@ -116,9 +116,8 @@ func test_std_thread_spawn_join_and_contention() {
         http.text(200, "mt-pong")
     })
     srvWorker :== thread.spawn(func() i64 {
-        let s: http.Server = srv
-        ok := s.acceptOnce()
-        s.close()
+        ok := srv.acceptOnce()
+        srv.close()
         if ok : i64(1) ? i64(0)
     })
     let ub: bytes.Bytes = bytes.fromString("http://127.0.0.1:")

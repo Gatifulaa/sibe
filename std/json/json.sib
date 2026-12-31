@@ -259,7 +259,7 @@ pub impl JsonValue {
         jp
     }
 
-    func arrSet(v: *JsonValue, idx: usize, item: JsonValue) bool {
+    func arrSet(v: *JsonValue, idx: usize, item:: JsonValue) bool {
         if v.kind != JSON_ARRAY || v.arr == null {
             return false
         }
@@ -267,12 +267,16 @@ pub impl JsonValue {
         if idx >= arrPtr.len() {
             return false
         }
-        unsafe slot := arrPtr.get(idx) as *JsonValue
-        *slot = item
+        unsafe {
+            slot := arrPtr.get(idx) as *JsonValue
+            let old: JsonValue = *slot
+            _ := old
+            *slot = item
+        }
         true
     }
 
-    func arrPush(v: *JsonValue, item: JsonValue) bool {
+    func arrPush(v: *JsonValue, item:: JsonValue) bool {
         if v.kind != JSON_ARRAY || v.arr == null {
             return false
         }
@@ -332,15 +336,19 @@ pub impl JsonValue {
         child.asBool()
     }
 
-    func objSet(v: *JsonValue, key:: string, item: JsonValue) bool {
+    func objSet(v: *JsonValue, key:: string, item:: JsonValue) bool {
         if v.kind != JSON_OBJECT || v.obj == null {
             return false
         }
         let objPtr: *map.StrMap = v.obj
         existing := objPtr.getPtr(key)
         if existing != null {
-            unsafe slot := existing as *JsonValue
-            *slot = item
+            unsafe {
+                slot := existing as *JsonValue
+                let old: JsonValue = *slot
+                _ := old
+                *slot = item
+            }
             return true
         }
         unsafe objPtr.setPtr(key, box(item) as *u8)
@@ -475,6 +483,50 @@ pub impl JsonValue {
         let buf: bytes.Bytes = bytes.newBytes()
         v.writeTo(&buf)
         buf.toString()
+    }
+
+    func drop(self: *JsonValue) {
+        if self.kind == JSON_ARRAY && self.arr != null {
+            let arrPtr: *list.PtrList = self.arr
+            let i: usize = 0
+            while i < arrPtr.len() {
+                unsafe {
+                    childPtr := arrPtr.get(i) as *JsonValue
+                    let tmp: JsonValue = *childPtr
+                    _ := tmp
+                    __free(childPtr as *u8)
+                }
+                i = i + 1
+            }
+            unsafe {
+                let tmpArr: list.PtrList = *arrPtr
+                _ := tmpArr
+                __free(arrPtr as *u8)
+            }
+            self.arr = null
+        } else if self.kind == JSON_OBJECT && self.obj != null {
+            let objPtr: *map.StrMap = self.obj
+            keys := objPtr.keysList()
+            let i: usize = 0
+            while i < keys.len() {
+                cp := objPtr.getPtr(keys.get(i))
+                if cp != null {
+                    unsafe {
+                        childPtr := cp as *JsonValue
+                        let tmp: JsonValue = *childPtr
+                        _ := tmp
+                        __free(childPtr as *u8)
+                    }
+                }
+                i = i + 1
+            }
+            unsafe {
+                let tmpMap: map.StrMap = *objPtr
+                _ := tmpMap
+                __free(objPtr as *u8)
+            }
+            self.obj = null
+        }
     }
 }
 

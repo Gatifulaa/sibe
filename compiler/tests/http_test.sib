@@ -57,10 +57,9 @@ func test_std_http_server_loopback_and_closures() {
         http.text(200, bytes.strConcat("pong:", tag))
     })
     srv.handle("POST", "/echo", func(req: http.Request) http.Response {
-        let r: http.Request = req
-        ctOpt := r.header("Content-Type")
+        ctOpt := req.header("Content-Type")
         ct := if ctOpt != null : ctOpt ? "none"
-        txtOpt := r.bodyText()
+        txtOpt := req.bodyText()
         txt := if txtOpt != null : txtOpt ? "<binary>"
         http.response(200, bytes.strConcat(ct, bytes.strConcat("|", txt)), contentType: "text/plain")
     })
@@ -139,17 +138,20 @@ func test_std_http_binary_nul_bodies_and_header_rejection() {
     port := srv.port()
 
     srv.handle("POST", "/bin", func(req: http.Request) http.Response {
-        let r: http.Request = req
         // bodyText() must return null instead of truncating when NUL bytes are present
-        assert(r.bodyText() == null, "Request.bodyText() must reject NUL bytes")
-        assertEq(r.body.len(), usize(5))
-        assertEq(r.body.at(0), u8('A'))
-        assertEq(r.body.at(2), u8(0))
-        assertEq(r.body.at(4), u8('D'))
+        assert(req.bodyText() == null, "Request.bodyText() must reject NUL bytes")
+        assertEq(req.body.len(), usize(5))
+        assertEq(req.body.at(0), u8('A'))
+        assertEq(req.body.at(2), u8(0))
+        assertEq(req.body.at(4), u8('D'))
 
         let out: bytes.Bytes = bytes.newBytes()
         out.push(0)
-        out.appendBytes(&r.body)
+        let bi: usize = 0
+        while bi < req.body.len() {
+            out.push(req.body.at(bi))
+            bi = bi + 1
+        }
         out.push(0)
         http.responseBytes(200, out)
     })
@@ -160,12 +162,11 @@ func test_std_http_binary_nul_bodies_and_header_rejection() {
     })
 
     worker := thread.spawn(func() i64 {
-        let s: http.Server = srv
-        _ :== s.acceptOnce()
-        _ :== s.acceptOnce()
-        _ :== s.acceptOnce()
-        _ :== s.acceptOnce()
-        s.close()
+        _ :== srv.acceptOnce()
+        _ :== srv.acceptOnce()
+        _ :== srv.acceptOnce()
+        _ :== srv.acceptOnce()
+        srv.close()
         0
     })
 
@@ -248,8 +249,7 @@ func test_std_http_binary_nul_bodies_and_header_rejection() {
         let ln: net.TcpListener = lnOpt
         cPort := ln.localPort()
         chunkWorker := thread.spawn(func() i64 {
-            let l: net.TcpListener = ln
-            cliOpt := l.accept()
+            cliOpt := ln.accept()
             if cliOpt != null {
                 let cli: net.TcpStream = cliOpt
                 _ :== cli.setTimeout(1500)
@@ -262,7 +262,7 @@ func test_std_http_binary_nul_bodies_and_header_rejection() {
                 _ :== cli.writeBytes(&cw)
                 cli.close()
             }
-            l.close()
+            ln.close()
             0
         })
 

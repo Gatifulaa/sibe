@@ -115,6 +115,7 @@ pub {
         pub isVerifiedRef: bool,
         pub isBorrowedStr: bool,
         pub isBorrowedStrParam: bool,
+        pub isBorrowedVal: bool,
         pub isMoveOnlyClosure: bool,
         pub isSendSafeClosure: bool,
         pub hasClosureInfo: bool,
@@ -613,6 +614,20 @@ pub impl OwnershipTracker {
         if vOpt == null { return false }
         unsafe vo := vOpt as *VarOwnership
         vo.isBorrowedStr
+    }
+
+    func setBorrowedVal(ot: *OwnershipTracker, sym: *Symbol, v: bool) {
+        unsafe vOpt := ot.vars.get(sym as *u8)
+        if vOpt == null { return }
+        unsafe vo := vOpt as *VarOwnership
+        vo.isBorrowedVal = v
+    }
+
+    func isBorrowedValVar(ot: *OwnershipTracker, sym: *Symbol) bool {
+        unsafe vOpt := ot.vars.get(sym as *u8)
+        if vOpt == null { return false }
+        unsafe vo := vOpt as *VarOwnership
+        vo.isBorrowedVal
     }
 
     func isBorrowedStrParamOnly(ot: *OwnershipTracker, sym: *Symbol) bool {

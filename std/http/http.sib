@@ -522,7 +522,7 @@ pub {
         "Unknown"
     }
 
-    func responseBytes(status: i32, body: bytes.Bytes, contentType:: string = "application/octet-stream") Response {
+    func responseBytes(status: i32, body:: bytes.Bytes, contentType:: string = "application/octet-stream") Response {
         let headers: map.StrMap = map.newStrMap()
         if bytes.strLen(contentType) > 0 {
             headers.setStr("content-type", contentType)
@@ -834,7 +834,12 @@ pub impl HttpResult {
         if !self.ok {
             panic("http: called unwrap() on error: {}", self.errMsg)
         }
-        self.value
+        Response {
+            status: self.value.status,
+            reason: self.value.reason.copy(),
+            headers: self.value.headers.clone(),
+            body: sliceBytes(&self.value.body, 0, self.value.body.len())
+        }
     }
 
     func error(self: *HttpResult) string {
@@ -979,7 +984,7 @@ pub impl Server {
         unsafe self.inner.routes.push(r as *u8)
     }
 
-    func dispatch(self: *Server, req: Request) Response {
+    func dispatch(self: *Server, req:: Request) Response {
         let matched: ?*Route = null
         let pathMatched: bool = false
         let i: usize = 0
@@ -1009,8 +1014,7 @@ pub impl Server {
         if inn.listener == null {
             return false
         }
-        let l: net.TcpListener = inn.listener
-        cOpt := l.accept()
+        cOpt := inn.listener.accept()
         if cOpt == null {
             return false
         }
@@ -1040,10 +1044,30 @@ pub impl Server {
     func close(self: *Server) {
         inn := self.inner
         if inn.listener != null {
-            let l: net.TcpListener = inn.listener
-            l.close()
+            inn.listener.close()
             inn.listener = null
         }
         inn.ok = false
+    }
+
+    func drop(self: *Server) {
+        inn := self.inner
+        unsafe if __ptr_to_usize(inn as *u8) == 0 { return }
+        self.close()
+        let i: usize = 0
+        while i < inn.routes.len() {
+            unsafe {
+                rp := inn.routes.get(i) as *Route
+                let tmpR: Route = *rp
+                _ := tmpR
+                __free(rp as *u8)
+            }
+            i = i + 1
+        }
+        unsafe {
+            let tmpInn: ServerInner = *inn
+            _ := tmpInn
+            __free(inn as *u8)
+        }
     }
 }
