@@ -65,7 +65,8 @@ pub {
         pub selfType: string,
         pub nextTemp: i64,
         pub nextBlock: i64,
-        pub mutatedLocals: *arena_map.ArenaStrMap
+        pub bodyStmt: ast.StmtId,
+        pub mutatedLocals: ?*arena_map.ArenaStrMap
     }
 
     struct GlobalVarInfo {
@@ -208,7 +209,8 @@ pub {
         unsafe fc.scopes.push(arena_map.newArenaStrMap(a, 16) as *u8)
         fc.loops = arena_list.newArenaList(a, 8)
         fc.implStruct = arena_list.arenaDupStr(a, implStruct)
-        fc.mutatedLocals = arena_map.newArenaStrMap(a, 16)
+        fc.bodyStmt = ast.noStmt(0)
+        fc.mutatedLocals = null
         fc
     }
 

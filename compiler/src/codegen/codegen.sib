@@ -647,8 +647,7 @@ pub {
             pIdx = pIdx + 1
         }
 
-        collectMutatedStmt(cg, fn.body, fc.mutatedLocals)
-        markTailReturnedIdents(cg, fn.body, fc.mutatedLocals)
+        fc.bodyStmt = fn.body
         generateTailBlockStmt(cg, fn.body, retLLVM != "void", retLLVM, retSibe)
         if bytes.strLen(cg.curBB().terminator) == 0 {
             emitDropAllScopes(cg)
@@ -3570,7 +3569,7 @@ vb.appendStr("__")
             let teIf: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, ie.left)
             if teIf.kind == ast.EXPR_IDENT {
                 unsafe isMvIf := cg.movedStrExprs.get(teIf as *u8) != null
-                if !isMvIf {
+                if !isMvIf && !isZeroCapStrExpr(cg, ie.left) {
                     thenVal = codegen_types.newIRVal(cg.arena, emitStripStrCap(cg, thenVal.llvmType, thenVal.reg), thenVal.llvmType, thenVal.sibeType)
                 }
             }
@@ -3593,7 +3592,7 @@ vb.appendStr("__")
                 let eeIf: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, ie.right)
                 if eeIf.kind == ast.EXPR_IDENT {
                     unsafe isMvEl := cg.movedStrExprs.get(eeIf as *u8) != null
-                    if !isMvEl {
+                    if !isMvEl && !isZeroCapStrExpr(cg, ie.right) {
                         elseVal = codegen_types.newIRVal(cg.arena, emitStripStrCap(cg, elseVal.llvmType, elseVal.reg), elseVal.llvmType, elseVal.sibeType)
                     }
                 }
@@ -3643,7 +3642,7 @@ vb.appendStr("__")
                 let mbe: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, b.expr)
                 if mbe.kind == ast.EXPR_IDENT {
                     unsafe isMvMb := cg.movedStrExprs.get(mbe as *u8) != null
-                    if !isMvMb {
+                    if !isMvMb && !isZeroCapStrExpr(cg, b.expr) {
                         mv = codegen_types.newIRVal(cg.arena, emitStripStrCap(cg, mv.llvmType, mv.reg), mv.llvmType, mv.sibeType)
                     }
                 }
@@ -3669,7 +3668,7 @@ vb.appendStr("__")
                             let ste: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, st.expr)
                             if ste.kind == ast.EXPR_IDENT {
                                 unsafe isMvSt := cg.movedStrExprs.get(ste as *u8) != null
-                                if !isMvSt {
+                                if !isMvSt && !isZeroCapStrExpr(cg, st.expr) {
                                     v = codegen_types.newIRVal(cg.arena, emitStripStrCap(cg, v.llvmType, v.reg), v.llvmType, v.sibeType)
                                 }
                             }
@@ -7703,7 +7702,21 @@ lv.sibeType = fSibe
             unsafe isBorrowedStrLet = cg.borrowedStrStmts.get(st as *u8) != null
         }
         let needsDrop: bool = typeNeedsDrop(cg, varSibe)
-        let effectivelyMut: bool = fc.mutatedLocals.has(st.name)
+        let effectivelyMut: bool = false
+        if isStrVar {
+            if fc.mutatedLocals == null {
+                ml := arena_map.newArenaStrMap(cg.arena, 16)
+                if !ast.isNoStmt(fc.bodyStmt) {
+                    collectMutatedStmt(cg, fc.bodyStmt, ml)
+                    markTailReturnedIdents(cg, fc.bodyStmt, ml)
+                }
+                fc.mutatedLocals = ml
+            }
+            if fc.mutatedLocals != null {
+                let ml: *arena_map.ArenaStrMap = fc.mutatedLocals
+                effectivelyMut = ml.has(st.name)
+            }
+        }
         if !effectivelyMut && isStrVar {
             if isBorrowedStrLet || ast.isNoExpr(st.expr) || isZeroCapStrExpr(cg, st.expr) {
                 needsDrop = false
@@ -7761,7 +7774,9 @@ lv.sibeType = fSibe
                         val := codegen_ops.coerceValue(cg, rawVal, varSibe)
                         let storeReg: string = val.reg
                         if isBorrowedStrLet {
-                            storeReg = emitStripStrCap(cg, varLLVM, val.reg)
+                            if !isZeroCapStrExpr(cg, st.expr) {
+                                storeReg = emitStripStrCap(cg, varLLVM, val.reg)
+                            }
                             initFlag = "false"
                         } else if useStrDropOnly && initFlag != "true" && initFlag != "false" {
                             selReg := cg.newTemp()
@@ -7817,7 +7832,7 @@ lv.sibeType = fSibe
             }
             val := if varLLVM == "void" : rawVal ? codegen_ops.coerceValue(cg, rawVal, varSibe)
             let ssaReg: string = val.reg
-            if isBorrowedStrLet && varLLVM != "void" {
+            if isBorrowedStrLet && varLLVM != "void" && !isZeroCapStrExpr(cg, st.expr) {
                 ssaReg = emitStripStrCap(cg, varLLVM, val.reg)
             } else if needsDrop && isStrVar && initFlag != "true" && initFlag != "false" && varLLVM != "void" {
                 selReg := cg.newTemp()
@@ -7872,7 +7887,7 @@ lv.isMut = false
             unsafe isBorrowedStrAssign = cg.borrowedStrStmts.get(st as *u8) != null
         }
         let assignReg: string = val.reg
-        if isBorrowedStrAssign {
+        if isBorrowedStrAssign && !isZeroCapStrExpr(cg, st.expr) {
             assignReg = emitStripStrCap(cg, targetLLVM, val.reg)
         }
         if !ast.isNoExpr(st.target) && cg.currentFunc != null {
@@ -8476,8 +8491,7 @@ lv.allocaName = alloca
             pIdx = pIdx + 1
         }
 
-        collectMutatedStmt(cg, fn.body, fc.mutatedLocals)
-        markTailReturnedIdents(cg, fn.body, fc.mutatedLocals)
+        fc.bodyStmt = fn.body
         generateTailBlockStmt(cg, fn.body, retType != "void", retType, retSibe)
         if bytes.strLen(cg.curBB().terminator) == 0 {
             emitDropAllScopes(cg)
@@ -8589,8 +8603,7 @@ lv.allocaName = arena_list.arenaDupStr(cg.arena, alloca)
             pIdx = pIdx + 1
         }
 
-        collectMutatedStmt(cg, method.body, fc.mutatedLocals)
-        markTailReturnedIdents(cg, method.body, fc.mutatedLocals)
+        fc.bodyStmt = method.body
         generateTailBlockStmt(cg, method.body, retType != "void", retType, retSibe)
         if bytes.strLen(cg.curBB().terminator) == 0 {
             emitDropAllScopes(cg)
