@@ -1409,6 +1409,20 @@ pub {
             al.push(sz)
             return codegen_ops.emitTypedCall(cg, "@__sibe_alloc", al, i8p, ptrU8)
         }
+        if name == "__alloc_raw" {
+            cg.sc.needAlloc = true
+            sz := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tUSize), tU64)
+            let al: List<*codegen_types.IRValue> = []
+            al.push(sz)
+            return codegen_ops.emitTypedCall(cg, "@__sibe_alloc_raw", al, i8p, ptrU8)
+        }
+        if name == "__free" {
+            cg.sc.needAlloc = true
+            p := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8)
+            let al: List<*codegen_types.IRValue> = []
+            al.push(p)
+            return codegen_ops.emitTypedCall(cg, "@__sibe_free", al, "void", codegen_ops.tyVoid(cg.arena))
+        }
         if name == "__memcpy" {
             cg.sc.needMemcpy = true
             dst := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8)

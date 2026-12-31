@@ -210,7 +210,7 @@ func isPtrOrOptPtr(t: *types.Type) bool {
 }
 
 func isUnsafeIntrinsic(name: string) bool {
-    name == "__alloc" || name == "__usize_to_ptr" || name == "__cast_i64_ptr" ||
+    name == "__alloc" || name == "__alloc_raw" || name == "__free" || name == "__usize_to_ptr" || name == "__cast_i64_ptr" ||
     name == "__cast_ptr_usize" || name == "__cast_ptr_i64" || name == "__cast_ptr_u64" ||
     name == "__ptr_to_usize" || name == "__ptr_to_str" || name == "__ptr_len_to_str" ||
     name == "__str_to_ptr" || name == "__ptr_add" || name == "__memcpy" || name == "__memzero" ||
@@ -232,7 +232,7 @@ func isUnsafeIntrinsic(name: string) bool {
 }
 
 func isRawPtrIntrinsic(name: string) bool {
-    name == "__alloc" || name == "__usize_to_ptr" || name == "__cast_i64_ptr" ||
+    name == "__alloc" || name == "__alloc_raw" || name == "__usize_to_ptr" || name == "__cast_i64_ptr" ||
     name == "__cast_ptr_usize" || name == "__cast_ptr_i64" || name == "__cast_ptr_u64" ||
     name == "__str_to_ptr" || name == "__str_concat_len" || name == "__ptr_add" ||
     name == "__arena_create" || name == "__arena_alloc" || name == "__rng_tls_state"
@@ -252,7 +252,7 @@ func isOwnedStrCallIdent(nm: string) bool {
     nm == "format" || nm == "__target_os" || nm == "__target_arch" ||
     nm == "__argv" || nm == "__sys_getenv" || nm == "__sys_getcwd" ||
     nm == "__sys_dir_next" || nm == "__sys_exec_io" || nm == "__sys_exec_io_len" ||
-    nm == "__alloc" || nm == "__str_concat_len" || nm == "__arena_alloc"
+    nm == "__alloc" || nm == "__alloc_raw" || nm == "__str_concat_len" || nm == "__arena_alloc"
 }
 
 func isStdNamedType(t: *types.Type, curPkg: string, wantPkg: string, wantName: string) bool {
@@ -3509,7 +3509,7 @@ impl Analyzer {
 
     func checkIntrinsic(a: *Analyzer, name: string, call: *ast.ExprNode, args: *ast.ExprIdList, matchedOut: *bool) *types.Type {
         let ret: ?*types.Type = null
-        if name == "__alloc" || name == "__usize_to_ptr" || name == "__cast_i64_ptr" { ret = a.ptrU8Type() }
+        if name == "__alloc" || name == "__alloc_raw" || name == "__usize_to_ptr" || name == "__cast_i64_ptr" { ret = a.ptrU8Type() }
         else if name == "__ptr_to_usize" { ret = a.usizeType() }
         else if name == "__next_arena_id" { ret = types.makePrimType(a.arena, types.KIND_INT, "u32", 32, false, false, false) }
         else if name == "__sys_entropy" { ret = a.i32Type() }
@@ -3525,7 +3525,7 @@ impl Analyzer {
         else if name == "__ptr_to_str" || name == "__ptr_len_to_str" { ret = a.strType() }
         else if name == "__str_to_ptr" { ret = a.ptrU8Type() }
         else if name == "__ptr_add" { ret = a.ptrU8Type() }
-        else if name == "__memcpy" || name == "__memzero" { ret = a.voidType() }
+        else if name == "__memcpy" || name == "__memzero" || name == "__free" { ret = a.voidType() }
         else if name == "__str_len" { ret = a.usizeType() }
         else if name == "__argc" { ret = a.i32Type() }
         else if name == "__argv" { ret = types.wrapOptional(a.arena, a.strType()) }
@@ -4876,7 +4876,7 @@ impl Analyzer {
             }
             if cal.kind == ast.EXPR_IDENT {
                 if isOwnedStrCallIdent(cal.text) { return false }
-                if cal.text == "__alloc" || cal.text == "__str_concat_len" || cal.text == "__arena_alloc" ||
+                if cal.text == "__alloc" || cal.text == "__alloc_raw" || cal.text == "__str_concat_len" || cal.text == "__arena_alloc" ||
                    cal.text == "allocChecked" || cal.text == "allocBufRaw" || cal.text == "allocListBuf" ||
                    cal.text == "__str_len" {
                     return false
@@ -4899,7 +4899,7 @@ impl Analyzer {
                     }
                 }
                 if fnOpt == null {
-                    if cal.text == "__alloc" || cal.text == "__str_concat_len" { return false }
+                    if cal.text == "__alloc" || cal.text == "__alloc_raw" || cal.text == "__str_concat_len" { return false }
                     return true
                 }
                 unsafe let fnd: *ast.FuncDecl = fnOpt as *ast.FuncDecl

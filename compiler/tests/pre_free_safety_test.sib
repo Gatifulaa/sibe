@@ -160,3 +160,37 @@ func test_ptr_return_borrow_binding_fail_closed() {
 
     unsafe a.destroy()
 }
+
+@test
+func test_os_allocator_zeroed_raw_and_free() {
+    unsafe {
+        p := __alloc(64)
+        assert(p != null, "__alloc(64) must return non-null")
+        let i: usize = 0
+        while i < usize(64) {
+            assertEq(p[i], u8(0))
+            i = i + 1
+        }
+        p[0] = u8(42)
+        p[63] = u8(99)
+        assertEq(p[0], u8(42))
+        assertEq(p[63], u8(99))
+        __free(p)
+
+        r := __alloc_raw(64)
+        assert(r != null, "__alloc_raw(64) must return non-null")
+        r[0] = u8(7)
+        r[63] = u8(88)
+        assertEq(r[0], u8(7))
+        assertEq(r[63], u8(88))
+        __free(r)
+
+        __free(null as *u8)
+    }
+
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    assertSemaErrCode(a, "func main() { p := __alloc_raw(16) }", "alloc_raw_safe_err.sib", "E0625")
+    assertSemaErrCode(a, "func main() { __free(null as *u8) }", "free_safe_err.sib", "E0625")
+    unsafe a.destroy()
+}
