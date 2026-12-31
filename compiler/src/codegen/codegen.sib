@@ -1577,6 +1577,12 @@ pub {
             vl := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tUSize), tUSize)
             return codegen_ops.emitMakeStr(cg, vp.reg, vl.reg, "0")
         }
+        if name == "__ptr_len_cap_to_str" {
+            vp := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8)
+            vl := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tUSize), tUSize)
+            vc := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tUSize), tUSize)
+            return codegen_ops.emitMakeStr(cg, vp.reg, vl.reg, vc.reg)
+        }
         if name == "__str_len" {
             s := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tStr)
             return codegen_types.newIRVal(cg.arena, codegen_ops.emitStrLen(cg, s), cg.sizeLLVMType(), tUSize)
