@@ -625,7 +625,7 @@ pub {
             start = start + 1
         }
         if start == 0 {
-            return s
+            return s.copy()
         }
         strSlice(s, start, slen)
     }
@@ -640,7 +640,7 @@ pub {
             end = end - 1
         }
         if end == slen {
-            return s
+            return s.copy()
         }
         strSlice(s, 0, end)
     }
@@ -661,7 +661,7 @@ pub {
             end = end - 1
         }
         if start == 0 && end == slen {
-            return s
+            return s.copy()
         }
         strSlice(s, start, end)
     }
@@ -701,11 +701,11 @@ pub {
     func strReplace(s: string, oldSub: string, newSub: string) string {
         olen := __str_len(oldSub)
         if olen == 0 {
-            return s
+            return s.copy()
         }
         slen := __str_len(s)
         if slen < olen {
-            return s
+            return s.copy()
         }
         let out: Bytes = withCap(slen + 16)
         let pos: usize = 0

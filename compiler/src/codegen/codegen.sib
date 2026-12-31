@@ -7381,7 +7381,7 @@ lv.sibeType = fSibe
                 unsafe fields := e.items as *arena_list.ArenaList
                 let i: usize = 0
                 while i < fields.len() {
-                    unsafe fi := fields.get(i) as *ast.FieldInit
+                    unsafe fi := fields.get(i) as *ast.FieldInitNode
                     collectAllIdentsExpr(cg, fi.val, out)
                     i = i + 1
                 }
@@ -7581,7 +7581,7 @@ lv.sibeType = fSibe
                 unsafe fields := e.items as *arena_list.ArenaList
                 let i: usize = 0
                 while i < fields.len() {
-                    unsafe fi := fields.get(i) as *ast.FieldInit
+                    unsafe fi := fields.get(i) as *ast.FieldInitNode
                     markRootIdentMutated(cg, fi.val, out)
                     collectMutatedExpr(cg, fi.val, out)
                     i = i + 1
@@ -9158,7 +9158,7 @@ out.appendStr(retLLVM)
                 unsafe fields := e.items as *arena_list.ArenaList
                 let i: usize = 0
                 while i < fields.len() {
-                    unsafe fi := fields.get(i) as *ast.FieldInit
+                    unsafe fi := fields.get(i) as *ast.FieldInitNode
                     if !zcCheckExprNestedReturns(cg, pkg, fi.val, goodLocals, badLocals, localTypes, structKeyToPkg) {
                         return false
                     }
