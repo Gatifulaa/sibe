@@ -20,7 +20,8 @@ pub {
     struct ParamInfo {
         pub name: string,
         pub llvmType: string,
-        pub sibeType: *types.Type
+        pub sibeType: *types.Type,
+        pub isOwned: bool
     }
 
     struct LocalVar {
@@ -30,12 +31,14 @@ pub {
         pub isMut: bool,
         pub isParam: bool,
         pub allocaName: string,
-        pub ssaName: string
+        pub ssaName: string,
+        pub dropFlag: string
     }
 
     struct LoopTarget {
         pub contBB: string,
-        pub breakBB: string
+        pub breakBB: string,
+        pub scopeDepth: usize
     }
 
     struct BasicBlock {
@@ -126,7 +129,9 @@ pub {
         pub funcDefsIR: *arena_list.ArenaList,
         pub nextStringID: i64,
         pub nextLambdaID: i64,
-        pub thunkFuncs: *arena_map.ArenaStrMap
+        pub thunkFuncs: *arena_map.ArenaStrMap,
+        pub dropGlueMap: *arena_map.ArenaStrMap,
+        pub nextDropGlueID: i64
     }
 }
 
@@ -240,6 +245,8 @@ pub {
         cg.funcDeclsIR = arena_list.newArenaList(a, 64)
         cg.funcDefsIR = arena_list.newArenaList(a, 128)
         cg.thunkFuncs = arena_map.newArenaStrMap(a, 32)
+        cg.dropGlueMap = arena_map.newArenaStrMap(a, 32)
+        cg.nextDropGlueID = 0
         cg
     }
 
@@ -496,6 +503,7 @@ pub impl FunctionContext {
         unsafe lt := arena_list.arenaAllocZeroed(fc.arena, sizeof(LoopTarget)) as *LoopTarget
         lt.contBB = arena_list.arenaDupStr(fc.arena, contBB)
         lt.breakBB = arena_list.arenaDupStr(fc.arena, breakBB)
+        lt.scopeDepth = fc.scopes.len()
         unsafe fc.loops.push(lt as *u8)
     }
 
@@ -524,6 +532,8 @@ pub impl CodeGen {
         let initGvs: Map<*GlobalVarInfo> = []
         cg.globalVars = initGvs
         cg.nextStringID = 0
+        cg.dropGlueMap = arena_map.newArenaStrMap(cg.arena, 32)
+        cg.nextDropGlueID = 0
         cg.sc = syscalls.newSyscallGen(cg.arena, cg.tgt, cg.useOpaquePointers)
     }
 
@@ -1452,6 +1462,20 @@ pub impl CodeGen {
             }
         }
         cg.emitAlloca(cg.curBB(), name, typ)
+    }
+
+    func emitEntryDropFlag(cg: *CodeGen, flagName: string) {
+        if cg.currentFunc != null {
+            let fc: *FunctionContext = cg.currentFunc
+            if fc.blocks.len() > 0 {
+                unsafe bb0 := fc.blocks.get(0) as *BasicBlock
+                cg.emitAlloca(bb0, flagName, "i1")
+                cg.emitStore(bb0, "false", flagName, "i1")
+                return
+            }
+        }
+        cg.emitAlloca(cg.curBB(), flagName, "i1")
+        cg.emitStore(cg.curBB(), "false", flagName, "i1")
     }
 
     func emitLoad(cg: *CodeGen, bb: *BasicBlock, name: string, ptr: string, typ: string) {

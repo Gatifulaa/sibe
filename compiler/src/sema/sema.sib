@@ -4246,6 +4246,10 @@ impl Analyzer {
                 return a.unknownType()
             }
             let method: *ast.FuncDecl = mOpt
+            if fnE.text == "drop" {
+                a.addDiag(fnE.line, fnE.col, "E0626", "ownership", "cannot call 'drop' manually", "destructors run automatically when a value goes out of scope", "note: remove the explicit '.drop()' call; Sibe calls 'drop' automatically")
+                return a.voidType()
+            }
             defPkg := if bytes.strLen(recvT.pkg) == 0 : a.pkgName ? recvT.pkg
             if defPkg != a.pkgName && !method.isPub {
                 a.addDiag(fnE.line, fnE.col, "E0702", "visibility", arena_list.arenaConcat(a.arena, "private method ", fnE.text), "private method", "")
@@ -6222,6 +6226,34 @@ impl Analyzer {
 
         if fn.isTest && fn.params.len() > 0 {
             a.addDiag(fn.testLine, fn.testCol, "E0505", "signature", arena_list.arenaConcat(a.arena, "@test function must take 0 parameters: ", fn.name), "@test functions cannot take parameters", "")
+        }
+
+        if bytes.strLen(implStruct) > 0 && fn.name == "drop" {
+            if a.pkgName == "mem" && implStruct == "Arena" {
+                a.addDiag(fn.line, fn.col, "E0505", "signature", "cannot define 'drop' on 'mem.Arena'", "'mem.Arena' uses explicit 'unsafe destroy()' instead of automatic drop", "note: remove 'func drop' from 'impl Arena'")
+            }
+            if retType.kind != types.KIND_VOID {
+                a.addDiag(fn.line, fn.col, "E0505", "signature", "'drop' must return 'void'", "destructors cannot return a value", "note: remove the return type from 'func drop(self: *T)'")
+            }
+            let dropSigOk: bool = false
+            if fn.params.len() == 1 {
+                dp0 := fn.params.get(0)
+                if !dp0.isOwned {
+                    dp0Opt := a.resolveAstTypeOpt(dp0.ty, a.pkgName)
+                    if dp0Opt != null {
+                        let dpt: *types.Type = dp0Opt
+                        if dpt.kind == types.KIND_POINTER && dpt.elem != null {
+                            let del: *types.Type = dpt.elem
+                            if del.kind == types.KIND_STRUCT && del.name == implStruct {
+                                dropSigOk = true
+                            }
+                        }
+                    }
+                }
+            }
+            if !dropSigOk {
+                a.addDiag(fn.line, fn.col, "E0505", "signature", "'drop' must have signature 'func drop(self: *T)'", "invalid destructor signature", "note: declare 'func drop(self: *T)' with a single borrowed pointer parameter")
+            }
         }
 
         let parentForFn: ?*null_own.Scope = prevScope

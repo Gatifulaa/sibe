@@ -414,6 +414,9 @@ pub {
                         curValReg = cg.newTemp()
                         cg.emitLoad(cg.curBB(), curValReg, lv.allocaName, lv.llvmType)
                     }
+                    if bytes.strLen(lv.dropFlag) > 0 && !types.isCopyType(lv.sibeType) {
+                        cg.emitStore(cg.curBB(), "false", lv.dropFlag, "i1")
+                    }
                     unsafe capNames.push(__str_to_ptr(cName))
                     unsafe capVals.push(__str_to_ptr(curValReg))
                     unsafe capLLVMs.push(__str_to_ptr(lv.llvmType))
@@ -523,6 +526,7 @@ pub {
             pr.name = arena_list.arenaDupStr(cg.arena, pd.name)
             pr.llvmType = arena_list.arenaDupStr(cg.arena, pLLVM)
             pr.sibeType = pSibe
+            pr.isOwned = pd.isOwned
             fc.params.push(pr)
             pi = pi + 1
         }
@@ -567,11 +571,20 @@ pub {
             lv.isParam = true
             lv.allocaName = alloca
             lv.ssaName = ssa
+            if pr.isOwned && typeNeedsDrop(cg, pr.sibeType) {
+                df := cg.newTemp()
+                cg.emitAlloca(entryBB, df, "i1")
+                cg.emitStore(entryBB, "true", df, "i1")
+                lv.dropFlag = df
+            }
             fc.defineLocal(pr.name, lv)
             pIdx = pIdx + 1
         }
 
         generateTailBlockStmt(cg, fn.body, retLLVM != "void", retLLVM, retSibe)
+        if bytes.strLen(cg.curBB().terminator) == 0 {
+            emitDropAllScopes(cg)
+        }
         finalizeFuncBlocks(cg, out, retLLVM)
         out.appendLine("}\n")
         unsafe cg.funcDefsIR.push(__str_to_ptr(out.toString()))
@@ -2077,14 +2090,17 @@ pub {
         while i < ast.exprIdListLen(rawArgs) {
             arg := ast.getExprId(rawArgs, i)
             let pSibe: ?*types.Type = null
+            let pOwned: bool = false
             if fnAST != null {
                 let fn: *ast.FuncDecl = fnAST
                 if i < fn.params.len() {
                     pd := fn.params.get(i)
                     pSibe = cg.resolveSibeTypeInPkg(pd.ty, defPkg)
+                    pOwned = pd.isOwned
                 }
             }
             v := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, arg, pSibe), pSibe)
+            if pOwned { markMovedIfLocal(cg, arg) }
             args.push(v)
             i = i + 1
         }
@@ -2617,6 +2633,7 @@ vb.appendStr("__")
                     fSibe := cg.resolveSibeTypeInPkg(tt, pkg)
                     fLLVM := cg.llvmTypeFromSibe(fSibe)
                     val := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, i), fSibe), fSibe)
+                    markMovedIfLocal(cg, ast.getExprId(rawArgs, i))
                     fp := codegen_ops.enumPayloadFieldPtr(cg, enumLLVM, alloca, varLLVM, i)
                     cg.emitStore(cg.curBB(), val.reg, fp, fLLVM)
                     i = i + 1
@@ -2661,6 +2678,7 @@ vb.appendStr("__")
                         fSibe := cg.resolveSibeTypeInPkg(f.ty, pkg)
                         fLLVM := cg.llvmTypeFromSibe(fSibe)
                         val := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, feOpt, fSibe), fSibe)
+                        markMovedIfLocal(cg, feOpt)
                         fp := codegen_ops.enumPayloadFieldPtr(cg, enumLLVM, destAlloca, varLLVM, idx)
                         cg.emitStore(cg.curBB(), val.reg, fp, fLLVM)
                     }
@@ -2715,6 +2733,7 @@ vb.appendStr("__")
                 fieldSibe := cg.resolveSibeTypeInPkg(f.ty, pkg)
                 fieldLLVM := cg.llvmTypeFromSibe(fieldSibe)
                 val := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, feOpt, fieldSibe), fieldSibe)
+                markMovedIfLocal(cg, feOpt)
                 fieldPtr := cg.newTemp()
                 cg.emitStructGEP(cg.curBB(), fieldPtr, structLLVM, destAlloca, idx)
                 cg.emitStore(cg.curBB(), val.reg, fieldPtr, fieldLLVM)
@@ -2760,6 +2779,7 @@ vb.appendStr("__")
         let i: usize = 0
         while i < ast.exprIdListLen(items) {
             val := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(items, i), elemSibe), elemSibe)
+            markMovedIfLocal(cg, ast.getExprId(items, i))
             elPtr := cg.newTemp()
             ib := arena_list.newArenaBuf(cg.arena, 16)
             ib.appendU64(u64(i))
@@ -3318,15 +3338,18 @@ vb.appendStr("__")
                 while ai < ast.exprIdListLen(rawArgs) {
                     arg := ast.getExprId(rawArgs, ai)
                     let pSibe: ?*types.Type = null
+                    let pOwned: bool = false
                     if methodOpt != null {
                         let mfn: *ast.FuncDecl = methodOpt
                         pIdx := if passReceiver && hasExplicitReceiver : ai + 1 ? ai
                         if pIdx < mfn.params.len() {
                             pd := mfn.params.get(pIdx)
                             pSibe = cg.resolveSibeTypeInPkg(pd.ty, pkg)
+                            pOwned = pd.isOwned
                         }
                     }
                     v := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, arg, pSibe), pSibe)
+                    if pOwned { markMovedIfLocal(cg, arg) }
                     argVals.push(v)
                     ai = ai + 1
                 }
@@ -3376,6 +3399,7 @@ vb.appendStr("__")
         fc.currentBB = thenBB
         unsafe fc.blocks.push(thenBB as *u8)
         let thenVal: *codegen_types.IRValue = generateExpressionWithTarget(cg, ie.left, resultOpt)
+        markMovedIfLocal(cg, ie.left)
         thenEndBB := cg.curBB()
         thenBranches := bytes.strLen(thenEndBB.terminator) == 0
         if thenBranches && thenVal.sibeType != null && thenVal.sibeType.kind != types.KIND_NEVER {
@@ -3388,6 +3412,7 @@ vb.appendStr("__")
         let elseVal: *codegen_types.IRValue = codegen_ops.voidIRVal(cg)
         if !ast.isNoExpr(ie.right) {
             elseVal = generateExpressionWithTarget(cg, ie.right, resultOpt)
+            markMovedIfLocal(cg, ie.right)
         } else {
             let fallbackTy: string = "{}"
             if resultOpt != null {
@@ -3426,7 +3451,9 @@ vb.appendStr("__")
         let b: *ast.StmtNode = ast.getStmtFromArenas(cg.astArenas, bodyId)
         if b.kind == ast.STMT_EXPR {
             *hasValOut = true
-            return generateExpressionWithTarget(cg, b.expr, targetOpt)
+            mv := generateExpressionWithTarget(cg, b.expr, targetOpt)
+            markMovedIfLocal(cg, b.expr)
+            return mv
         }
         if b.kind == ast.STMT_BLOCK && b.stmts != null && cg.currentFunc != null {
             let fc: *codegen_types.FunctionContext = cg.currentFunc
@@ -3441,6 +3468,8 @@ vb.appendStr("__")
                     let tgt: *types.Type = targetOpt
                     if tgt.kind != types.KIND_VOID && tgt.kind != types.KIND_NEVER && st.kind == ast.STMT_EXPR {
                         v := generateExpressionWithTarget(cg, st.expr, targetOpt)
+                        markMovedIfLocal(cg, st.expr)
+                        emitDropTopScope(cg)
                         fc.popScope()
                         *hasValOut = true
                         return v
@@ -3449,6 +3478,7 @@ vb.appendStr("__")
                 generateStatement(cg, stId)
                 i = i + 1
             }
+            emitDropTopScope(cg)
             fc.popScope()
             *hasValOut = false
             return codegen_ops.voidIRVal(cg)
@@ -3667,12 +3697,16 @@ lv.sibeType = fSibe
             if isTailReturn {
                 generateTailStmt(cg, arm.body, retType, retSibeOpt)
                 if bytes.strLen(cg.curBB().terminator) == 0 {
+                    emitDropTopScope(cg)
                     anyFalls = true
                     cg.emitBr(cg.curBB(), mergeBB.name)
                 }
             } else {
                 let hasVal: bool = false
                 let armVal: *codegen_types.IRValue = generateMatchArmValue(cg, arm.body, resultOpt, &hasVal)
+                if bytes.strLen(cg.curBB().terminator) == 0 {
+                    emitDropTopScope(cg)
+                }
                 endBB := cg.curBB()
                 if bytes.strLen(endBB.terminator) == 0 {
                     anyFalls = true
@@ -4417,6 +4451,7 @@ lv.sibeType = fSibe
 
             if mName == "set" {
                 vVal := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), elemT), elemT)
+                markMovedIfLocal(cg, ast.getExprId(rawArgs, 1))
                 // Rehash when cap == 0 OR (len + tomb + 1) * 4 >= cap * 3 (75% load factor incl. tombstones)
                 curLen0 := cg.newTemp()
                 cg.emitLoad(cg.curBB(), curLen0, mLenFld, "i64")
@@ -5421,6 +5456,7 @@ lv.sibeType = fSibe
 
         if mName == "push" {
             val := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), elemT), elemT)
+            markMovedIfLocal(cg, ast.getExprId(rawArgs, 0))
             curLen := cg.newTemp()
             cg.emitLoad(cg.curBB(), curLen, lenPtrFld, "i64")
             curCap := cg.newTemp()
@@ -5830,6 +5866,7 @@ lv.sibeType = fSibe
         cg.emitCondBr(cg.curBB(), okReg, contBB.name, propBB.name)
         unsafe fc.blocks.push(propBB as *u8)
         fc.currentBB = propBB
+        emitDropAllScopes(cg)
         wrapped := emitWrapFallibleErr(cg, codeReg, msgReg, retSibe, fc.retType)
         cg.emitRet(cg.curBB(), wrapped, fc.retType)
         unsafe fc.blocks.push(contBB as *u8)
@@ -5870,6 +5907,438 @@ lv.sibeType = fSibe
         }
     }
 
+    func typeDropKey(cg: *codegen_types.CodeGen, t: *types.Type) string {
+        if t.kind == types.KIND_STRUCT || t.kind == types.KIND_ENUM {
+            pkg := if bytes.strLen(t.pkg) == 0 : cg.packageName ? t.pkg
+            if bytes.strLen(pkg) > 0 {
+                return arena_list.arenaConcat(cg.arena, pkg, arena_list.arenaConcat(cg.arena, ".", t.name))
+            }
+            return t.name
+        }
+        types.typeString(cg.arena, t)
+    }
+
+    func lookupStructDropMethod(cg: *codegen_types.CodeGen, stType: *types.Type) string {
+        if stType.kind != types.KIND_STRUCT { return "" }
+        pkg := if bytes.strLen(stType.pkg) == 0 : cg.packageName ? stType.pkg
+        if pkg == "mem" && stType.name == "Arena" { return "" }
+        mangled := cg.mangleName(pkg, arena_list.arenaConcat(cg.arena, stType.name, "_drop")).copy()
+        if cg.funcDecls.get(mangled) != null {
+            return arena_list.arenaConcat(cg.arena, "@", mangled)
+        }
+        ""
+    }
+
+    func typeNeedsDropVis(cg: *codegen_types.CodeGen, tOpt: ?*types.Type, visited: *arena_map.ArenaStrMap, depth: i32) bool {
+        if tOpt == null || depth > 16 { return false }
+        let t: *types.Type = tOpt
+        if t.kind == types.KIND_STRUCT {
+            if bytes.strLen(lookupStructDropMethod(cg, t)) > 0 { return true }
+            k := typeDropKey(cg, t)
+            if visited.has(k) { return false }
+            unsafe visited.set(k, __str_to_ptr(k))
+            pkg := if bytes.strLen(t.pkg) == 0 : cg.packageName ? t.pkg
+            sdOpt := cg.lookupStruct(pkg, t.name)
+            if sdOpt == null { return false }
+            let sd: *ast.StructDecl = sdOpt
+            let i: usize = 0
+            while i < sd.fields.len() {
+                f := sd.fields.get(i)
+                fs := cg.resolveSibeTypeInPkg(f.ty, pkg)
+                if typeNeedsDropVis(cg, fs, visited, depth + 1) { return true }
+                i = i + 1
+            }
+            return false
+        }
+        if t.kind == types.KIND_ENUM {
+            k := typeDropKey(cg, t)
+            if visited.has(k) { return false }
+            unsafe visited.set(k, __str_to_ptr(k))
+            pkg := if bytes.strLen(t.pkg) == 0 : cg.packageName ? t.pkg
+            enOpt := cg.lookupEnum(pkg, t.name)
+            if enOpt == null { return false }
+            let en: *ast.EnumDecl = enOpt
+            let vi: usize = 0
+            while vi < en.variants.len() {
+                v := en.variants.get(vi)
+                let ti: usize = 0
+                while ti < ast.typeIdListLen(v.tupleTypes) {
+                    tt := ast.getTypeId(v.tupleTypes, ti)
+                    if typeNeedsDropVis(cg, cg.resolveSibeTypeInPkg(tt, pkg), visited, depth + 1) { return true }
+                    ti = ti + 1
+                }
+                let fi: usize = 0
+                while fi < v.fields.len() {
+                    f := v.fields.get(fi)
+                    if typeNeedsDropVis(cg, cg.resolveSibeTypeInPkg(f.ty, pkg), visited, depth + 1) { return true }
+                    fi = fi + 1
+                }
+                vi = vi + 1
+            }
+            return false
+        }
+        if t.kind == types.KIND_ARRAY {
+            return typeNeedsDropVis(cg, t.elem, visited, depth + 1)
+        }
+        if t.kind == types.KIND_OPTIONAL {
+            if codegen_types.isPointerBackedOptional(t) { return false }
+            return typeNeedsDropVis(cg, t.elem, visited, depth + 1)
+        }
+        if t.kind == types.KIND_FALLIBLE {
+            if t.elem != null {
+                let el: *types.Type = t.elem
+                if el.kind != types.KIND_VOID {
+                    return typeNeedsDropVis(cg, el, visited, depth + 1)
+                }
+            }
+            return false
+        }
+        false
+    }
+
+    func typeNeedsDrop(cg: *codegen_types.CodeGen, tOpt: ?*types.Type) bool {
+        if tOpt == null { return false }
+        let t: *types.Type = tOpt
+        if t.kind != types.KIND_STRUCT && t.kind != types.KIND_ENUM && t.kind != types.KIND_ARRAY &&
+           t.kind != types.KIND_OPTIONAL && t.kind != types.KIND_FALLIBLE {
+            return false
+        }
+        typeNeedsDropVis(cg, t, arena_map.newArenaStrMap(cg.arena, 8), 0)
+    }
+
+    func emitGlueCall(cg: *codegen_types.CodeGen, glueSym: string, ptrReg: string) {
+        b := arena_list.newArenaBuf(cg.arena, 64)
+        b.appendStr("call void ")
+        b.appendStr(glueSym)
+        b.appendStr("(ptr ")
+        b.appendStr(ptrReg)
+        b.push(')')
+        cg.pushInstr(cg.curBB(), b.toString())
+    }
+
+    func getOrEmitDropGlue(cg: *codegen_types.CodeGen, t: *types.Type) string {
+        k := typeDropKey(cg, t)
+        existing := cg.dropGlueMap.get(k)
+        if existing != null {
+            unsafe return __ptr_to_str(existing).copy()
+        }
+        id := cg.nextDropGlueID
+        cg.nextDropGlueID = id + 1
+        nb := arena_list.newArenaBuf(cg.arena, 32)
+        nb.appendStr("__sibe_drop_")
+        nb.appendI64(id)
+        bare := nb.toString()
+        sym := arena_list.arenaConcat(cg.arena, "@", bare)
+        unsafe cg.dropGlueMap.set(k, __str_to_ptr(sym))
+
+        savedFunc := cg.currentFunc
+        savedErrOk := cg.pendingErrOk.copy()
+        savedErrCode := cg.pendingErrCode.copy()
+        savedErrMsg := cg.pendingErrMsg.copy()
+        savedErrVar := cg.pendingErrVar.copy()
+        cg.pendingErrOk = ""
+        cg.pendingErrCode = ""
+        cg.pendingErrMsg = ""
+        cg.pendingErrVar = ""
+
+        voidTy := codegen_ops.tyVoid(cg.arena)
+        fc := codegen_types.newFunctionContext(cg.arena, bare, sym, "void", voidTy, "")
+        cg.currentFunc = fc
+        entryBB := cg.newBasicBlock("entry")
+        fc.currentBB = entryBB
+        unsafe fc.blocks.push(entryBB as *u8)
+
+        if t.kind == types.KIND_STRUCT {
+            userDrop := lookupStructDropMethod(cg, t)
+            if bytes.strLen(userDrop) > 0 {
+                emitGlueCall(cg, userDrop, "%slot")
+            }
+            pkg := if bytes.strLen(t.pkg) == 0 : cg.packageName ? t.pkg
+            sdOpt := cg.lookupStruct(pkg, t.name)
+            if sdOpt != null {
+                let sd: *ast.StructDecl = sdOpt
+                structLLVM := cg.llvmTypeFromSibe(t)
+                let fi: usize = sd.fields.len()
+                while fi > 0 {
+                    fi = fi - 1
+                    f := sd.fields.get(fi)
+                    fs := cg.resolveSibeTypeInPkg(f.ty, pkg)
+                    if typeNeedsDrop(cg, fs) {
+                        fPtr := cg.newTemp()
+                        cg.emitStructGEP(cg.curBB(), fPtr, structLLVM, "%slot", fi)
+                        fg := getOrEmitDropGlue(cg, fs)
+                        emitGlueCall(cg, fg, fPtr)
+                    }
+                }
+            }
+        } else if t.kind == types.KIND_ENUM {
+            pkg := if bytes.strLen(t.pkg) == 0 : cg.packageName ? t.pkg
+            enOpt := cg.lookupEnum(pkg, t.name)
+            if enOpt != null {
+                let en: *ast.EnumDecl = enOpt
+                enumLLVM := cg.llvmTypeFromSibe(t)
+                tagPtr := cg.newTemp()
+                cg.emitStructGEP(cg.curBB(), tagPtr, enumLLVM, "%slot", 0)
+                tagVal := cg.newTemp()
+                cg.emitLoad(cg.curBB(), tagVal, tagPtr, "i32")
+                doneBB := cg.newBasicBlock("drop.end")
+                let vi: usize = 0
+                while vi < en.variants.len() {
+                    v := en.variants.get(vi)
+                    nTup := ast.typeIdListLen(v.tupleTypes)
+                    nFld := v.fields.len()
+                    let varNeeds: bool = false
+                    let ti: usize = 0
+                    while ti < nTup {
+                        if typeNeedsDrop(cg, cg.resolveSibeTypeInPkg(ast.getTypeId(v.tupleTypes, ti), pkg)) { varNeeds = true }
+                        ti = ti + 1
+                    }
+                    let fi: usize = 0
+                    while fi < nFld {
+                        if typeNeedsDrop(cg, cg.resolveSibeTypeInPkg(v.fields.get(fi).ty, pkg)) { varNeeds = true }
+                        fi = fi + 1
+                    }
+                    if varNeeds {
+                        matchBB := cg.newBasicBlock("drop.var")
+                        nextBB := cg.newBasicBlock("drop.next")
+                        tb := arena_list.newArenaBuf(cg.arena, 16)
+                        tb.appendU64(u64(vi))
+                        cmp := cg.newTemp()
+                        cg.emitTypedICmp(cg.curBB(), cmp, "eq", "i32", tagVal, tb.toString())
+                        cg.emitCondBr(cg.curBB(), cmp, matchBB.name, nextBB.name)
+                        unsafe fc.blocks.push(matchBB as *u8)
+                        fc.currentBB = matchBB
+                        vb := arena_list.newArenaBuf(cg.arena, 48)
+                        vb.push('%')
+                        vb.appendStr(pkg)
+                        vb.push('_')
+                        vb.appendStr(en.name)
+                        vb.appendStr("__")
+                        vb.appendStr(v.name)
+                        varLLVM := vb.toString()
+                        let rfi: usize = nFld
+                        while rfi > 0 {
+                            rfi = rfi - 1
+                            f := v.fields.get(rfi)
+                            fs := cg.resolveSibeTypeInPkg(f.ty, pkg)
+                            if typeNeedsDrop(cg, fs) {
+                                fp := codegen_ops.enumPayloadFieldPtr(cg, enumLLVM, "%slot", varLLVM, nTup + rfi)
+                                fg := getOrEmitDropGlue(cg, fs)
+                                emitGlueCall(cg, fg, fp)
+                            }
+                        }
+                        let rti: usize = nTup
+                        while rti > 0 {
+                            rti = rti - 1
+                            fs := cg.resolveSibeTypeInPkg(ast.getTypeId(v.tupleTypes, rti), pkg)
+                            if typeNeedsDrop(cg, fs) {
+                                fp := codegen_ops.enumPayloadFieldPtr(cg, enumLLVM, "%slot", varLLVM, rti)
+                                fg := getOrEmitDropGlue(cg, fs)
+                                emitGlueCall(cg, fg, fp)
+                            }
+                        }
+                        cg.emitBr(cg.curBB(), doneBB.name)
+                        unsafe fc.blocks.push(nextBB as *u8)
+                        fc.currentBB = nextBB
+                    }
+                    vi = vi + 1
+                }
+                cg.emitBr(cg.curBB(), doneBB.name)
+                unsafe fc.blocks.push(doneBB as *u8)
+                fc.currentBB = doneBB
+            }
+        } else if t.kind == types.KIND_ARRAY && t.elem != null {
+            if t.size > 0 {
+                let elemT: *types.Type = t.elem
+                arrLLVM := cg.llvmTypeFromSibe(t)
+                eg := getOrEmitDropGlue(cg, elemT)
+                idxPtr := cg.newTemp()
+                cg.emitAllocaInEntry(idxPtr, "i64")
+                sb := arena_list.newArenaBuf(cg.arena, 24)
+                sb.appendI64(t.size)
+                cg.emitStore(cg.curBB(), sb.toString(), idxPtr, "i64")
+                condBB := cg.newBasicBlock("drop.acond")
+                bodyBB := cg.newBasicBlock("drop.abody")
+                doneBB := cg.newBasicBlock("drop.adone")
+                cg.emitBr(cg.curBB(), condBB.name)
+                unsafe fc.blocks.push(condBB as *u8)
+                fc.currentBB = condBB
+                cur := cg.newTemp()
+                cg.emitLoad(condBB, cur, idxPtr, "i64")
+                hasMore := cg.newTemp()
+                cg.emitTypedICmp(condBB, hasMore, "sgt", "i64", cur, "0")
+                cg.emitCondBr(condBB, hasMore, bodyBB.name, doneBB.name)
+                unsafe fc.blocks.push(bodyBB as *u8)
+                fc.currentBB = bodyBB
+                nxt := cg.newTemp()
+                cg.emitTypedOp(bodyBB, nxt, "sub", "i64", cur, "1")
+                cg.emitStore(bodyBB, nxt, idxPtr, "i64")
+                ep := cg.newTemp()
+                cg.emitArrayGEP(bodyBB, ep, arrLLVM, "%slot", nxt)
+                emitGlueCall(cg, eg, ep)
+                cg.emitBr(bodyBB, condBB.name)
+                unsafe fc.blocks.push(doneBB as *u8)
+                fc.currentBB = doneBB
+            }
+        } else if t.kind == types.KIND_OPTIONAL && t.elem != null && !codegen_types.isPointerBackedOptional(t) {
+            let elemT: *types.Type = t.elem
+            optLLVM := cg.llvmTypeFromSibe(t)
+            tagPtr := cg.newTemp()
+            cg.emitStructGEP(cg.curBB(), tagPtr, optLLVM, "%slot", 0)
+            present := cg.newTemp()
+            cg.emitLoad(cg.curBB(), present, tagPtr, "i1")
+            someBB := cg.newBasicBlock("drop.some")
+            doneBB := cg.newBasicBlock("drop.done")
+            cg.emitCondBr(cg.curBB(), present, someBB.name, doneBB.name)
+            unsafe fc.blocks.push(someBB as *u8)
+            fc.currentBB = someBB
+            ep := cg.newTemp()
+            cg.emitStructGEP(someBB, ep, optLLVM, "%slot", 1)
+            eg := getOrEmitDropGlue(cg, elemT)
+            emitGlueCall(cg, eg, ep)
+            cg.emitBr(someBB, doneBB.name)
+            unsafe fc.blocks.push(doneBB as *u8)
+            fc.currentBB = doneBB
+        } else if t.kind == types.KIND_FALLIBLE && t.elem != null {
+            let elemT: *types.Type = t.elem
+            if elemT.kind != types.KIND_VOID {
+                resLLVM := cg.llvmTypeFromSibe(t)
+                okPtr := cg.newTemp()
+                cg.emitStructGEP(cg.curBB(), okPtr, resLLVM, "%slot", 0)
+                isOk := cg.newTemp()
+                cg.emitLoad(cg.curBB(), isOk, okPtr, "i1")
+                okBB := cg.newBasicBlock("drop.ok")
+                doneBB := cg.newBasicBlock("drop.done")
+                cg.emitCondBr(cg.curBB(), isOk, okBB.name, doneBB.name)
+                unsafe fc.blocks.push(okBB as *u8)
+                fc.currentBB = okBB
+                ep := cg.newTemp()
+                cg.emitStructGEP(okBB, ep, resLLVM, "%slot", 3)
+                eg := getOrEmitDropGlue(cg, elemT)
+                emitGlueCall(cg, eg, ep)
+                cg.emitBr(okBB, doneBB.name)
+                unsafe fc.blocks.push(doneBB as *u8)
+                fc.currentBB = doneBB
+            }
+        }
+
+        out := arena_list.newArenaBuf(cg.arena, 512)
+        out.appendStr("define internal void ")
+        out.appendStr(sym)
+        out.appendLine("(ptr %slot) nounwind {")
+        finalizeFuncBlocks(cg, out, "void")
+        out.appendLine("}\n")
+        unsafe cg.funcDefsIR.push(__str_to_ptr(out.toString()))
+
+        cg.currentFunc = savedFunc
+        cg.pendingErrOk = savedErrOk
+        cg.pendingErrCode = savedErrCode
+        cg.pendingErrMsg = savedErrMsg
+        cg.pendingErrVar = savedErrVar
+        sym
+    }
+
+    func emitDropVar(cg: *codegen_types.CodeGen, lv: *codegen_types.LocalVar) {
+        if bytes.strLen(lv.dropFlag) == 0 || bytes.strLen(lv.allocaName) == 0 { return }
+        if cg.currentFunc == null || bytes.strLen(cg.curBB().terminator) > 0 { return }
+        let fc: *codegen_types.FunctionContext = cg.currentFunc
+        glue := getOrEmitDropGlue(cg, lv.sibeType)
+        fl := cg.newTemp()
+        cg.emitLoad(cg.curBB(), fl, lv.dropFlag, "i1")
+        doBB := cg.newBasicBlock("drop.do")
+        doneBB := cg.newBasicBlock("drop.done")
+        cg.emitCondBr(cg.curBB(), fl, doBB.name, doneBB.name)
+        unsafe fc.blocks.push(doBB as *u8)
+        fc.currentBB = doBB
+        cg.emitStore(doBB, "false", lv.dropFlag, "i1")
+        emitGlueCall(cg, glue, lv.allocaName)
+        cg.emitBr(doBB, doneBB.name)
+        unsafe fc.blocks.push(doneBB as *u8)
+        fc.currentBB = doneBB
+    }
+
+    func emitDropTempValue(cg: *codegen_types.CodeGen, ev: *codegen_types.IRValue, okGuard: string) {
+        if ev.sibeType == null || cg.currentFunc == null { return }
+        if bytes.strLen(cg.curBB().terminator) > 0 { return }
+        let et: *types.Type = ev.sibeType
+        if et.kind == types.KIND_VOID || et.kind == types.KIND_NEVER { return }
+        if !typeNeedsDrop(cg, et) { return }
+        let fc: *codegen_types.FunctionContext = cg.currentFunc
+        glue := getOrEmitDropGlue(cg, et)
+        tmpAlloca := cg.newTemp()
+        cg.emitAllocaInEntry(tmpAlloca, ev.llvmType)
+        if bytes.strLen(okGuard) > 0 {
+            doBB := cg.newBasicBlock("drop.tmp")
+            doneBB := cg.newBasicBlock("drop.tmp.done")
+            cg.emitCondBr(cg.curBB(), okGuard, doBB.name, doneBB.name)
+            unsafe fc.blocks.push(doBB as *u8)
+            fc.currentBB = doBB
+            cg.emitStore(doBB, ev.reg, tmpAlloca, ev.llvmType)
+            emitGlueCall(cg, glue, tmpAlloca)
+            cg.emitBr(doBB, doneBB.name)
+            unsafe fc.blocks.push(doneBB as *u8)
+            fc.currentBB = doneBB
+            return
+        }
+        cg.emitStore(cg.curBB(), ev.reg, tmpAlloca, ev.llvmType)
+        emitGlueCall(cg, glue, tmpAlloca)
+    }
+
+    func emitDropScopeAt(cg: *codegen_types.CodeGen, scopeIdx: usize) {
+        if cg.currentFunc == null || bytes.strLen(cg.curBB().terminator) > 0 { return }
+        let fc: *codegen_types.FunctionContext = cg.currentFunc
+        if scopeIdx >= fc.scopes.len() { return }
+        unsafe sc := fc.scopes.get(scopeIdx) as *arena_map.ArenaStrMap
+        let k: usize = sc.keys.len()
+        while k > 0 {
+            k = k - 1
+            nm := sc.keys.get(k)
+            v := sc.get(nm)
+            if v != null {
+                unsafe lv := v as *codegen_types.LocalVar
+                emitDropVar(cg, lv)
+            }
+        }
+    }
+
+    func emitDropTopScope(cg: *codegen_types.CodeGen) {
+        if cg.currentFunc == null { return }
+        let fc: *codegen_types.FunctionContext = cg.currentFunc
+        if fc.scopes.len() > 0 {
+            emitDropScopeAt(cg, fc.scopes.len() - 1)
+        }
+    }
+
+    func emitDropScopesDownTo(cg: *codegen_types.CodeGen, minDepth: usize) {
+        if cg.currentFunc == null { return }
+        let fc: *codegen_types.FunctionContext = cg.currentFunc
+        let idx: usize = fc.scopes.len()
+        while idx > minDepth {
+            idx = idx - 1
+            emitDropScopeAt(cg, idx)
+        }
+    }
+
+    func emitDropAllScopes(cg: *codegen_types.CodeGen) {
+        emitDropScopesDownTo(cg, 0)
+    }
+
+    func markMovedIfLocal(cg: *codegen_types.CodeGen, exprId: ast.ExprId) {
+        if ast.isNoExpr(exprId) || cg.currentFunc == null { return }
+        if bytes.strLen(cg.curBB().terminator) > 0 { return }
+        let e: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, exprId)
+        if e.kind == ast.EXPR_IDENT {
+            let fc: *codegen_types.FunctionContext = cg.currentFunc
+            lvOpt := fc.lookupLocal(e.text)
+            if lvOpt != null {
+                let lv: *codegen_types.LocalVar = lvOpt
+                if bytes.strLen(lv.dropFlag) > 0 && !types.isCopyType(lv.sibeType) {
+                    cg.emitStore(cg.curBB(), "false", lv.dropFlag, "i1")
+                }
+            }
+        }
+    }
+
     func generateStatement(cg: *codegen_types.CodeGen, stId: ast.StmtId) {
         if ast.isNoStmt(stId) { return }
         let st: *ast.StmtNode = ast.getStmtFromArenas(cg.astArenas, stId)
@@ -5877,6 +6346,7 @@ lv.sibeType = fSibe
             let fc: *codegen_types.FunctionContext = cg.currentFunc
             fc.pushScope()
             generateBlockStmt(cg, stId)
+            emitDropTopScope(cg)
             fc.popScope()
             return
         }
@@ -5897,6 +6367,7 @@ lv.sibeType = fSibe
             lOpt := fc.currentLoop()
             if lOpt != null {
                 let lt: *codegen_types.LoopTarget = lOpt
+                emitDropScopesDownTo(cg, lt.scopeDepth)
                 cg.emitBr(cg.curBB(), lt.breakBB)
             }
             return
@@ -5906,6 +6377,7 @@ lv.sibeType = fSibe
             lOpt := fc.currentLoop()
             if lOpt != null {
                 let lt: *codegen_types.LoopTarget = lOpt
+                emitDropScopesDownTo(cg, lt.scopeDepth)
                 cg.emitBr(cg.curBB(), lt.contBB)
             }
             return
@@ -5915,7 +6387,11 @@ lv.sibeType = fSibe
             if ev.sibeType != null {
                 let et: *types.Type = ev.sibeType
                 if et.kind == types.KIND_FALLIBLE {
-                    _ := emitExtractFallible(cg, ev, "")
+                    uv := emitExtractFallible(cg, ev, "")
+                    emitDropTempValue(cg, uv, cg.pendingErrOk)
+                } else if typeNeedsDrop(cg, et) {
+                    markMovedIfLocal(cg, st.expr)
+                    emitDropTempValue(cg, ev, "")
                 }
             }
         }
@@ -5928,7 +6404,11 @@ lv.sibeType = fSibe
                 if dv.sibeType != null {
                     let dt: *types.Type = dv.sibeType
                     if dt.kind == types.KIND_FALLIBLE {
-                        _ := emitExtractFallible(cg, dv, "")
+                        uv := emitExtractFallible(cg, dv, "")
+                        emitDropTempValue(cg, uv, cg.pendingErrOk)
+                    } else if typeNeedsDrop(cg, dt) {
+                        markMovedIfLocal(cg, st.expr)
+                        emitDropTempValue(cg, dv, "")
                     }
                 }
             }
@@ -5955,9 +6435,16 @@ lv.sibeType = fSibe
         if cg.currentFunc == null { return }
         let fc: *codegen_types.FunctionContext = cg.currentFunc
 
-        if st.isMut {
+        let needsDrop: bool = typeNeedsDrop(cg, varSibe)
+        if st.isMut || needsDrop {
             alloca := cg.newTemp()
             cg.emitAllocaInEntry(alloca, varLLVM)
+            let dfName: string = ""
+            if needsDrop {
+                dfName = cg.newTemp()
+                cg.emitEntryDropFlag(dfName)
+            }
+            let initFlag: string = "true"
             if !ast.isNoExpr(st.expr) {
                 let ex: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, st.expr)
                 if ex.kind == ast.EXPR_STRUCT_LIT {
@@ -5967,6 +6454,7 @@ lv.sibeType = fSibe
                         generateEnumStructVariantInto(cg, ex, alloca, varSibe)
                     } else {
                         val := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, st.expr, varSibe), varSibe)
+                        markMovedIfLocal(cg, st.expr)
                         cg.emitStore(cg.curBB(), val.reg, alloca, varLLVM)
                     }
                 } else if ex.kind == ast.EXPR_ARRAY && varSibe.kind == types.KIND_ARRAY {
@@ -5979,20 +6467,31 @@ lv.sibeType = fSibe
                         let rvt: *types.Type = rawVal.sibeType
                         if rvt.kind == types.KIND_FALLIBLE {
                             rawVal = emitExtractFallible(cg, rawVal, st.name)
+                            if bytes.strLen(cg.pendingErrOk) > 0 {
+                                initFlag = cg.pendingErrOk
+                            }
+                        } else {
+                            markMovedIfLocal(cg, st.expr)
                         }
+                    } else {
+                        markMovedIfLocal(cg, st.expr)
                     }
                     if varLLVM != "void" {
                         val := codegen_ops.coerceValue(cg, rawVal, varSibe)
                         cg.emitStore(cg.curBB(), val.reg, alloca, varLLVM)
                     }
                 }
+                if needsDrop {
+                    cg.emitStore(cg.curBB(), initFlag, dfName, "i1")
+                }
             }
             unsafe lv := arena_list.arenaAllocZeroed(cg.arena, sizeof(codegen_types.LocalVar)) as *codegen_types.LocalVar
             lv.name = arena_list.arenaDupStr(cg.arena, st.name)
 lv.llvmType = arena_list.arenaDupStr(cg.arena, varLLVM)
 lv.sibeType = varSibe
-lv.isMut = true
+lv.isMut = st.isMut
             lv.allocaName = alloca
+            lv.dropFlag = dfName
             fc.defineLocal(st.name, lv)
             return
         }
@@ -6033,6 +6532,26 @@ lv.isMut = false
         targetSibe := if targetSibeOpt != null : targetSibeOpt ? codegen_ops.tyI32(cg.arena)
         targetLLVM := cg.llvmTypeFromSibe(targetSibe)
         val := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, st.expr, targetSibe), targetSibe)
+        markMovedIfLocal(cg, st.expr)
+        if !ast.isNoExpr(st.target) && cg.currentFunc != null {
+            let tn: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, st.target)
+            if tn.kind == ast.EXPR_IDENT {
+                let fc: *codegen_types.FunctionContext = cg.currentFunc
+                lvOpt := fc.lookupLocal(tn.text)
+                if lvOpt != null {
+                    let lv: *codegen_types.LocalVar = lvOpt
+                    if bytes.strLen(lv.dropFlag) > 0 {
+                        emitDropVar(cg, lv)
+                        cg.emitStore(cg.curBB(), val.reg, ptrReg, targetLLVM)
+                        cg.emitStore(cg.curBB(), "true", lv.dropFlag, "i1")
+                        return
+                    }
+                }
+            } else if typeNeedsDrop(cg, targetSibe) {
+                glue := getOrEmitDropGlue(cg, targetSibe)
+                emitGlueCall(cg, glue, ptrReg)
+            }
+        }
         cg.emitStore(cg.curBB(), val.reg, ptrReg, targetLLVM)
     }
 
@@ -6071,19 +6590,25 @@ lv.isMut = false
                         bm.appendStr(", 1")
                         cg.pushInstr(cg.curBB(), bm.toString())
                         wrapped := emitWrapFallibleErr(cg, cReg, mReg, retSibe, fc.retType)
+                        emitDropAllScopes(cg)
                         cg.emitRet(cg.curBB(), wrapped, fc.retType)
                         return
                     }
                     if vt.kind == types.KIND_FALLIBLE {
+                        markMovedIfLocal(cg, st.expr)
+                        emitDropAllScopes(cg)
                         cg.emitRet(cg.curBB(), val.reg, fc.retType)
                         return
                     }
                 }
+                markMovedIfLocal(cg, st.expr)
                 wrappedOk := emitWrapFallibleOk(cg, val, retSibe, fc.retType)
+                emitDropAllScopes(cg)
                 cg.emitRet(cg.curBB(), wrappedOk, fc.retType)
                 return
             }
             wrappedVoid := emitWrapFallibleOk(cg, codegen_ops.voidIRVal(cg), retSibe, fc.retType)
+            emitDropAllScopes(cg)
             cg.emitRet(cg.curBB(), wrappedVoid, fc.retType)
             return
         }
@@ -6091,13 +6616,17 @@ lv.isMut = false
             val := generateExpressionWithTarget(cg, st.expr, fc.retSibeType)
             if bytes.strLen(cg.curBB().terminator) > 0 { return }
             if fc.retType == "void" {
+                emitDropAllScopes(cg)
                 cg.emitRetVoid(cg.curBB())
                 return
             }
+            markMovedIfLocal(cg, st.expr)
             cval := codegen_ops.coerceValue(cg, val, fc.retSibeType)
+            emitDropAllScopes(cg)
             cg.emitRet(cg.curBB(), cval.reg, fc.retType)
             return
         }
+        emitDropAllScopes(cg)
         cg.emitRetVoid(cg.curBB())
     }
 
@@ -6129,6 +6658,7 @@ lv.isMut = false
             cg.errNarrowVar = arena_list.arenaDupStr(cg.arena, prevNV)
             cg.errNarrowCode = arena_list.arenaDupStr(cg.arena, prevNC)
             cg.errNarrowMsg = arena_list.arenaDupStr(cg.arena, prevNM)
+            emitDropTopScope(cg)
             fc.popScope()
             if bytes.strLen(cg.curBB().terminator) == 0 {
                 cg.emitBr(cg.curBB(), afterBB.name)
@@ -6149,6 +6679,7 @@ lv.isMut = false
         unsafe fc.blocks.push(thenBB as *u8)
         fc.pushScope()
         generateStatement(cg, st.body)
+        emitDropTopScope(cg)
         fc.popScope()
         thenFalls := bytes.strLen(cg.curBB().terminator) == 0
         if thenFalls { cg.emitBr(cg.curBB(), mergeBB.name) }
@@ -6158,6 +6689,7 @@ lv.isMut = false
         if !ast.isNoStmt(st.elseBody) {
             fc.pushScope()
             generateStatement(cg, st.elseBody)
+            emitDropTopScope(cg)
             fc.popScope()
         }
         elseFalls := bytes.strLen(cg.curBB().terminator) == 0
@@ -6234,18 +6766,23 @@ lv.isMut = false
                             bm.appendStr(", 1")
                             cg.pushInstr(cg.curBB(), bm.toString())
                             wrapped := emitWrapFallibleErr(cg, cReg, mReg, rst, retType)
+                            emitDropAllScopes(cg)
                             cg.emitRet(cg.curBB(), wrapped, retType)
                             return
                         }
                         let alreadyFallible: bool = val.sibeType != null && val.sibeType.kind == types.KIND_FALLIBLE
                         if !alreadyFallible {
+                            markMovedIfLocal(cg, st.expr)
                             wrappedOk := emitWrapFallibleOk(cg, val, rst, retType)
+                            emitDropAllScopes(cg)
                             cg.emitRet(cg.curBB(), wrappedOk, retType)
                             return
                         }
                     }
                 }
+                markMovedIfLocal(cg, st.expr)
                 cval := codegen_ops.coerceValue(cg, val, retSibeOpt)
+                emitDropAllScopes(cg)
                 cg.emitRet(cg.curBB(), cval.reg, retType)
             }
             return
@@ -6254,6 +6791,7 @@ lv.isMut = false
             let fc: *codegen_types.FunctionContext = cg.currentFunc
             fc.pushScope()
             generateTailBlockStmt(cg, stId, true, retType, retSibeOpt)
+            emitDropTopScope(cg)
             fc.popScope()
             return
         }
@@ -6277,6 +6815,7 @@ lv.isMut = false
         unsafe fc.blocks.push(thenBB as *u8)
         fc.pushScope()
         generateTailStmt(cg, st.body, retType, retSibeOpt)
+        emitDropTopScope(cg)
         fc.popScope()
         thenFalls := bytes.strLen(cg.curBB().terminator) == 0
         if thenFalls { cg.emitBr(cg.curBB(), mergeBB.name) }
@@ -6286,6 +6825,7 @@ lv.isMut = false
         if !ast.isNoStmt(st.elseBody) {
             fc.pushScope()
             generateTailStmt(cg, st.elseBody, retType, retSibeOpt)
+            emitDropTopScope(cg)
             fc.popScope()
         }
         elseFalls := bytes.strLen(cg.curBB().terminator) == 0
@@ -6315,6 +6855,7 @@ lv.isMut = false
         fc.pushLoop(condBB.name, endBB.name)
         fc.pushScope()
         generateBlockStmt(cg, st.body)
+        emitDropTopScope(cg)
         fc.popScope()
         fc.popLoop()
         if bytes.strLen(cg.curBB().terminator) == 0 { cg.emitBr(cg.curBB(), condBB.name) }
@@ -6361,6 +6902,7 @@ lv.sibeType = elemSibe
             lv.allocaName = arena_list.arenaDupStr(cg.arena, idxAlloca)
             fc.defineLocal(st.name, lv)
             generateBlockStmt(cg, st.body)
+            emitDropTopScope(cg)
             fc.popScope()
             fc.popLoop()
             if bytes.strLen(cg.curBB().terminator) == 0 { cg.emitBr(cg.curBB(), stepBB.name) }
@@ -6438,6 +6980,7 @@ lv.sibeType = elemSibe
         lv.allocaName = elemAlloca
         fc.defineLocal(st.name, lv)
         generateBlockStmt(cg, st.body)
+        emitDropTopScope(cg)
         fc.popScope()
         fc.popLoop()
         if bytes.strLen(cg.curBB().terminator) == 0 { cg.emitBr(cg.curBB(), stepBB.name) }
@@ -6520,6 +7063,7 @@ out.appendStr(" %")
             pi.name = arena_list.arenaDupStr(cg.arena, pd.name)
 pi.llvmType = arena_list.arenaDupStr(cg.arena, pLLVM)
             pi.sibeType = pSibe
+            pi.isOwned = pd.isOwned
             fc.params.push(pi)
             i = i + 1
         }
@@ -6542,11 +7086,20 @@ lv.sibeType = pr.sibeType
 lv.isParam = true
 lv.allocaName = alloca
             lv.ssaName = ssa
+            if pr.isOwned && typeNeedsDrop(cg, pr.sibeType) {
+                df := cg.newTemp()
+                cg.emitAlloca(entryBB, df, "i1")
+                cg.emitStore(entryBB, "true", df, "i1")
+                lv.dropFlag = df
+            }
             fc.defineLocal(pr.name, lv)
             pIdx = pIdx + 1
         }
 
         generateTailBlockStmt(cg, fn.body, retType != "void", retType, retSibe)
+        if bytes.strLen(cg.curBB().terminator) == 0 {
+            emitDropAllScopes(cg)
+        }
         finalizeFuncBlocks(cg, out, retType)
         out.appendLine("}")
         out.push('\n')
@@ -6609,6 +7162,7 @@ out.appendStr(" %")
             pi.name = arena_list.arenaDupStr(cg.arena, pd.name)
 pi.llvmType = arena_list.arenaDupStr(cg.arena, pLLVM)
             pi.sibeType = pSibe
+            pi.isOwned = pd.isOwned
             fc.params.push(pi)
             i = i + 1
         }
@@ -6631,6 +7185,12 @@ lv.sibeType = pr.sibeType
 lv.isParam = true
 lv.allocaName = arena_list.arenaDupStr(cg.arena, alloca)
             lv.ssaName = ssa
+            if pr.isOwned && typeNeedsDrop(cg, pr.sibeType) {
+                df := cg.newTemp()
+                cg.emitAlloca(entryBB, df, "i1")
+                cg.emitStore(entryBB, "true", df, "i1")
+                lv.dropFlag = df
+            }
             fc.defineLocal(pr.name, lv)
             if pIdx == 0 {
                 fc.selfPtr = arena_list.arenaDupStr(cg.arena, alloca)
@@ -6640,6 +7200,9 @@ lv.allocaName = arena_list.arenaDupStr(cg.arena, alloca)
         }
 
         generateTailBlockStmt(cg, method.body, retType != "void", retType, retSibe)
+        if bytes.strLen(cg.curBB().terminator) == 0 {
+            emitDropAllScopes(cg)
+        }
         finalizeFuncBlocks(cg, out, retType)
         out.appendLine("}")
         out.push('\n')
