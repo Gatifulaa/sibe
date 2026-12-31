@@ -32,7 +32,9 @@ pub {
         pub isParam: bool,
         pub allocaName: string,
         pub ssaName: string,
-        pub dropFlag: string
+        pub dropFlag: string,
+        pub strDropOnly: bool,
+        pub ssaStrDrop: bool
     }
 
     struct LoopTarget {
@@ -62,7 +64,8 @@ pub {
         pub selfPtr: string,
         pub selfType: string,
         pub nextTemp: i64,
-        pub nextBlock: i64
+        pub nextBlock: i64,
+        pub mutatedLocals: *arena_map.ArenaStrMap
     }
 
     struct GlobalVarInfo {
@@ -133,7 +136,10 @@ pub {
         pub nextLambdaID: i64,
         pub thunkFuncs: *arena_map.ArenaStrMap,
         pub dropGlueMap: *arena_map.ArenaStrMap,
-        pub nextDropGlueID: i64
+        pub nextDropGlueID: i64,
+        pub zeroCapStrFuncs: *arena_map.ArenaStrMap,
+        pub zeroCapProgsPtr: ?*u8,
+        pub zeroCapProgCount: usize
     }
 }
 
@@ -202,6 +208,7 @@ pub {
         unsafe fc.scopes.push(arena_map.newArenaStrMap(a, 16) as *u8)
         fc.loops = arena_list.newArenaList(a, 8)
         fc.implStruct = arena_list.arenaDupStr(a, implStruct)
+        fc.mutatedLocals = arena_map.newArenaStrMap(a, 16)
         fc
     }
 
@@ -251,6 +258,9 @@ pub {
         cg.thunkFuncs = arena_map.newArenaStrMap(a, 32)
         cg.dropGlueMap = arena_map.newArenaStrMap(a, 32)
         cg.nextDropGlueID = 0
+        cg.zeroCapStrFuncs = arena_map.newArenaStrMap(a, 64)
+        cg.zeroCapProgsPtr = null
+        cg.zeroCapProgCount = 0
         cg
     }
 
@@ -1480,6 +1490,18 @@ pub impl CodeGen {
         }
         cg.emitAlloca(cg.curBB(), flagName, "i1")
         cg.emitStore(cg.curBB(), "false", flagName, "i1")
+    }
+
+    func emitEntryZeroInit(cg: *CodeGen, allocaName: string, llvmTy: string) {
+        if cg.currentFunc != null {
+            let fc: *FunctionContext = cg.currentFunc
+            if fc.blocks.len() > 0 {
+                unsafe bb0 := fc.blocks.get(0) as *BasicBlock
+                cg.emitStore(bb0, "zeroinitializer", allocaName, llvmTy)
+                return
+            }
+        }
+        cg.emitStore(cg.curBB(), "zeroinitializer", allocaName, llvmTy)
     }
 
     func emitLoad(cg: *CodeGen, bb: *BasicBlock, name: string, ptr: string, typ: string) {

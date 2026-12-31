@@ -418,6 +418,9 @@ pub {
                         if bytes.strLen(lv.dropFlag) > 0 {
                             cg.emitStore(cg.curBB(), "false", lv.dropFlag, "i1")
                         }
+                        if lv.strDropOnly && bytes.strLen(lv.allocaName) > 0 {
+                            emitZeroStrCapSlot(cg, lv.allocaName, lv.llvmType)
+                        }
                     } else if hasCopyWithDrop(cg, lv.sibeType) {
                         emitRetainReg(cg, lv.sibeType, lv.llvmType, curValReg)
                     }
@@ -631,15 +634,21 @@ pub {
             lv.allocaName = alloca
             lv.ssaName = arena_list.arenaDupStr(cg.arena, storeVal)
             if pr.isOwned && typeNeedsDrop(cg, pr.sibeType) {
-                df := cg.newTemp()
-                cg.emitAlloca(entryBB, df, "i1")
-                cg.emitStore(entryBB, "true", df, "i1")
-                lv.dropFlag = df
+                if isStringLike(pr.sibeType) {
+                    lv.strDropOnly = true
+                } else {
+                    df := cg.newTemp()
+                    cg.emitAlloca(entryBB, df, "i1")
+                    cg.emitStore(entryBB, "true", df, "i1")
+                    lv.dropFlag = df
+                }
             }
             fc.defineLocal(pr.name, lv)
             pIdx = pIdx + 1
         }
 
+        collectMutatedStmt(cg, fn.body, fc.mutatedLocals)
+        markTailReturnedIdents(cg, fn.body, fc.mutatedLocals)
         generateTailBlockStmt(cg, fn.body, retLLVM != "void", retLLVM, retSibe)
         if bytes.strLen(cg.curBB().terminator) == 0 {
             emitDropAllScopes(cg)
@@ -2165,7 +2174,7 @@ pub {
                 markMovedIfLocalOwned(cg, arg)
             } else if isFreshRvalueExpr(cg, arg) && rawV.sibeType != null {
                 let rt: *types.Type = rawV.sibeType
-                if rt.kind != types.KIND_FALLIBLE && typeNeedsDrop(cg, rt) {
+                if rt.kind != types.KIND_FALLIBLE && typeNeedsDrop(cg, rt) && !(isStringLike(rt) && isZeroCapStrExpr(cg, arg)) {
                     tempDrops.push(rawV)
                 }
             }
@@ -2200,7 +2209,7 @@ pub {
                     argId := ast.getExprId(rawArgs, part.argIdx)
                     v := generateExpression(cg, argId)
                     codegen_ops.emitWriteValue(cg, fd, v)
-                    if isFreshRvalueExpr(cg, argId) && isStringLike(v.sibeType) {
+                    if isFreshRvalueExpr(cg, argId) && isStringLike(v.sibeType) && !isZeroCapStrExpr(cg, argId) {
                         tempDrops.push(v)
                     }
                 }
@@ -2269,7 +2278,7 @@ pub {
                 if part.argIdx < ast.exprIdListLen(rawArgs) {
                     fArgId := ast.getExprId(rawArgs, part.argIdx)
                     fv := generateExpression(cg, fArgId)
-                    if isFreshRvalueExpr(cg, fArgId) && isStringLike(fv.sibeType) {
+                    if isFreshRvalueExpr(cg, fArgId) && isStringLike(fv.sibeType) && !isZeroCapStrExpr(cg, fArgId) {
                         fmtTempDrops.push(fv)
                     }
                     valOpt = fv
@@ -3491,7 +3500,7 @@ vb.appendStr("__")
                         markMovedIfLocalOwned(cg, arg)
                     } else if isFreshRvalueExpr(cg, arg) && rawV.sibeType != null {
                         let rt: *types.Type = rawV.sibeType
-                        if rt.kind != types.KIND_FALLIBLE && typeNeedsDrop(cg, rt) {
+                        if rt.kind != types.KIND_FALLIBLE && typeNeedsDrop(cg, rt) && !(isStringLike(rt) && isZeroCapStrExpr(cg, arg)) {
                             tempDrops.push(rawV)
                         }
                     }
@@ -5321,7 +5330,7 @@ lv.sibeType = fSibe
                 unsafe fc.blocks.push(pDn as *u8)
                 fc.currentBB = pDn
                 let setKeyArg: ast.ExprId = ast.getExprId(rawArgs, 0)
-                if isFreshRvalueExpr(cg, setKeyArg) && isStringLike(keyVal.sibeType) {
+                if isFreshRvalueExpr(cg, setKeyArg) && isStringLike(keyVal.sibeType) && !isZeroCapStrExpr(cg, setKeyArg) {
                     emitDropTempValue(cg, keyVal, "")
                 } else if !ast.isNoExpr(setKeyArg) {
                     let ske: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, setKeyArg)
@@ -5329,7 +5338,7 @@ lv.sibeType = fSibe
                         kLvOpt := fc.lookupLocal(ske.text)
                         if kLvOpt != null {
                             let kLv: *codegen_types.LocalVar = kLvOpt
-                            if bytes.strLen(kLv.dropFlag) > 0 && isStringLike(kLv.sibeType) {
+                            if (bytes.strLen(kLv.dropFlag) > 0 || kLv.strDropOnly) && isStringLike(kLv.sibeType) {
                                 emitDropVar(cg, kLv)
                             }
                         }
@@ -5553,7 +5562,7 @@ lv.sibeType = fSibe
             pb.appendStr(missFrom)
             pb.appendStr(" ]")
             cg.pushInstr(cg.curBB(), pb.toString())
-            if isFreshRvalueExpr(cg, ast.getExprId(rawArgs, 0)) && isStringLike(keyVal.sibeType) {
+            if isFreshRvalueExpr(cg, ast.getExprId(rawArgs, 0)) && isStringLike(keyVal.sibeType) && !isZeroCapStrExpr(cg, ast.getExprId(rawArgs, 0)) {
                 emitDropTempValue(cg, keyVal, "")
             }
             return codegen_types.newIRVal(cg.arena, pr, optLLVM, optT)
@@ -6261,6 +6270,13 @@ lv.sibeType = fSibe
         tmp
     }
 
+    func emitZeroStrCapSlot(cg: *codegen_types.CodeGen, slotPtr: string, strLLVM: string) {
+        szTy := cg.sizeLLVMType()
+        capFld := cg.newTemp()
+        cg.emitStructGEP(cg.curBB(), capFld, strLLVM, slotPtr, 2)
+        cg.emitStore(cg.curBB(), "0", capFld, szTy)
+    }
+
     func isCopyWithDropType(cg: *codegen_types.CodeGen, tOpt: ?*types.Type) bool {
         if tOpt == null { return false }
         let t: *types.Type = tOpt
@@ -6552,6 +6568,7 @@ lv.sibeType = fSibe
             cg.emitCondBr(cg.curBB(), shouldFree, freeBB.name, doneBB.name)
             unsafe fc.blocks.push(freeBB as *u8)
             fc.currentBB = freeBB
+            cg.emitStore(freeBB, "0", capFld, szTy)
             fb := arena_list.newArenaBuf(cg.arena, 48)
             fb.appendStr("call void @__sibe_free(ptr ")
             fb.appendStr(pV)
@@ -6948,7 +6965,7 @@ lv.sibeType = fSibe
         out := arena_list.newArenaBuf(cg.arena, 512)
         out.appendStr("define internal void ")
         out.appendStr(sym)
-        out.appendLine("(ptr %slot) nounwind {")
+        out.appendLine("(ptr %slot) nounwind noinline {")
         finalizeFuncBlocks(cg, out, "void")
         out.appendLine("}\n")
         unsafe cg.funcDefsIR.push(__str_to_ptr(out.toString()))
@@ -6961,7 +6978,112 @@ lv.sibeType = fSibe
         sym
     }
 
+    func getOrEmitStrPartsDropGlue(cg: *codegen_types.CodeGen) string {
+        existing := cg.dropGlueMap.get("__str_parts")
+        if existing != null {
+            unsafe return __ptr_to_str(existing).copy()
+        }
+        sym := "@__sibe_drop_str_parts"
+        unsafe cg.dropGlueMap.set("__str_parts", __str_to_ptr(sym))
+        cg.sc.needAlloc = true
+
+        savedFunc := cg.currentFunc
+        savedErrOk := cg.pendingErrOk.copy()
+        savedErrCode := cg.pendingErrCode.copy()
+        savedErrMsg := cg.pendingErrMsg.copy()
+        savedErrVar := cg.pendingErrVar.copy()
+        cg.pendingErrOk = ""
+        cg.pendingErrCode = ""
+        cg.pendingErrMsg = ""
+        cg.pendingErrVar = ""
+
+        voidTy := codegen_ops.tyVoid(cg.arena)
+        fc := codegen_types.newFunctionContext(cg.arena, "__sibe_drop_str_parts", sym, "void", voidTy, "")
+        cg.currentFunc = fc
+        entryBB := cg.newBasicBlock("entry")
+        fc.currentBB = entryBB
+        unsafe fc.blocks.push(entryBB as *u8)
+
+        szTy := cg.sizeLLVMType()
+        hasCap := cg.newTemp()
+        cg.emitTypedICmp(cg.curBB(), hasCap, "ne", szTy, "%cap", "0")
+        notNull := cg.newTemp()
+        cg.emitTypedICmp(cg.curBB(), notNull, "ne", "ptr", "%p", "null")
+        shouldFree := cg.newTemp()
+        cg.emitTypedOp(cg.curBB(), shouldFree, "and", "i1", hasCap, notNull)
+        freeBB := cg.newBasicBlock("drop.str.free")
+        doneBB := cg.newBasicBlock("drop.str.done")
+        cg.emitCondBr(cg.curBB(), shouldFree, freeBB.name, doneBB.name)
+        unsafe fc.blocks.push(freeBB as *u8)
+        fc.currentBB = freeBB
+        cg.pushInstr(freeBB, "call void @__sibe_free(ptr %p)")
+        cg.emitBr(freeBB, doneBB.name)
+        unsafe fc.blocks.push(doneBB as *u8)
+        fc.currentBB = doneBB
+
+        out := arena_list.newArenaBuf(cg.arena, 512)
+        out.appendStr("define internal void ")
+        out.appendStr(sym)
+        out.appendStr("(ptr %p, ")
+        out.appendStr(szTy)
+        out.appendLine(" %cap) nounwind noinline {")
+        finalizeFuncBlocks(cg, out, "void")
+        out.appendLine("}\n")
+        unsafe cg.funcDefsIR.push(__str_to_ptr(out.toString()))
+
+        cg.currentFunc = savedFunc
+        cg.pendingErrOk = savedErrOk
+        cg.pendingErrCode = savedErrCode
+        cg.pendingErrMsg = savedErrMsg
+        cg.pendingErrVar = savedErrVar
+        sym
+    }
+
+    func emitDropStrValue(cg: *codegen_types.CodeGen, strLLVM: string, valReg: string) {
+        glue := getOrEmitStrPartsDropGlue(cg)
+        szTy := cg.sizeLLVMType()
+        pV := cg.newTemp()
+        bp := arena_list.newArenaBuf(cg.arena, 64)
+        bp.appendStr(pV)
+        bp.appendStr(" = extractvalue ")
+        bp.appendStr(strLLVM)
+        bp.push(' ')
+        bp.appendStr(valReg)
+        bp.appendStr(", 0")
+        cg.pushInstr(cg.curBB(), bp.toString())
+        capV := cg.newTemp()
+        bc := arena_list.newArenaBuf(cg.arena, 64)
+        bc.appendStr(capV)
+        bc.appendStr(" = extractvalue ")
+        bc.appendStr(strLLVM)
+        bc.push(' ')
+        bc.appendStr(valReg)
+        bc.appendStr(", 2")
+        cg.pushInstr(cg.curBB(), bc.toString())
+        b := arena_list.newArenaBuf(cg.arena, 96)
+        b.appendStr("call void ")
+        b.appendStr(glue)
+        b.appendStr("(ptr ")
+        b.appendStr(pV)
+        b.appendStr(", ")
+        b.appendStr(szTy)
+        b.push(' ')
+        b.appendStr(capV)
+        b.push(')')
+        cg.pushInstr(cg.curBB(), b.toString())
+    }
+
     func emitDropVar(cg: *codegen_types.CodeGen, lv: *codegen_types.LocalVar) {
+        if lv.ssaStrDrop && bytes.strLen(lv.ssaName) > 0 {
+            if cg.currentFunc == null || bytes.strLen(cg.curBB().terminator) > 0 { return }
+            emitDropStrValue(cg, lv.llvmType, lv.ssaName)
+            return
+        }
+        if lv.strDropOnly && bytes.strLen(lv.allocaName) > 0 {
+            if cg.currentFunc == null || bytes.strLen(cg.curBB().terminator) > 0 { return }
+            emitGlueCall(cg, getOrEmitDropGlue(cg, lv.sibeType), lv.allocaName)
+            return
+        }
         if bytes.strLen(lv.dropFlag) == 0 || bytes.strLen(lv.allocaName) == 0 { return }
         if cg.currentFunc == null || bytes.strLen(cg.curBB().terminator) > 0 { return }
         let fc: *codegen_types.FunctionContext = cg.currentFunc
@@ -6987,6 +7109,22 @@ lv.sibeType = fSibe
         if et.kind == types.KIND_VOID || et.kind == types.KIND_NEVER { return }
         if !typeNeedsDrop(cg, et) { return }
         let fc: *codegen_types.FunctionContext = cg.currentFunc
+        if isStringLike(et) {
+            if bytes.strLen(okGuard) > 0 {
+                doBB := cg.newBasicBlock("drop.tmp")
+                doneBB := cg.newBasicBlock("drop.tmp.done")
+                cg.emitCondBr(cg.curBB(), okGuard, doBB.name, doneBB.name)
+                unsafe fc.blocks.push(doBB as *u8)
+                fc.currentBB = doBB
+                emitDropStrValue(cg, ev.llvmType, ev.reg)
+                cg.emitBr(doBB, doneBB.name)
+                unsafe fc.blocks.push(doneBB as *u8)
+                fc.currentBB = doneBB
+                return
+            }
+            emitDropStrValue(cg, ev.llvmType, ev.reg)
+            return
+        }
         glue := getOrEmitDropGlue(cg, et)
         tmpAlloca := cg.newTemp()
         cg.emitAllocaInEntry(tmpAlloca, ev.llvmType)
@@ -7070,7 +7208,12 @@ lv.sibeType = fSibe
             lvOpt := fc.lookupLocal(e.text)
             if lvOpt != null {
                 let lv: *codegen_types.LocalVar = lvOpt
-                if bytes.strLen(lv.dropFlag) > 0 {
+                if lv.strDropOnly && bytes.strLen(lv.allocaName) > 0 {
+                    unsafe isMvStr := cg.movedStrExprs.get(e as *u8) != null
+                    if isMvStr {
+                        emitZeroStrCapSlot(cg, lv.allocaName, lv.llvmType)
+                    }
+                } else if bytes.strLen(lv.dropFlag) > 0 {
                     if !types.isCopyType(lv.sibeType) {
                         cg.emitStore(cg.curBB(), "false", lv.dropFlag, "i1")
                     } else if isStringLike(lv.sibeType) {
@@ -7093,7 +7236,9 @@ lv.sibeType = fSibe
             lvOpt := fc.lookupLocal(e.text)
             if lvOpt != null {
                 let lv: *codegen_types.LocalVar = lvOpt
-                if bytes.strLen(lv.dropFlag) > 0 && (!types.isCopyType(lv.sibeType) || isStringLike(lv.sibeType)) {
+                if lv.strDropOnly && bytes.strLen(lv.allocaName) > 0 {
+                    emitZeroStrCapSlot(cg, lv.allocaName, lv.llvmType)
+                } else if bytes.strLen(lv.dropFlag) > 0 && (!types.isCopyType(lv.sibeType) || isStringLike(lv.sibeType)) {
                     cg.emitStore(cg.curBB(), "false", lv.dropFlag, "i1")
                 }
             }
@@ -7150,11 +7295,361 @@ lv.sibeType = fSibe
                 if et.kind == types.KIND_FALLIBLE {
                     uv := emitExtractFallible(cg, ev, "")
                     emitDropTempValue(cg, uv, cg.pendingErrOk)
-                } else if typeNeedsDrop(cg, et) && shouldDropDiscardedExpr(cg, st.expr) {
+                } else if typeNeedsDrop(cg, et) && shouldDropDiscardedExpr(cg, st.expr) && !(isStringLike(et) && isZeroCapStrExpr(cg, st.expr)) {
                     markMovedIfLocal(cg, st.expr)
                     emitDropTempValue(cg, ev, "")
                 }
             }
+        }
+    }
+
+    func markRootIdentMutated(cg: *codegen_types.CodeGen, exprId: ast.ExprId, out: *arena_map.ArenaStrMap) {
+        let cur: ast.ExprId = exprId
+        let depth: i32 = 0
+        while !ast.isNoExpr(cur) && depth < 16 {
+            let e: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, cur)
+            if e.kind == ast.EXPR_IDENT {
+                unsafe out.set(e.text, __str_to_ptr("1"))
+                return
+            }
+            if e.kind == ast.EXPR_FIELD || e.kind == ast.EXPR_INDEX {
+                cur = e.left
+                depth = depth + 1
+                continue
+            }
+            return
+        }
+    }
+
+    func collectAllIdentsExpr(cg: *codegen_types.CodeGen, exprId: ast.ExprId, out: *arena_map.ArenaStrMap) {
+        if ast.isNoExpr(exprId) { return }
+        let e: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, exprId)
+        if e.kind == ast.EXPR_IDENT {
+            unsafe out.set(e.text, __str_to_ptr("1"))
+            return
+        }
+        if e.kind == ast.EXPR_FUNC {
+            if e.fnDecl != null {
+                let lfn: *ast.FuncDecl = e.fnDecl
+                collectAllIdentsStmt(cg, lfn.body, out)
+            }
+            return
+        }
+        if e.kind == ast.EXPR_PREFIX {
+            collectAllIdentsExpr(cg, e.right, out)
+            return
+        }
+        if e.kind == ast.EXPR_INFIX || e.kind == ast.EXPR_RANGE || e.kind == ast.EXPR_INDEX {
+            collectAllIdentsExpr(cg, e.left, out)
+            collectAllIdentsExpr(cg, e.right, out)
+            return
+        }
+        if e.kind == ast.EXPR_FIELD || e.kind == ast.EXPR_CAST {
+            collectAllIdentsExpr(cg, e.left, out)
+            return
+        }
+        if e.kind == ast.EXPR_CALL {
+            collectAllIdentsExpr(cg, e.left, out)
+            if e.exprItems != null {
+                unsafe args := e.exprItems as *ast.ExprIdList
+                let i: usize = 0
+                while i < ast.exprIdListLen(args) {
+                    collectAllIdentsExpr(cg, ast.getExprId(args, i), out)
+                    i = i + 1
+                }
+            }
+            return
+        }
+        if e.kind == ast.EXPR_ARRAY || e.kind == ast.EXPR_PANIC {
+            if e.exprItems != null {
+                unsafe items := e.exprItems as *ast.ExprIdList
+                let i: usize = 0
+                while i < ast.exprIdListLen(items) {
+                    collectAllIdentsExpr(cg, ast.getExprId(items, i), out)
+                    i = i + 1
+                }
+            }
+            return
+        }
+        if e.kind == ast.EXPR_STRUCT_LIT {
+            if e.items != null {
+                unsafe fields := e.items as *arena_list.ArenaList
+                let i: usize = 0
+                while i < fields.len() {
+                    unsafe fi := fields.get(i) as *ast.FieldInit
+                    collectAllIdentsExpr(cg, fi.val, out)
+                    i = i + 1
+                }
+            }
+            return
+        }
+        if e.kind == ast.EXPR_IF {
+            collectAllIdentsExpr(cg, e.cond, out)
+            collectAllIdentsExpr(cg, e.left, out)
+            collectAllIdentsExpr(cg, e.right, out)
+            return
+        }
+        if e.kind == ast.EXPR_MATCH {
+            collectAllIdentsExpr(cg, e.cond, out)
+            if e.items != null {
+                unsafe arms := e.items as *arena_list.ArenaList
+                let i: usize = 0
+                while i < arms.len() {
+                    unsafe arm := arms.get(i) as *ast.MatchArmNode
+                    collectAllIdentsExpr(cg, arm.patLit, out)
+                    collectAllIdentsStmt(cg, arm.body, out)
+                    i = i + 1
+                }
+            }
+            return
+        }
+    }
+
+    func collectAllIdentsStmt(cg: *codegen_types.CodeGen, stId: ast.StmtId, out: *arena_map.ArenaStrMap) {
+        if ast.isNoStmt(stId) { return }
+        let st: *ast.StmtNode = ast.getStmtFromArenas(cg.astArenas, stId)
+        if st.kind == ast.STMT_BLOCK {
+            if st.stmts != null {
+                unsafe sl := st.stmts as *ast.StmtIdList
+                let i: usize = 0
+                while i < ast.stmtIdListLen(sl) {
+                    collectAllIdentsStmt(cg, ast.getStmtId(sl, i), out)
+                    i = i + 1
+                }
+            }
+            return
+        }
+        if st.kind == ast.STMT_LET || st.kind == ast.STMT_RETURN || st.kind == ast.STMT_EXPR {
+            collectAllIdentsExpr(cg, st.expr, out)
+            return
+        }
+        if st.kind == ast.STMT_ASSIGN {
+            collectAllIdentsExpr(cg, st.target, out)
+            collectAllIdentsExpr(cg, st.expr, out)
+            return
+        }
+        if st.kind == ast.STMT_IF {
+            collectAllIdentsExpr(cg, st.cond, out)
+            collectAllIdentsStmt(cg, st.body, out)
+            collectAllIdentsStmt(cg, st.elseBody, out)
+            return
+        }
+        if st.kind == ast.STMT_WHILE {
+            collectAllIdentsExpr(cg, st.cond, out)
+            collectAllIdentsStmt(cg, st.body, out)
+            return
+        }
+        if st.kind == ast.STMT_FOR {
+            collectAllIdentsExpr(cg, st.expr, out)
+            collectAllIdentsStmt(cg, st.body, out)
+            return
+        }
+    }
+
+    func markReturnedIdents(cg: *codegen_types.CodeGen, exprId: ast.ExprId, out: *arena_map.ArenaStrMap) {
+        if ast.isNoExpr(exprId) { return }
+        let e: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, exprId)
+        if e.kind == ast.EXPR_IDENT {
+            unsafe out.set(e.text, __str_to_ptr("1"))
+            return
+        }
+        if e.kind == ast.EXPR_IF {
+            markReturnedIdents(cg, e.left, out)
+            markReturnedIdents(cg, e.right, out)
+            return
+        }
+        if e.kind == ast.EXPR_MATCH {
+            if e.items != null {
+                unsafe arms := e.items as *arena_list.ArenaList
+                let i: usize = 0
+                while i < arms.len() {
+                    unsafe arm := arms.get(i) as *ast.MatchArmNode
+                    markTailReturnedIdents(cg, arm.body, out)
+                    i = i + 1
+                }
+            }
+            return
+        }
+    }
+
+    func markTailReturnedIdents(cg: *codegen_types.CodeGen, stId: ast.StmtId, out: *arena_map.ArenaStrMap) {
+        if ast.isNoStmt(stId) { return }
+        let st: *ast.StmtNode = ast.getStmtFromArenas(cg.astArenas, stId)
+        if st.kind == ast.STMT_BLOCK {
+            if st.stmts != null {
+                unsafe sl := st.stmts as *ast.StmtIdList
+                let n: usize = ast.stmtIdListLen(sl)
+                if n > 0 {
+                    markTailReturnedIdents(cg, ast.getStmtId(sl, n - 1), out)
+                }
+            }
+            return
+        }
+        if st.kind == ast.STMT_IF {
+            markTailReturnedIdents(cg, st.body, out)
+            markTailReturnedIdents(cg, st.elseBody, out)
+            return
+        }
+        if st.kind == ast.STMT_EXPR {
+            markReturnedIdents(cg, st.expr, out)
+            return
+        }
+    }
+
+    func collectMutatedExpr(cg: *codegen_types.CodeGen, exprId: ast.ExprId, out: *arena_map.ArenaStrMap) {
+        if ast.isNoExpr(exprId) { return }
+        let e: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, exprId)
+        if e.kind == ast.EXPR_IDENT {
+            unsafe isMvStr := cg.movedStrExprs.get(e as *u8) != null
+            if isMvStr {
+                unsafe out.set(e.text, __str_to_ptr("1"))
+            }
+            return
+        }
+        if e.kind == ast.EXPR_FUNC {
+            if e.fnDecl != null {
+                let lfn: *ast.FuncDecl = e.fnDecl
+                collectAllIdentsStmt(cg, lfn.body, out)
+            }
+            return
+        }
+        if e.kind == ast.EXPR_PREFIX {
+            if e.op == "&" {
+                markRootIdentMutated(cg, e.right, out)
+            }
+            collectMutatedExpr(cg, e.right, out)
+            return
+        }
+        if e.kind == ast.EXPR_INFIX || e.kind == ast.EXPR_RANGE || e.kind == ast.EXPR_INDEX {
+            collectMutatedExpr(cg, e.left, out)
+            collectMutatedExpr(cg, e.right, out)
+            return
+        }
+        if e.kind == ast.EXPR_FIELD || e.kind == ast.EXPR_CAST {
+            collectMutatedExpr(cg, e.left, out)
+            return
+        }
+        if e.kind == ast.EXPR_CALL {
+            let isBoxCall: bool = false
+            if !ast.isNoExpr(e.left) {
+                let cal: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, e.left)
+                if cal.kind == ast.EXPR_IDENT && cal.text == "box" {
+                    isBoxCall = true
+                }
+                if cal.kind == ast.EXPR_FIELD && cal.text != "len" && cal.text != "copy" && cal.text != "byteAt" {
+                    markRootIdentMutated(cg, cal.left, out)
+                }
+                collectMutatedExpr(cg, e.left, out)
+            }
+            if e.exprItems != null {
+                unsafe args := e.exprItems as *ast.ExprIdList
+                let i: usize = 0
+                while i < ast.exprIdListLen(args) {
+                    argId := ast.getExprId(args, i)
+                    if isBoxCall && i == 0 {
+                        markRootIdentMutated(cg, argId, out)
+                    }
+                    collectMutatedExpr(cg, argId, out)
+                    i = i + 1
+                }
+            }
+            return
+        }
+        if e.kind == ast.EXPR_ARRAY || e.kind == ast.EXPR_PANIC {
+            if e.exprItems != null {
+                unsafe items := e.exprItems as *ast.ExprIdList
+                let isArrLit: bool = e.kind == ast.EXPR_ARRAY
+                let i: usize = 0
+                while i < ast.exprIdListLen(items) {
+                    itId := ast.getExprId(items, i)
+                    if isArrLit {
+                        markRootIdentMutated(cg, itId, out)
+                    }
+                    collectMutatedExpr(cg, itId, out)
+                    i = i + 1
+                }
+            }
+            return
+        }
+        if e.kind == ast.EXPR_STRUCT_LIT {
+            if e.items != null {
+                unsafe fields := e.items as *arena_list.ArenaList
+                let i: usize = 0
+                while i < fields.len() {
+                    unsafe fi := fields.get(i) as *ast.FieldInit
+                    markRootIdentMutated(cg, fi.val, out)
+                    collectMutatedExpr(cg, fi.val, out)
+                    i = i + 1
+                }
+            }
+            return
+        }
+        if e.kind == ast.EXPR_IF {
+            collectMutatedExpr(cg, e.cond, out)
+            collectMutatedExpr(cg, e.left, out)
+            collectMutatedExpr(cg, e.right, out)
+            return
+        }
+        if e.kind == ast.EXPR_MATCH {
+            collectMutatedExpr(cg, e.cond, out)
+            if e.items != null {
+                unsafe arms := e.items as *arena_list.ArenaList
+                let i: usize = 0
+                while i < arms.len() {
+                    unsafe arm := arms.get(i) as *ast.MatchArmNode
+                    collectMutatedExpr(cg, arm.patLit, out)
+                    collectMutatedStmt(cg, arm.body, out)
+                    i = i + 1
+                }
+            }
+            return
+        }
+    }
+
+    func collectMutatedStmt(cg: *codegen_types.CodeGen, stId: ast.StmtId, out: *arena_map.ArenaStrMap) {
+        if ast.isNoStmt(stId) { return }
+        let st: *ast.StmtNode = ast.getStmtFromArenas(cg.astArenas, stId)
+        if st.kind == ast.STMT_BLOCK {
+            if st.stmts != null {
+                unsafe sl := st.stmts as *ast.StmtIdList
+                let i: usize = 0
+                while i < ast.stmtIdListLen(sl) {
+                    collectMutatedStmt(cg, ast.getStmtId(sl, i), out)
+                    i = i + 1
+                }
+            }
+            return
+        }
+        if st.kind == ast.STMT_LET || st.kind == ast.STMT_EXPR {
+            collectMutatedExpr(cg, st.expr, out)
+            return
+        }
+        if st.kind == ast.STMT_RETURN {
+            markReturnedIdents(cg, st.expr, out)
+            collectMutatedExpr(cg, st.expr, out)
+            return
+        }
+        if st.kind == ast.STMT_ASSIGN {
+            markRootIdentMutated(cg, st.target, out)
+            collectMutatedExpr(cg, st.target, out)
+            collectMutatedExpr(cg, st.expr, out)
+            return
+        }
+        if st.kind == ast.STMT_IF {
+            collectMutatedExpr(cg, st.cond, out)
+            collectMutatedStmt(cg, st.body, out)
+            collectMutatedStmt(cg, st.elseBody, out)
+            return
+        }
+        if st.kind == ast.STMT_WHILE {
+            collectMutatedExpr(cg, st.cond, out)
+            collectMutatedStmt(cg, st.body, out)
+            return
+        }
+        if st.kind == ast.STMT_FOR {
+            collectMutatedExpr(cg, st.expr, out)
+            collectMutatedStmt(cg, st.body, out)
+            return
         }
     }
 
@@ -7167,7 +7662,7 @@ lv.sibeType = fSibe
                     if dt.kind == types.KIND_FALLIBLE {
                         uv := emitExtractFallible(cg, dv, "")
                         emitDropTempValue(cg, uv, cg.pendingErrOk)
-                    } else if typeNeedsDrop(cg, dt) && shouldDropDiscardedExpr(cg, st.expr) {
+                    } else if typeNeedsDrop(cg, dt) && shouldDropDiscardedExpr(cg, st.expr) && !(isStringLike(dt) && isZeroCapStrExpr(cg, st.expr)) {
                         markMovedIfLocal(cg, st.expr)
                         emitDropTempValue(cg, dv, "")
                     }
@@ -7196,20 +7691,33 @@ lv.sibeType = fSibe
         if cg.currentFunc == null { return }
         let fc: *codegen_types.FunctionContext = cg.currentFunc
 
+        let isStrVar: bool = isStringLike(varSibe)
+        let isBorrowedStrLet: bool = false
+        if isStrVar {
+            unsafe isBorrowedStrLet = cg.borrowedStrStmts.get(st as *u8) != null
+        }
         let needsDrop: bool = typeNeedsDrop(cg, varSibe)
-        if st.isMut || needsDrop {
+        let effectivelyMut: bool = fc.mutatedLocals.has(st.name)
+        if !effectivelyMut && isStrVar {
+            if isBorrowedStrLet || ast.isNoExpr(st.expr) || isZeroCapStrExpr(cg, st.expr) {
+                needsDrop = false
+            }
+        }
+        let useAlloca: bool = if isStrVar : effectivelyMut ? (st.isMut || needsDrop)
+        if useAlloca {
+            let useStrDropOnly: bool = needsDrop && isStrVar
             alloca := cg.newTemp()
             cg.emitAllocaInEntry(alloca, varLLVM)
             let dfName: string = ""
             if needsDrop {
-                dfName = cg.newTemp()
-                cg.emitEntryDropFlag(dfName)
+                if useStrDropOnly {
+                    cg.emitEntryZeroInit(alloca, varLLVM)
+                } else {
+                    dfName = cg.newTemp()
+                    cg.emitEntryDropFlag(dfName)
+                }
             }
             let initFlag: string = "true"
-            let isBorrowedStrLet: bool = false
-            if isStringLike(varSibe) {
-                unsafe isBorrowedStrLet = cg.borrowedStrStmts.get(st as *u8) != null
-            }
             if !ast.isNoExpr(st.expr) {
                 let ex: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, st.expr)
                 if ex.kind == ast.EXPR_STRUCT_LIT {
@@ -7249,39 +7757,85 @@ lv.sibeType = fSibe
                         if isBorrowedStrLet {
                             storeReg = emitStripStrCap(cg, varLLVM, val.reg)
                             initFlag = "false"
+                        } else if useStrDropOnly && initFlag != "true" && initFlag != "false" {
+                            selReg := cg.newTemp()
+                            sb := arena_list.newArenaBuf(cg.arena, 128)
+                            sb.appendStr(selReg)
+                            sb.appendStr(" = select i1 ")
+                            sb.appendStr(initFlag)
+                            sb.appendStr(", ")
+                            sb.appendStr(varLLVM)
+                            sb.push(' ')
+                            sb.appendStr(storeReg)
+                            sb.appendStr(", ")
+                            sb.appendStr(varLLVM)
+                            sb.appendStr(" zeroinitializer")
+                            cg.pushInstr(cg.curBB(), sb.toString())
+                            storeReg = selReg
                         }
                         cg.emitStore(cg.curBB(), storeReg, alloca, varLLVM)
                     }
                 }
-                if needsDrop {
+                if needsDrop && !useStrDropOnly {
                     cg.emitStore(cg.curBB(), initFlag, dfName, "i1")
                 }
             }
             unsafe lv := arena_list.arenaAllocZeroed(cg.arena, sizeof(codegen_types.LocalVar)) as *codegen_types.LocalVar
             lv.name = arena_list.arenaDupStr(cg.arena, st.name)
-lv.llvmType = arena_list.arenaDupStr(cg.arena, varLLVM)
-lv.sibeType = varSibe
-lv.isMut = st.isMut
+            lv.llvmType = arena_list.arenaDupStr(cg.arena, varLLVM)
+            lv.sibeType = varSibe
+            lv.isMut = st.isMut
             lv.allocaName = alloca
             lv.dropFlag = dfName
+            lv.strDropOnly = useStrDropOnly
             fc.defineLocal(st.name, lv)
             return
         }
         if !ast.isNoExpr(st.expr) {
+            let initFlag: string = "true"
             let rawVal: *codegen_types.IRValue = generateExpressionWithTarget(cg, st.expr, varSibe)
             if rawVal.sibeType != null {
                 let rvt: *types.Type = rawVal.sibeType
                 if rvt.kind == types.KIND_FALLIBLE {
                     rawVal = emitExtractFallible(cg, rawVal, st.name)
+                    if bytes.strLen(cg.pendingErrOk) > 0 {
+                        initFlag = cg.pendingErrOk
+                    }
+                } else {
+                    emitRetainIfCopied(cg, st.expr, rawVal)
+                    markMovedIfLocal(cg, st.expr)
                 }
+            } else {
+                emitRetainIfCopied(cg, st.expr, rawVal)
+                markMovedIfLocal(cg, st.expr)
             }
             val := if varLLVM == "void" : rawVal ? codegen_ops.coerceValue(cg, rawVal, varSibe)
+            let ssaReg: string = val.reg
+            if isBorrowedStrLet && varLLVM != "void" {
+                ssaReg = emitStripStrCap(cg, varLLVM, val.reg)
+            } else if needsDrop && isStrVar && initFlag != "true" && initFlag != "false" && varLLVM != "void" {
+                selReg := cg.newTemp()
+                sb := arena_list.newArenaBuf(cg.arena, 128)
+                sb.appendStr(selReg)
+                sb.appendStr(" = select i1 ")
+                sb.appendStr(initFlag)
+                sb.appendStr(", ")
+                sb.appendStr(varLLVM)
+                sb.push(' ')
+                sb.appendStr(ssaReg)
+                sb.appendStr(", ")
+                sb.appendStr(varLLVM)
+                sb.appendStr(" zeroinitializer")
+                cg.pushInstr(cg.curBB(), sb.toString())
+                ssaReg = selReg
+            }
             unsafe lv := arena_list.arenaAllocZeroed(cg.arena, sizeof(codegen_types.LocalVar)) as *codegen_types.LocalVar
             lv.name = arena_list.arenaDupStr(cg.arena, st.name)
-lv.llvmType = arena_list.arenaDupStr(cg.arena, varLLVM)
-lv.sibeType = varSibe
-lv.isMut = false
-            lv.ssaName = arena_list.arenaDupStr(cg.arena, val.reg)
+            lv.llvmType = arena_list.arenaDupStr(cg.arena, varLLVM)
+            lv.sibeType = varSibe
+            lv.isMut = false
+            lv.ssaName = arena_list.arenaDupStr(cg.arena, ssaReg)
+            lv.ssaStrDrop = (needsDrop && isStrVar && !isBorrowedStrLet && varLLVM != "void")
             fc.defineLocal(st.name, lv)
             return
         }
@@ -7322,6 +7876,11 @@ lv.isMut = false
                 lvOpt := fc.lookupLocal(tn.text)
                 if lvOpt != null {
                     let lv: *codegen_types.LocalVar = lvOpt
+                    if lv.strDropOnly {
+                        emitDropVar(cg, lv)
+                        cg.emitStore(cg.curBB(), assignReg, ptrReg, targetLLVM)
+                        return
+                    }
                     if bytes.strLen(lv.dropFlag) > 0 {
                         emitDropVar(cg, lv)
                         cg.emitStore(cg.curBB(), assignReg, ptrReg, targetLLVM)
@@ -7898,15 +8457,21 @@ lv.isParam = true
 lv.allocaName = alloca
             lv.ssaName = arena_list.arenaDupStr(cg.arena, storeVal)
             if pr.isOwned && typeNeedsDrop(cg, pr.sibeType) {
-                df := cg.newTemp()
-                cg.emitAlloca(entryBB, df, "i1")
-                cg.emitStore(entryBB, "true", df, "i1")
-                lv.dropFlag = df
+                if isStringLike(pr.sibeType) {
+                    lv.strDropOnly = true
+                } else {
+                    df := cg.newTemp()
+                    cg.emitAlloca(entryBB, df, "i1")
+                    cg.emitStore(entryBB, "true", df, "i1")
+                    lv.dropFlag = df
+                }
             }
             fc.defineLocal(pr.name, lv)
             pIdx = pIdx + 1
         }
 
+        collectMutatedStmt(cg, fn.body, fc.mutatedLocals)
+        markTailReturnedIdents(cg, fn.body, fc.mutatedLocals)
         generateTailBlockStmt(cg, fn.body, retType != "void", retType, retSibe)
         if bytes.strLen(cg.curBB().terminator) == 0 {
             emitDropAllScopes(cg)
@@ -8001,10 +8566,14 @@ lv.isParam = true
 lv.allocaName = arena_list.arenaDupStr(cg.arena, alloca)
             lv.ssaName = arena_list.arenaDupStr(cg.arena, storeVal)
             if pr.isOwned && typeNeedsDrop(cg, pr.sibeType) {
-                df := cg.newTemp()
-                cg.emitAlloca(entryBB, df, "i1")
-                cg.emitStore(entryBB, "true", df, "i1")
-                lv.dropFlag = df
+                if isStringLike(pr.sibeType) {
+                    lv.strDropOnly = true
+                } else {
+                    df := cg.newTemp()
+                    cg.emitAlloca(entryBB, df, "i1")
+                    cg.emitStore(entryBB, "true", df, "i1")
+                    lv.dropFlag = df
+                }
             }
             fc.defineLocal(pr.name, lv)
             if pIdx == 0 {
@@ -8014,6 +8583,8 @@ lv.allocaName = arena_list.arenaDupStr(cg.arena, alloca)
             pIdx = pIdx + 1
         }
 
+        collectMutatedStmt(cg, method.body, fc.mutatedLocals)
+        markTailReturnedIdents(cg, method.body, fc.mutatedLocals)
         generateTailBlockStmt(cg, method.body, retType != "void", retType, retSibe)
         if bytes.strLen(cg.curBB().terminator) == 0 {
             emitDropAllScopes(cg)
@@ -8388,6 +8959,492 @@ out.appendStr(retLLVM)
         out.toString()
     }
 
+    func isStrTypeId(cg: *codegen_types.CodeGen, tyId: ast.TypeId) bool {
+        if ast.isNoType(tyId) { return false }
+        let tn: *ast.TypeNode = ast.getTypeFromArenas(cg.astArenas, tyId)
+        if tn.kind == ast.TY_NAMED {
+            return bytes.strLen(tn.pkg) == 0 && tn.name == "string"
+        }
+        if tn.kind == ast.TY_OPTIONAL && !ast.isNoType(tn.elem) {
+            let en: *ast.TypeNode = ast.getTypeFromArenas(cg.astArenas, tn.elem)
+            return en.kind == ast.TY_NAMED && bytes.strLen(en.pkg) == 0 && en.name == "string"
+        }
+        false
+    }
+
+    func resolveStructKeyFromTypeId(cg: *codegen_types.CodeGen, pkg: string, tyId: ast.TypeId) string {
+        if ast.isNoType(tyId) { return "" }
+        let cur: *ast.TypeNode = ast.getTypeFromArenas(cg.astArenas, tyId)
+        if cur.kind == ast.TY_POINTER && !ast.isNoType(cur.elem) {
+            cur = ast.getTypeFromArenas(cg.astArenas, cur.elem)
+        }
+        if cur.kind == ast.TY_NAMED && bytes.strLen(cur.name) > 0 {
+            p := if bytes.strLen(cur.pkg) > 0 : cur.pkg ? pkg
+            return cg.mangleName(p, cur.name).copy()
+        }
+        ""
+    }
+
+    func resolveExprStructKey(cg: *codegen_types.CodeGen, pkg: string, exprId: ast.ExprId, localTypes: *arena_map.ArenaStrMap, structKeyToPkg: *arena_map.ArenaStrMap) string {
+        if ast.isNoExpr(exprId) { return "" }
+        let e: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, exprId)
+        if e.kind == ast.EXPR_IDENT {
+            tp := localTypes.get(e.text)
+            if tp != null {
+                unsafe return __ptr_to_str(tp).copy()
+            }
+            return ""
+        }
+        if e.kind == ast.EXPR_CALL && !ast.isNoExpr(e.left) {
+            let cal: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, e.left)
+            if cal.kind == ast.EXPR_IDENT {
+                fnOpt := cg.funcDecls.get(cg.mangleName(pkg, cal.text))
+                if fnOpt != null {
+                    let fn: *ast.FuncDecl = fnOpt
+                    return resolveStructKeyFromTypeId(cg, pkg, fn.retTy)
+                }
+                return ""
+            }
+            if cal.kind == ast.EXPR_FIELD && !ast.isNoExpr(cal.left) {
+                let obj: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, cal.left)
+                if obj.kind == ast.EXPR_IDENT {
+                    fnOpt := cg.funcDecls.get(cg.mangleName(obj.text, cal.text))
+                    if fnOpt != null {
+                        let fn: *ast.FuncDecl = fnOpt
+                        return resolveStructKeyFromTypeId(cg, obj.text, fn.retTy)
+                    }
+                    rkPtr := localTypes.get(obj.text)
+                    if rkPtr != null {
+                        unsafe rk := __ptr_to_str(rkPtr)
+                        mk := arena_list.arenaConcat(cg.arena, arena_list.arenaConcat(cg.arena, rk, "_"), cal.text)
+                        mOpt := cg.funcDecls.get(mk)
+                        if mOpt != null {
+                            let m: *ast.FuncDecl = mOpt
+                            spPtr := structKeyToPkg.get(rk)
+                            let mPkg: string = pkg
+                            if spPtr != null {
+                                unsafe mPkg = __ptr_to_str(spPtr)
+                            }
+                            return resolveStructKeyFromTypeId(cg, mPkg, m.retTy)
+                        }
+                    }
+                }
+            }
+        }
+        ""
+    }
+
+    func zcExprIsZeroCap(cg: *codegen_types.CodeGen, pkg: string, exprId: ast.ExprId, goodLocals: *arena_map.ArenaStrMap, badLocals: *arena_map.ArenaStrMap, localTypes: *arena_map.ArenaStrMap, structKeyToPkg: *arena_map.ArenaStrMap) bool {
+        if ast.isNoExpr(exprId) { return false }
+        let e: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, exprId)
+        if e.kind == ast.EXPR_STRING || e.kind == ast.EXPR_NULL { return true }
+        if e.kind == ast.EXPR_IDENT {
+            return goodLocals.has(e.text) && !badLocals.has(e.text)
+        }
+        if e.kind == ast.EXPR_IF {
+            return zcExprIsZeroCap(cg, pkg, e.left, goodLocals, badLocals, localTypes, structKeyToPkg) &&
+                   zcExprIsZeroCap(cg, pkg, e.right, goodLocals, badLocals, localTypes, structKeyToPkg)
+        }
+        if e.kind == ast.EXPR_MATCH {
+            if e.items == null { return false }
+            unsafe arms := e.items as *arena_list.ArenaList
+            if arms.len() == 0 { return false }
+            let i: usize = 0
+            while i < arms.len() {
+                unsafe arm := arms.get(i) as *ast.MatchArmNode
+                if arm.fieldBinds != null && arm.fieldBinds.len() > 0 { return false }
+                if arm.binds != null {
+                    let bi: usize = 0
+                    while bi < arm.binds.len() {
+                        unsafe bn := __ptr_to_str(arm.binds.get(bi))
+                        unsafe badLocals.set(bn, __str_to_ptr("1"))
+                        bi = bi + 1
+                    }
+                }
+                if !zcCheckStmt(cg, pkg, arm.body, goodLocals, badLocals, localTypes, structKeyToPkg, true) {
+                    return false
+                }
+                i = i + 1
+            }
+            return true
+        }
+        if e.kind == ast.EXPR_CALL && !ast.isNoExpr(e.left) {
+            let cal: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, e.left)
+            if cal.kind == ast.EXPR_IDENT {
+                if cal.text == "__ptr_to_str" || cal.text == "__ptr_len_to_str" { return true }
+                return cg.zeroCapStrFuncs.has(cg.mangleName(pkg, cal.text))
+            }
+            if cal.kind == ast.EXPR_FIELD && !ast.isNoExpr(cal.left) {
+                let obj: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, cal.left)
+                if obj.kind == ast.EXPR_IDENT {
+                    if cg.zeroCapStrFuncs.has(cg.mangleName(obj.text, cal.text)) { return true }
+                    rkPtr := localTypes.get(obj.text)
+                    if rkPtr != null {
+                        unsafe rk := __ptr_to_str(rkPtr)
+                        mk := arena_list.arenaConcat(cg.arena, arena_list.arenaConcat(cg.arena, rk, "_"), cal.text)
+                        if cg.zeroCapStrFuncs.has(mk) { return true }
+                    }
+                }
+            }
+            return false
+        }
+        false
+    }
+
+    func zcCheckExprNestedReturns(cg: *codegen_types.CodeGen, pkg: string, exprId: ast.ExprId, goodLocals: *arena_map.ArenaStrMap, badLocals: *arena_map.ArenaStrMap, localTypes: *arena_map.ArenaStrMap, structKeyToPkg: *arena_map.ArenaStrMap) bool {
+        if ast.isNoExpr(exprId) { return true }
+        let e: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, exprId)
+        if e.kind == ast.EXPR_FUNC { return true }
+        if e.kind == ast.EXPR_PREFIX {
+            return zcCheckExprNestedReturns(cg, pkg, e.right, goodLocals, badLocals, localTypes, structKeyToPkg)
+        }
+        if e.kind == ast.EXPR_INFIX || e.kind == ast.EXPR_RANGE || e.kind == ast.EXPR_INDEX {
+            return zcCheckExprNestedReturns(cg, pkg, e.left, goodLocals, badLocals, localTypes, structKeyToPkg) &&
+                   zcCheckExprNestedReturns(cg, pkg, e.right, goodLocals, badLocals, localTypes, structKeyToPkg)
+        }
+        if e.kind == ast.EXPR_FIELD || e.kind == ast.EXPR_CAST {
+            return zcCheckExprNestedReturns(cg, pkg, e.left, goodLocals, badLocals, localTypes, structKeyToPkg)
+        }
+        if e.kind == ast.EXPR_CALL {
+            if !zcCheckExprNestedReturns(cg, pkg, e.left, goodLocals, badLocals, localTypes, structKeyToPkg) {
+                return false
+            }
+            if e.exprItems != null {
+                unsafe args := e.exprItems as *ast.ExprIdList
+                let i: usize = 0
+                while i < ast.exprIdListLen(args) {
+                    if !zcCheckExprNestedReturns(cg, pkg, ast.getExprId(args, i), goodLocals, badLocals, localTypes, structKeyToPkg) {
+                        return false
+                    }
+                    i = i + 1
+                }
+            }
+            return true
+        }
+        if e.kind == ast.EXPR_ARRAY || e.kind == ast.EXPR_PANIC {
+            if e.exprItems != null {
+                unsafe items := e.exprItems as *ast.ExprIdList
+                let i: usize = 0
+                while i < ast.exprIdListLen(items) {
+                    if !zcCheckExprNestedReturns(cg, pkg, ast.getExprId(items, i), goodLocals, badLocals, localTypes, structKeyToPkg) {
+                        return false
+                    }
+                    i = i + 1
+                }
+            }
+            return true
+        }
+        if e.kind == ast.EXPR_STRUCT_LIT {
+            if e.items != null {
+                unsafe fields := e.items as *arena_list.ArenaList
+                let i: usize = 0
+                while i < fields.len() {
+                    unsafe fi := fields.get(i) as *ast.FieldInit
+                    if !zcCheckExprNestedReturns(cg, pkg, fi.val, goodLocals, badLocals, localTypes, structKeyToPkg) {
+                        return false
+                    }
+                    i = i + 1
+                }
+            }
+            return true
+        }
+        if e.kind == ast.EXPR_IF {
+            return zcCheckExprNestedReturns(cg, pkg, e.cond, goodLocals, badLocals, localTypes, structKeyToPkg) &&
+                   zcCheckExprNestedReturns(cg, pkg, e.left, goodLocals, badLocals, localTypes, structKeyToPkg) &&
+                   zcCheckExprNestedReturns(cg, pkg, e.right, goodLocals, badLocals, localTypes, structKeyToPkg)
+        }
+        if e.kind == ast.EXPR_MATCH {
+            if !zcCheckExprNestedReturns(cg, pkg, e.cond, goodLocals, badLocals, localTypes, structKeyToPkg) {
+                return false
+            }
+            if e.items != null {
+                unsafe arms := e.items as *arena_list.ArenaList
+                let i: usize = 0
+                while i < arms.len() {
+                    unsafe arm := arms.get(i) as *ast.MatchArmNode
+                    if arm.fieldBinds != null && arm.fieldBinds.len() > 0 { return false }
+                    if arm.binds != null {
+                        let bi: usize = 0
+                        while bi < arm.binds.len() {
+                            unsafe bn := __ptr_to_str(arm.binds.get(bi))
+                            unsafe badLocals.set(bn, __str_to_ptr("1"))
+                            bi = bi + 1
+                        }
+                    }
+                    if !zcCheckExprNestedReturns(cg, pkg, arm.patLit, goodLocals, badLocals, localTypes, structKeyToPkg) {
+                        return false
+                    }
+                    if !zcCheckStmt(cg, pkg, arm.body, goodLocals, badLocals, localTypes, structKeyToPkg, false) {
+                        return false
+                    }
+                    i = i + 1
+                }
+            }
+            return true
+        }
+        true
+    }
+
+    func zcCheckStmt(cg: *codegen_types.CodeGen, pkg: string, stId: ast.StmtId, goodLocals: *arena_map.ArenaStrMap, badLocals: *arena_map.ArenaStrMap, localTypes: *arena_map.ArenaStrMap, structKeyToPkg: *arena_map.ArenaStrMap, isTail: bool) bool {
+        if ast.isNoStmt(stId) { return !isTail }
+        let st: *ast.StmtNode = ast.getStmtFromArenas(cg.astArenas, stId)
+        if st.kind == ast.STMT_BLOCK {
+            if st.stmts == null { return !isTail }
+            unsafe sl := st.stmts as *ast.StmtIdList
+            n := ast.stmtIdListLen(sl)
+            if n == 0 { return !isTail }
+            let i: usize = 0
+            while i < n {
+                tail := isTail && (i + 1 == n)
+                if !zcCheckStmt(cg, pkg, ast.getStmtId(sl, i), goodLocals, badLocals, localTypes, structKeyToPkg, tail) {
+                    return false
+                }
+                i = i + 1
+            }
+            return true
+        }
+        if st.kind == ast.STMT_LET {
+            if isTail { return false }
+            if !zcCheckExprNestedReturns(cg, pkg, st.expr, goodLocals, badLocals, localTypes, structKeyToPkg) {
+                return false
+            }
+            if st.name != "_" {
+                if goodLocals.has(st.name) || badLocals.has(st.name) {
+                    unsafe badLocals.set(st.name, __str_to_ptr("1"))
+                } else if ast.isNoExpr(st.expr) || zcExprIsZeroCap(cg, pkg, st.expr, goodLocals, badLocals, localTypes, structKeyToPkg) {
+                    unsafe goodLocals.set(st.name, __str_to_ptr("1"))
+                } else {
+                    unsafe badLocals.set(st.name, __str_to_ptr("1"))
+                }
+                let rk: string = ""
+                if !ast.isNoType(st.ty) {
+                    rk = resolveStructKeyFromTypeId(cg, pkg, st.ty)
+                } else {
+                    rk = resolveExprStructKey(cg, pkg, st.expr, localTypes, structKeyToPkg).copy()
+                }
+                if bytes.strLen(rk) > 0 {
+                    rkArena := arena_list.arenaDupStr(cg.arena, rk)
+                    unsafe localTypes.set(st.name, __str_to_ptr(rkArena))
+                }
+            }
+            return true
+        }
+        if st.kind == ast.STMT_RETURN {
+            if !zcCheckExprNestedReturns(cg, pkg, st.expr, goodLocals, badLocals, localTypes, structKeyToPkg) {
+                return false
+            }
+            return zcExprIsZeroCap(cg, pkg, st.expr, goodLocals, badLocals, localTypes, structKeyToPkg)
+        }
+        if st.kind == ast.STMT_EXPR {
+            if !zcCheckExprNestedReturns(cg, pkg, st.expr, goodLocals, badLocals, localTypes, structKeyToPkg) {
+                return false
+            }
+            if !isTail { return true }
+            if !ast.isNoExpr(st.expr) {
+                let ex: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, st.expr)
+                if ex.kind == ast.EXPR_PANIC { return true }
+            }
+            return zcExprIsZeroCap(cg, pkg, st.expr, goodLocals, badLocals, localTypes, structKeyToPkg)
+        }
+        if st.kind == ast.STMT_IF {
+            if !zcCheckExprNestedReturns(cg, pkg, st.cond, goodLocals, badLocals, localTypes, structKeyToPkg) {
+                return false
+            }
+            if isTail {
+                if ast.isNoStmt(st.elseBody) { return false }
+                return zcCheckStmt(cg, pkg, st.body, goodLocals, badLocals, localTypes, structKeyToPkg, true) &&
+                       zcCheckStmt(cg, pkg, st.elseBody, goodLocals, badLocals, localTypes, structKeyToPkg, true)
+            }
+            return zcCheckStmt(cg, pkg, st.body, goodLocals, badLocals, localTypes, structKeyToPkg, false) &&
+                   zcCheckStmt(cg, pkg, st.elseBody, goodLocals, badLocals, localTypes, structKeyToPkg, false)
+        }
+        if st.kind == ast.STMT_WHILE {
+            if isTail { return false }
+            return zcCheckExprNestedReturns(cg, pkg, st.cond, goodLocals, badLocals, localTypes, structKeyToPkg) &&
+                   zcCheckStmt(cg, pkg, st.body, goodLocals, badLocals, localTypes, structKeyToPkg, false)
+        }
+        if st.kind == ast.STMT_FOR {
+            if isTail { return false }
+            unsafe badLocals.set(st.name, __str_to_ptr("1"))
+            return zcCheckExprNestedReturns(cg, pkg, st.expr, goodLocals, badLocals, localTypes, structKeyToPkg) &&
+                   zcCheckStmt(cg, pkg, st.body, goodLocals, badLocals, localTypes, structKeyToPkg, false)
+        }
+        if st.kind == ast.STMT_ASSIGN {
+            if isTail { return false }
+            return zcCheckExprNestedReturns(cg, pkg, st.target, goodLocals, badLocals, localTypes, structKeyToPkg) &&
+                   zcCheckExprNestedReturns(cg, pkg, st.expr, goodLocals, badLocals, localTypes, structKeyToPkg)
+        }
+        !isTail
+    }
+
+    func computeZeroCapStrFuncs(cg: *codegen_types.CodeGen, programs: *arena_list.ArenaList) {
+        unsafe if cg.zeroCapProgsPtr == (programs as *u8) && cg.zeroCapProgCount == programs.len() {
+            return
+        }
+        cg.zeroCapStrFuncs = arena_map.newArenaStrMap(cg.arena, 64)
+        unsafe cg.zeroCapProgsPtr = programs as *u8
+        cg.zeroCapProgCount = programs.len()
+
+        let tmpArena: mem.Arena = mem.createArena(65536)
+        let ta: *mem.Arena = &tmpArena
+        structKeyToPkg := arena_map.newArenaStrMap(ta, 64)
+        let spIdx: usize = 0
+        while spIdx < programs.len() {
+            unsafe prog := programs.get(spIdx) as *ast.Program
+            p := if bytes.strLen(prog.packageName) == 0 : cg.packageName ? prog.packageName
+            let si: usize = 0
+            while si < prog.structs.len() {
+                s := prog.structs.get(si)
+                unsafe structKeyToPkg.set(cg.mangleName(p, s.name), __str_to_ptr(arena_list.arenaDupStr(ta, p)))
+                si = si + 1
+            }
+            spIdx = spIdx + 1
+        }
+
+        let pass: i32 = 0
+        while pass < 5 {
+            let changed: bool = false
+            let pi: usize = 0
+            while pi < programs.len() {
+                unsafe prog := programs.get(pi) as *ast.Program
+                p := if bytes.strLen(prog.packageName) == 0 : cg.packageName ? prog.packageName
+                let fi: usize = 0
+                while fi < prog.funcs.len() {
+                    fn := prog.funcs.get(fi)
+                    if fn.isExtern || ast.isNoStmt(fn.body) || !isStrTypeId(cg, fn.retTy) {
+                        fi = fi + 1
+                        continue
+                    }
+                    key := cg.mangleName(p, fn.name)
+                    if cg.zeroCapStrFuncs.has(key) {
+                        fi = fi + 1
+                        continue
+                    }
+                    goodLocals := arena_map.newArenaStrMap(ta, 16)
+                    badLocals := arena_map.newArenaStrMap(ta, 16)
+                    localTypes := arena_map.newArenaStrMap(ta, 16)
+                    collectMutatedStmt(cg, fn.body, badLocals)
+                    let pri: usize = 0
+                    while pri < fn.params.len() {
+                        pd := fn.params.get(pri)
+                        if !pd.isOwned && isStrTypeId(cg, pd.ty) && !badLocals.has(pd.name) {
+                            unsafe goodLocals.set(pd.name, __str_to_ptr("1"))
+                        } else {
+                            unsafe badLocals.set(pd.name, __str_to_ptr("1"))
+                        }
+                        rk := resolveStructKeyFromTypeId(cg, p, pd.ty)
+                        if bytes.strLen(rk) > 0 {
+                            rkArena := arena_list.arenaDupStr(ta, rk)
+                            unsafe localTypes.set(pd.name, __str_to_ptr(rkArena))
+                        }
+                        pri = pri + 1
+                    }
+                    if zcCheckStmt(cg, p, fn.body, goodLocals, badLocals, localTypes, structKeyToPkg, true) {
+                        unsafe cg.zeroCapStrFuncs.set(arena_list.arenaDupStr(cg.arena, key), __str_to_ptr("1"))
+                        changed = true
+                    }
+                    fi = fi + 1
+                }
+                let ii: usize = 0
+                while ii < prog.impls.len() {
+                    ib := prog.impls.get(ii)
+                    let mi: usize = 0
+                    while mi < ib.methods.len() {
+                        m := ib.methods.get(mi)
+                        if m.isExtern || ast.isNoStmt(m.body) || !isStrTypeId(cg, m.retTy) {
+                            mi = mi + 1
+                            continue
+                        }
+                        mfn := arena_list.arenaConcat(cg.arena, arena_list.arenaConcat(cg.arena, ib.typeName, "_"), m.name)
+                        key := cg.mangleName(p, mfn)
+                        if cg.zeroCapStrFuncs.has(key) {
+                            mi = mi + 1
+                            continue
+                        }
+                        goodLocals := arena_map.newArenaStrMap(ta, 16)
+                        badLocals := arena_map.newArenaStrMap(ta, 16)
+                        localTypes := arena_map.newArenaStrMap(ta, 16)
+                        unsafe localTypes.set("self", __str_to_ptr(arena_list.arenaDupStr(ta, cg.mangleName(p, ib.typeName))))
+                        collectMutatedStmt(cg, m.body, badLocals)
+                        let pri: usize = 0
+                        while pri < m.params.len() {
+                            pd := m.params.get(pri)
+                            if !pd.isOwned && isStrTypeId(cg, pd.ty) && !badLocals.has(pd.name) {
+                                unsafe goodLocals.set(pd.name, __str_to_ptr("1"))
+                            } else {
+                                unsafe badLocals.set(pd.name, __str_to_ptr("1"))
+                            }
+                            rk := resolveStructKeyFromTypeId(cg, p, pd.ty)
+                            if bytes.strLen(rk) > 0 {
+                                rkArena := arena_list.arenaDupStr(ta, rk)
+                                unsafe localTypes.set(pd.name, __str_to_ptr(rkArena))
+                            }
+                            pri = pri + 1
+                        }
+                        if zcCheckStmt(cg, p, m.body, goodLocals, badLocals, localTypes, structKeyToPkg, true) {
+                            unsafe cg.zeroCapStrFuncs.set(arena_list.arenaDupStr(cg.arena, key), __str_to_ptr("1"))
+                            changed = true
+                        }
+                        mi = mi + 1
+                    }
+                    ii = ii + 1
+                }
+                pi = pi + 1
+            }
+            if !changed { break }
+            pass = pass + 1
+        }
+        unsafe ta.destroy()
+    }
+
+    func isZeroCapStrExpr(cg: *codegen_types.CodeGen, exprId: ast.ExprId) bool {
+        if ast.isNoExpr(exprId) { return true }
+        let e: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, exprId)
+        if e.kind == ast.EXPR_STRING || e.kind == ast.EXPR_NULL { return true }
+        if e.kind == ast.EXPR_IDENT {
+            if cg.currentFunc != null {
+                let fc: *codegen_types.FunctionContext = cg.currentFunc
+                lvOpt := fc.lookupLocal(e.text)
+                if lvOpt != null {
+                    let lv: *codegen_types.LocalVar = lvOpt
+                    if isStringLike(lv.sibeType) && !lv.ssaStrDrop && !lv.strDropOnly && bytes.strLen(lv.dropFlag) == 0 {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+        if e.kind == ast.EXPR_IF {
+            return isZeroCapStrExpr(cg, e.left) && isZeroCapStrExpr(cg, e.right)
+        }
+        if e.kind == ast.EXPR_CALL && !ast.isNoExpr(e.left) {
+            let cal: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, e.left)
+            if cal.kind == ast.EXPR_IDENT {
+                if cal.text == "__ptr_to_str" || cal.text == "__ptr_len_to_str" { return true }
+                return cg.zeroCapStrFuncs.has(cg.mangleName(cg.packageName, cal.text))
+            }
+            if cal.kind == ast.EXPR_FIELD && !ast.isNoExpr(cal.left) {
+                let obj: *ast.ExprNode = ast.getExprFromArenas(cg.astArenas, cal.left)
+                if obj.kind == ast.EXPR_IDENT {
+                    if cg.zeroCapStrFuncs.has(cg.mangleName(obj.text, cal.text)) { return true }
+                }
+                let rt: *types.Type = codegen_ops.inferSibeType(cg, cal.left)
+                if rt.kind == types.KIND_POINTER && rt.elem != null {
+                    let el: *types.Type = rt.elem
+                    rt = el
+                }
+                if rt.kind == types.KIND_STRUCT {
+                    rPkg := if bytes.strLen(rt.pkg) > 0 : rt.pkg ? cg.packageName
+                    mNm := arena_list.arenaConcat(cg.arena, arena_list.arenaConcat(cg.arena, rt.name, "_"), cal.text)
+                    mk := cg.mangleName(rPkg, mNm)
+                    return cg.zeroCapStrFuncs.has(mk)
+                }
+            }
+            return false
+        }
+        false
+    }
+
     func generatePackageIR(cg: *codegen_types.CodeGen, programs: *arena_list.ArenaList, targetProg: *ast.Program, directImports: *arena_map.ArenaStrMap, isEntry: bool) string {
         let pkg: string = targetProg.packageName
         if bytes.strLen(pkg) == 0 { pkg = cg.packageName }
@@ -8444,6 +9501,7 @@ out.appendStr(retLLVM)
         }
 
         cg.emitAllStructDefs(programs)
+        computeZeroCapStrFuncs(cg, programs)
 
         let iki: usize = 0
         while iki < directImports.keys.len() {
@@ -8726,6 +9784,7 @@ out.appendStr(cg.tgt.triple)
         }
 
         cg.emitOrderedStructDefs(entryProgram)
+        computeZeroCapStrFuncs(cg, programs)
 
         prevPkg := cg.packageName
         pi = 0
