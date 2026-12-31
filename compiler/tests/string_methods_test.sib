@@ -1,0 +1,391 @@
+import {
+    std/bytes
+    std/io
+    std/list
+    std/mem
+    std/os
+    frontend/parser
+    sema/sema
+    driver/driver
+}
+
+func assertStrErr(src: string, code: string, name: string) {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    prog := parser.parseProgram(a, src, name)
+    assertEq(prog.errors.len(), usize(0))
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assert(an.errors.len() >= 1, name)
+    if an.errors.len() >= 1 {
+        unsafe msg := __ptr_to_str(an.errors.get(0))
+        assert(bytes.strContains(msg, code), name)
+    }
+    unsafe a.destroy()
+}
+
+@test
+func test_string_queries_and_embedded_nul() {
+    assert("".isEmpty(), "empty isEmpty")
+    assert(!"a".isEmpty(), "non-empty isEmpty")
+    assert("a\0b".contains("\0"), "contains embedded nul")
+    assert("abc".contains(""), "contains empty")
+    assert("abc".contains("bc"), "contains suffix")
+    assert(!"abc".contains("ac"), "does not contain ac")
+    assert("hello".startsWith("he"), "startsWith he")
+    assert("hello".startsWith(""), "startsWith empty")
+    assert(!"hello".startsWith("hello!"), "startsWith too long")
+    assert("hello".endsWith("lo"), "endsWith lo")
+    assert("hello".endsWith(""), "endsWith empty")
+    assert(!"hello".endsWith("xhello"), "endsWith too long")
+    assert("a\0b".startsWith("a\0"), "startsWith embedded nul")
+    assert("a\0b".endsWith("\0b"), "endsWith embedded nul")
+
+    i0 := "abc".indexOf("")
+    assert(i0 != null, "indexOf empty non-null")
+    if i0 != null { assertEq(i0, usize(0)) }
+
+    i1 := "ababa".indexOf("ba")
+    assert(i1 != null, "indexOf ba non-null")
+    if i1 != null { assertEq(i1, usize(1)) }
+
+    assert("abc".indexOf("z") == null, "indexOf missing")
+
+    inul := "x\0y\0z".indexOf("\0y")
+    assert(inul != null, "indexOf nul non-null")
+    if inul != null { assertEq(inul, usize(1)) }
+
+    l0 := "abc".lastIndexOf("")
+    assert(l0 != null, "lastIndexOf empty non-null")
+    if l0 != null { assertEq(l0, usize(3)) }
+
+    l1 := "ababa".lastIndexOf("ba")
+    assert(l1 != null, "lastIndexOf ba non-null")
+    if l1 != null { assertEq(l1, usize(3)) }
+
+    assert("abc".lastIndexOf("z") == null, "lastIndexOf missing")
+
+    lnul := "x\0y\0y".lastIndexOf("\0y")
+    assert(lnul != null, "lastIndexOf nul non-null")
+    if lnul != null { assertEq(lnul, usize(3)) }
+}
+
+@test
+func test_string_borrowed_views_and_utf8_slice() {
+    s := " \t\r\nhello world\n\r\t ".copy()
+    assertEq(s.trim(), "hello world")
+    assertEq(s.trimStart(), "hello world\n\r\t ")
+    assertEq(s.trimEnd(), " \t\r\nhello world")
+
+    ws := "   \t\r\n  ".copy()
+    let wsOpt: ?string = ws.trim()
+    assert(wsOpt != null, "trimmed all-whitespace must never be null")
+    if wsOpt != null { assertEq(wsOpt, "") }
+
+    nul := "  a\0b  ".copy()
+    assertEq(nul.trim(), "a\0b")
+    assertEq(nul.trim().len(), usize(3))
+
+    // Valid UTF-8 slices ("olá" = 4 bytes: 'o','l',0xC3,0xA1; "😀" = 4 bytes)
+    ola := "olá".copy()
+    assertEq(ola.len(), usize(4))
+    sl1 := ola.slice(0, 2)
+    assert(sl1 != null, "slice(0, 2) valid")
+    if sl1 != null { assertEq(sl1, "ol") }
+
+    sl2 := ola.slice(2, 4)
+    assert(sl2 != null, "slice(2, 4) valid")
+    if sl2 != null { assertEq(sl2, "á") }
+
+    slEmpty := ola.slice(0, 0)
+    assert(slEmpty != null, "slice(0, 0) must be non-null")
+    if slEmpty != null { assertEq(slEmpty, "") }
+
+    slEnd := ola.slice(4, 4)
+    assert(slEnd != null, "slice(len, len) must be non-null")
+    if slEnd != null { assertEq(slEnd, "") }
+
+    emptyS := "".copy()
+    e0 := emptyS.slice(0, 0)
+    assert(e0 != null, "empty.slice(0, 0) must be non-null")
+    if e0 != null { assertEq(e0, "") }
+
+    // Invalid ranges and mid-codepoint cuts
+    assert(ola.slice(3, 2) == null, "start > end must be null")
+    assert(ola.slice(0, 5) == null, "end > len must be null")
+    assert(ola.slice(-1, 2) == null, "negative start must be null")
+    assert(ola.slice(0, 3) == null, "cutting 2-byte UTF-8 end must be null")
+    assert(ola.slice(3, 4) == null, "cutting 2-byte UTF-8 start must be null")
+
+    emoji := "a😀b".copy()
+    assertEq(emoji.len(), usize(6))
+    assert(emoji.slice(0, 2) == null, "cutting 4-byte UTF-8 end at 2")
+    assert(emoji.slice(0, 3) == null, "cutting 4-byte UTF-8 end at 3")
+    assert(emoji.slice(2, 6) == null, "cutting 4-byte UTF-8 start at 2")
+    em := emoji.slice(1, 5)
+    assert(em != null, "slice emoji valid")
+    if em != null { assertEq(em, "😀") }
+
+    // Embedded NUL slice
+    ns := "a\0b\0c".copy()
+    nsl := ns.slice(0, 3)
+    assert(nsl != null, "nul slice valid")
+    if nsl != null { assertEq(nsl, "a\0b") }
+}
+
+@test
+func test_string_owned_split_lines_replace_case_repeat() {
+    // split normal, consecutive, leading/trailing, empty
+    parts := "a,,b,".split(",")
+    assertEq(parts.len(), usize(4))
+    assertEq(parts.get(0), "a")
+    assertEq(parts.get(1), "")
+    assertEq(parts.get(2), "b")
+    assertEq(parts.get(3), "")
+
+    assertEq("a,b,c".split(",").len(), usize(3))
+
+    emptySplit := "".split(",")
+    assertEq(emptySplit.len(), usize(1))
+    assertEq(emptySplit.get(0), "")
+
+    // split empty sep (UTF-8 codepoints)
+    chars := "olá😀".split("")
+    assertEq(chars.len(), usize(4))
+    assertEq(chars.get(0), "o")
+    assertEq(chars.get(1), "l")
+    assertEq(chars.get(2), "á")
+    assertEq(chars.get(3), "😀")
+    assertEq("".split("").len(), usize(0))
+
+    // split with embedded NUL
+    nulParts := "a\0b|c\0d".split("|")
+    assertEq(nulParts.len(), usize(2))
+    assertEq(nulParts.get(0), "a\0b")
+    assertEq(nulParts.get(1), "c\0d")
+
+    // lines
+    assertEq("".lines().len(), usize(0))
+    lNl := "\n".lines()
+    assertEq(lNl.len(), usize(1))
+    assertEq(lNl.get(0), "")
+
+    ls := "a\r\nb\n\nc\n".lines()
+    assertEq(ls.len(), usize(4))
+    assertEq(ls.get(0), "a")
+    assertEq(ls.get(1), "b")
+    assertEq(ls.get(2), "")
+    assertEq(ls.get(3), "c")
+
+    lnul := "x\0y\r\nz".lines()
+    assertEq(lnul.len(), usize(2))
+    assertEq(lnul.get(0), "x\0y")
+    assertEq(lnul.get(1), "z")
+
+    // replace
+    assertEq("hello world".replace("world", "Sibe"), "hello Sibe")
+    assertEq("hello world".replace("world", ""), "hello ")
+    assertEq("aaa".replace("aa", "b"), "ba")
+    assertEq("abc".replace("z", "q"), "abc")
+    assertEq("abc".replace("", "x"), "abc")
+    assertEq("a\0b\0c".replace("\0", "-"), "a-b-c")
+
+    // toLower / toUpper (ASCII-only)
+    assertEq("Olá 123 ABC!".toLower(), "olá 123 abc!")
+    assertEq("olá 123 abc!".toUpper(), "OLá 123 ABC!")
+    assertEq("A\0b".toLower(), "a\0b")
+    assertEq("a\0B".toUpper(), "A\0B")
+
+    // repeat
+    assertEq("ab".repeat(3), "ababab")
+    assertEq("ab".repeat(1), "ab")
+    assertEq("ab".repeat(0), "")
+    assertEq("".repeat(5), "")
+    assertEq("a\0".repeat(2), "a\0a\0")
+}
+
+@test
+func test_string_parsing_methods() {
+    // toI64
+    p0 := "0".toI64()
+    assert(p0 != null, "0.toI64")
+    if p0 != null { assertEq(p0, i64(0)) }
+    pp := "+42".toI64()
+    assert(pp != null, "+42.toI64")
+    if pp != null { assertEq(pp, i64(42)) }
+    pn := "-42".toI64()
+    assert(pn != null, "-42.toI64")
+    if pn != null { assertEq(pn, i64(-42)) }
+    pmax := "9223372036854775807".toI64()
+    assert(pmax != null, "i64 MAX")
+    if pmax != null { assertEq(pmax, i64(9223372036854775807)) }
+    pmin := "-9223372036854775808".toI64()
+    assert(pmin != null, "i64 MIN")
+    if pmin != null { assertEq(pmin, i64(-9223372036854775807) - i64(1)) }
+    assert("9223372036854775808".toI64() == null, "i64 pos overflow")
+    assert("-9223372036854775809".toI64() == null, "i64 neg overflow")
+    assert("".toI64() == null, "i64 empty")
+    assert("-".toI64() == null, "i64 dash")
+    assert(" 1".toI64() == null, "i64 leading space")
+    assert("1 ".toI64() == null, "i64 trailing space")
+    assert("12a".toI64() == null, "i64 alpha")
+    assert("1\02".toI64() == null, "i64 embedded nul")
+
+    // toU64
+    u0 := "0".toU64()
+    assert(u0 != null, "0.toU64")
+    if u0 != null { assertEq(u0, u64(0)) }
+    up := "+42".toU64()
+    assert(up != null, "+42.toU64")
+    if up != null { assertEq(up, u64(42)) }
+    umax := "18446744073709551615".toU64()
+    assert(umax != null, "u64 MAX")
+    if umax != null { assertEq(umax, u64(0) - u64(1)) }
+    assert("18446744073709551616".toU64() == null, "u64 overflow")
+    assert("-1".toU64() == null, "u64 negative")
+    assert("".toU64() == null, "u64 empty")
+    assert("1\02".toU64() == null, "u64 embedded nul")
+
+    // toF64
+    f0 := "0".toF64()
+    assert(f0 != null, "0.toF64")
+    if f0 != null { assertEq(f0, 0.0) }
+    fnz := "-0.0".toF64()
+    assert(fnz != null, "-0.0.toF64")
+    if fnz != null { assert(1.0 / fnz < 0.0, "-0.0 preserves sign") }
+    f1 := "3.14".toF64()
+    assert(f1 != null, "3.14.toF64")
+    if f1 != null { assert((f1 - 3.14).abs() < 0.000001, "3.14 approx") }
+    fe := "-2.5e3".toF64()
+    assert(fe != null, "-2.5e3.toF64")
+    if fe != null { assert((fe - (-2500.0)).abs() < 0.001, "-2500 approx") }
+    fe2 := "1.5E-2".toF64()
+    assert(fe2 != null, "1.5E-2.toF64")
+    if fe2 != null { assert((fe2 - 0.015).abs() < 0.000001, "0.015 approx") }
+    flead := ".5".toF64()
+    assert(flead != null, ".5.toF64")
+    if flead != null { assert((flead - 0.5).abs() < 0.000001, "0.5 approx") }
+    ftrail := "5.".toF64()
+    assert(ftrail != null, "5..toF64")
+    if ftrail != null { assert((ftrail - 5.0).abs() < 0.000001, "5.0 approx") }
+    assert("".toF64() == null, "f64 empty")
+    assert(".".toF64() == null, "f64 dot")
+    assert("1e".toF64() == null, "f64 incomplete exp")
+    assert(" 1.0".toF64() == null, "f64 leading space")
+    assert("1.0x".toF64() == null, "f64 trailing junk")
+    assert("1.0\0".toF64() == null, "f64 embedded nul")
+
+    // toBool (strict)
+    bt := "true".toBool()
+    assert(bt != null, "true.toBool")
+    if bt != null { assert(bt, "true value") }
+    bf := "false".toBool()
+    assert(bf != null, "false.toBool")
+    if bf != null { assert(!bf, "false value") }
+    assert("TRUE".toBool() == null, "TRUE rejected")
+    assert("1".toBool() == null, "1 rejected")
+    assert(" true ".toBool() == null, "padded true rejected")
+    assert("".toBool() == null, "empty rejected")
+}
+
+func makeOwnedFromMethods(s: string) string {
+    s.toLower().replace("a", "b")
+}
+
+@test
+func test_string_ownership_and_borrow_rules() {
+    // Owned returns move directly into List<string> without .copy()
+    let items: List<string> = []
+    base := "Hello".copy()
+    items.push(base.toLower())
+    items.push(base.toUpper())
+    items.push(base.replace("l", "L"))
+    items.push(base.repeat(2))
+    assertEq(items.len(), usize(4))
+    assertEq(items.get(0), "hello")
+    assertEq(items.get(1), "HELLO")
+    assertEq(items.get(2), "HeLLo")
+    assertEq(items.get(3), "HelloHello")
+
+    // Owned return assigned to outer variable from helper
+    res := makeOwnedFromMethods("ABC")
+    assertEq(res, "bbc")
+
+    // Static literal borrow is safe to store
+    let litItems: List<string> = []
+    litItems.push("  hi  ".trim())
+    assertEq(litItems.get(0), "hi")
+
+    // Must-fail borrow and diagnostic tests
+    assertStrErr("func f() string { s := \" hi \".copy()\n return s.trim() }\n", "E0605", "ret_trim_local.sib")
+    assertStrErr("func f() { let xs: List<string> = []\n s := \" hi \".copy()\n xs.push(s.trim()) }\n", "E0624", "store_trim_local.sib")
+    assertStrErr("func f() { s := \" Hi \".copy()\n t := s.toLower().trim()\n _ := t }\n", "E0605", "borrow_temp_trim.sib")
+    assertStrErr("func f() { s := \" Hi \".copy()\n t := s.trim()\n s = \"other\"\n _ := t }\n", "E0622", "mutate_while_trimmed.sib")
+    assertStrErr("func f() { _ := \"a\".contains() }\n", "E0501", "contains_arity.sib")
+    assertStrErr("func f() { _ := \"a\".contains(123) }\n", "E0202", "contains_type.sib")
+    assertStrErr("func f() { _ := \"a\".noSuchStrMethod() }\n", "E0503", "unknown_str_method.sib")
+}
+
+func runStrCase(exePath: string, mode: string) os.ExecResult {
+    args := list.newStrList()
+    args.push(mode.copy())
+    os.exec(exePath, args)
+}
+
+func runStrProbe(a: *mem.Arena, tag: string, optLevel: i32) {
+    src := "import { std/os }\n"
+    src = bytes.strConcat(src, "func main() {\n")
+    src = bytes.strConcat(src, "    args := os.args()\n")
+    src = bytes.strConcat(src, "    mode := args.get(1)\n")
+    src = bytes.strConcat(src, "    if mode == \"neg_repeat\" { _ := \"x\".repeat(-1); return }\n")
+    src = bytes.strConcat(src, "    let i: i32 = 0\n")
+    src = bytes.strConcat(src, "    let base: string = \"  Alpha,Beta,Gamma  \".copy()\n")
+    src = bytes.strConcat(src, "    while i < 10000 {\n")
+    src = bytes.strConcat(src, "        tr := base.trim()\n")
+    src = bytes.strConcat(src, "        if !tr.toLower().contains(\"beta\".toLower()) { panic(\"contains\") }\n")
+    src = bytes.strConcat(src, "        ps := tr.split(\",\")\n")
+    src = bytes.strConcat(src, "        if ps.len() != usize(3) { panic(\"split\") }\n")
+    src = bytes.strConcat(src, "        ls := \"one\\r\\ntwo\\n\".lines()\n")
+    src = bytes.strConcat(src, "        if ls.len() != usize(2) { panic(\"lines\") }\n")
+    src = bytes.strConcat(src, "        rp := tr.replace(\"Alpha\", \"Omega\")\n")
+    src = bytes.strConcat(src, "        up := rp.toUpper()\n")
+    src = bytes.strConcat(src, "        rr := \"ab\".repeat(3)\n")
+    src = bytes.strConcat(src, "        if up.len() == usize(0) || rr.len() != usize(6) { panic(\"len\") }\n")
+    src = bytes.strConcat(src, "        i = i + 1\n")
+    src = bytes.strConcat(src, "    }\n")
+    src = bytes.strConcat(src, "}\n")
+
+    td := os.tempDir()
+    srcName := bytes.strConcat("sibe_strm_", bytes.strConcat(tag, ".sib"))
+    exeName := bytes.strConcat("sibe_strm_", bytes.strConcat(tag, os.exeExt()))
+    srcPath := os.joinPath(td, srcName)
+    exePath := os.joinPath(td, exeName)
+    assert(io.writeFile(srcPath, src), "failed to write string methods probe")
+
+    cfg := driver.newBuildConfig(a)
+    cfg.inputFile = srcPath.copy()
+    cfg.outputFile = exePath.copy()
+    cfg.optLevel = optLevel
+    cfg.forceRebuild = true
+    cfg.quiet = true
+    assertEq(driver.runBuild(a, cfg), "")
+
+    rOk := runStrCase(exePath, "ok")
+    assertEq(rOk.exitCode, i32(0))
+
+    rNeg := runStrCase(exePath, "neg_repeat")
+    assertEq(rNeg.exitCode, i32(1))
+    assert(bytes.strContains(rNeg.stderr, "panic: string.repeat:"), "neg_repeat panic")
+
+    _ := os.removeFile(exePath)
+    _ := os.removeFile(srcPath)
+}
+
+@test
+func test_string_methods_runtime_and_drop_stress_o0_and_o3() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    runStrProbe(a, "O0", 0)
+    runStrProbe(a, "O3", 3)
+    unsafe a.destroy()
+}

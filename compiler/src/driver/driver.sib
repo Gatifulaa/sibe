@@ -1173,7 +1173,9 @@ pub {
             rtKey := hashPartsHex(a, rtParts)
             rtObjPath := arena_list.arenaConcat(a, os.joinPath(cacheDir, rtKey), tgtObjExt)
             if cfg.forceRebuild || opts.verifyIr || !io.fileExists(rtObjPath) {
-                rtOpts := toolchain.defaultBuildOptions(a)
+                let rtArena: mem.Arena = mem.createArena(65536)
+                let rta: *mem.Arena = &rtArena
+                rtOpts := toolchain.defaultBuildOptions(rta)
                 rtOpts.optLevel = opts.optLevel
                 rtOpts.lto = opts.lto
                 rtOpts.nativeCpu = opts.nativeCpu
@@ -1182,18 +1184,21 @@ pub {
                 rtOpts.staticCrt = opts.staticCrt
                 rtOpts.hasMain = false
 
-                rtIr := syscalls.newSyscallGen(a, target.parseSpec(a, cfg.targetSpec), opaque).emitRuntimeModule()
-                emitTgt := target.parseSpec(a, cfg.targetSpec)
-                rtTmpPath := arena_list.arenaConcat(a, rtObjPath, ".tmp")
-                rtErr := toolchain.optimizeAndEmitObject(a, tc, rtIr, rtTmpPath, &emitTgt, rtOpts).copy()
+                rtIr := syscalls.newSyscallGen(rta, target.parseSpec(rta, cfg.targetSpec), opaque).emitRuntimeModule()
+                emitTgt := target.parseSpec(rta, cfg.targetSpec)
+                rtTmpPath := arena_list.arenaConcat(rta, rtObjPath, ".tmp")
+                rtErr := toolchain.optimizeAndEmitObject(rta, tc, rtIr, rtTmpPath, &emitTgt, rtOpts).copy()
                 if bytes.strLen(rtErr) > 0 {
                     _ := os.removeFile(rtTmpPath)
+                    unsafe rta.destroy()
                     return rtErr
                 }
                 if !os.moveFile(rtTmpPath, rtObjPath) {
                     _ := os.removeFile(rtTmpPath)
+                    unsafe rta.destroy()
                     return arena_list.arenaConcat(a, "failed to commit cached object ", rtObjPath)
                 }
+                unsafe rta.destroy()
                 rtRebuilt = true
             }
             unsafe objPaths.push(__str_to_ptr(rtObjPath))
@@ -1229,7 +1234,9 @@ pub {
                 pkObjPath := arena_list.arenaConcat(a, os.joinPath(cacheDir, pkKey), tgtObjExt)
 
                 if cfg.forceRebuild || opts.verifyIr || !io.fileExists(pkObjPath) {
-                    pkgOpts := toolchain.defaultBuildOptions(a)
+                    let pkgArena: mem.Arena = mem.createArena(65536)
+                    let pa: *mem.Arena = &pkgArena
+                    pkgOpts := toolchain.defaultBuildOptions(pa)
                     pkgOpts.optLevel = opts.optLevel
                     pkgOpts.lto = opts.lto
                     pkgOpts.nativeCpu = opts.nativeCpu
@@ -1238,7 +1245,7 @@ pub {
                     pkgOpts.staticCrt = opts.staticCrt
                     pkgOpts.hasMain = isEntry && hasMain
 
-                    pkgCG := codegen_types.newCodeGenForTarget(a, u.pkgName, target.parseSpec(a, cfg.targetSpec), opaque)
+                    pkgCG := codegen_types.newCodeGenForTarget(pa, u.pkgName, target.parseSpec(pa, cfg.targetSpec), opaque)
                     pkgCG.nodeTypes = u.analyzer.nodeTypes
                     pkgCG.formatPlans = u.analyzer.formatPlans
                     pkgCG.panicPlans = u.analyzer.formatPlans
@@ -1256,22 +1263,33 @@ pub {
                     }
                     pkgIr := codegen.generatePackageIR(pkgCG, programs, u.prog, u.analyzer.importedPkgs, isEntry)
                     if sharedZeroCap == null {
-                        sharedZeroCap = pkgCG.zeroCapStrFuncs
+                        dstZ := arena_map.newArenaStrMap(a, 64)
+                        let zi: usize = 0
+                        while zi < pkgCG.zeroCapStrFuncs.keys.len() {
+                            zk := pkgCG.zeroCapStrFuncs.keys.get(zi)
+                            unsafe dstZ.set(zk, __str_to_ptr("1"))
+                            zi = zi + 1
+                        }
+                        sharedZeroCap = dstZ
                     }
-                    if bytes.strLen(arena_list.arenaTrim(a, pkgIr)) == 0 {
+                    if bytes.strLen(arena_list.arenaTrim(pa, pkgIr)) == 0 {
+                        unsafe pa.destroy()
                         return arena_list.arenaConcat(a, "code generation produced empty LLVM IR for ", u.pkgName)
                     }
-                    emitTgt := target.parseSpec(a, cfg.targetSpec)
-                    pkTmpPath := arena_list.arenaConcat(a, pkObjPath, ".tmp")
-                    pkErr := toolchain.optimizeAndEmitObject(a, tc, pkgIr, pkTmpPath, &emitTgt, pkgOpts).copy()
+                    emitTgt := target.parseSpec(pa, cfg.targetSpec)
+                    pkTmpPath := arena_list.arenaConcat(pa, pkObjPath, ".tmp")
+                    pkErr := toolchain.optimizeAndEmitObject(pa, tc, pkgIr, pkTmpPath, &emitTgt, pkgOpts).copy()
                     if bytes.strLen(pkErr) > 0 {
                         _ := os.removeFile(pkTmpPath)
+                        unsafe pa.destroy()
                         return pkErr
                     }
                     if !os.moveFile(pkTmpPath, pkObjPath) {
                         _ := os.removeFile(pkTmpPath)
+                        unsafe pa.destroy()
                         return arena_list.arenaConcat(a, "failed to commit cached object ", pkObjPath)
                     }
+                    unsafe pa.destroy()
                     compiledUnits = compiledUnits + 1
                 } else {
                     cachedUnits = cachedUnits + 1

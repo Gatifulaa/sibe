@@ -336,6 +336,143 @@ func isFloatLibmOneArg(mNm: string) bool {
     mNm == "pow" || mNm == "atan2" || mNm == "hypot"
 }
 
+func isBuiltinOwnedStrMethod(mNm: string) bool {
+    mNm == "copy" || mNm == "replace" || mNm == "toLower" || mNm == "toUpper" ||
+    mNm == "repeat" || mNm == "split" || mNm == "lines"
+}
+
+func isBuiltinBorrowedStrMethod(mNm: string) bool {
+    mNm == "trim" || mNm == "trimStart" || mNm == "trimEnd" || mNm == "slice"
+}
+
+func isBuiltinQueryOrParseStrMethod(mNm: string) bool {
+    mNm == "len" || mNm == "byteAt" || mNm == "isEmpty" || mNm == "contains" ||
+    mNm == "startsWith" || mNm == "endsWith" || mNm == "indexOf" || mNm == "lastIndexOf" ||
+    mNm == "toI64" || mNm == "toU64" || mNm == "toF64" || mNm == "toBool"
+}
+
+func checkStrMethodArgCount(a: *Analyzer, fnE: *ast.ExprNode, mNm: string, got: usize, want: usize) bool {
+    if got == want { return true }
+    gotS := fmtSmallCount(a.arena, got)
+    wantS := fmtSmallCount(a.arena, want)
+    msg := arena_list.arenaConcat(a.arena, "cannot call '", arena_list.arenaConcat(a.arena, mNm, arena_list.arenaConcat(a.arena, "' with ", arena_list.arenaConcat(a.arena, gotS, " argument(s)"))))
+    span := arena_list.arenaConcat(a.arena, "expected ", arena_list.arenaConcat(a.arena, wantS, " argument(s)"))
+    help := arena_list.arenaConcat(a.arena, "note: 'string.", arena_list.arenaConcat(a.arena, mNm, arena_list.arenaConcat(a.arena, "' takes ", arena_list.arenaConcat(a.arena, wantS, " argument(s)"))))
+    a.addDiag(fnE.line, fnE.col, "E0501", "call", msg, span, help)
+    false
+}
+
+func checkStrMethodStringArg(a: *Analyzer, args: *ast.ExprIdList, idx: usize, mNm: string) {
+    argId := ast.getExprId(args, idx)
+    at := a.analyzeExpr(argId, false)
+    if at.kind != types.KIND_UNKNOWN && at.kind != types.KIND_STRING {
+        ae := ast.getExprFromArenas(a.astArenas, argId)
+        aName := types.typeString(a.arena, at)
+        msg := arena_list.arenaConcat(a.arena, "cannot pass a '", arena_list.arenaConcat(a.arena, aName, arena_list.arenaConcat(a.arena, "' value to 'string.", arena_list.arenaConcat(a.arena, mNm, "'"))))
+        a.addDiag(ae.line, ae.col, "E0202", "type", msg, "expected a value of type 'string'", "note: pass a value of type 'string'")
+    }
+}
+
+func checkStrMethodIntArg(a: *Analyzer, args: *ast.ExprIdList, idx: usize, mNm: string) {
+    argId := ast.getExprId(args, idx)
+    at := a.analyzeExpr(argId, true)
+    if at.kind != types.KIND_UNKNOWN && at.kind != types.KIND_INT {
+        ae := ast.getExprFromArenas(a.astArenas, argId)
+        aName := types.typeString(a.arena, at)
+        msg := arena_list.arenaConcat(a.arena, "cannot pass a '", arena_list.arenaConcat(a.arena, aName, arena_list.arenaConcat(a.arena, "' value to 'string.", arena_list.arenaConcat(a.arena, mNm, "'"))))
+        a.addDiag(ae.line, ae.col, "E0202", "type", msg, "expected an integer value", "note: pass an integer value")
+    }
+}
+
+func checkStringMethod(a: *Analyzer, fnE: *ast.ExprNode, args: *ast.ExprIdList) *types.Type {
+    mNm := fnE.text
+    argc := ast.exprIdListLen(args)
+    if mNm == "len" {
+        _ := checkStrMethodArgCount(a, fnE, mNm, argc, 0)
+        return a.usizeType()
+    }
+    if mNm == "copy" || mNm == "trim" || mNm == "trimStart" || mNm == "trimEnd" || mNm == "toLower" || mNm == "toUpper" {
+        _ := checkStrMethodArgCount(a, fnE, mNm, argc, 0)
+        return a.strType()
+    }
+    if mNm == "byteAt" {
+        if checkStrMethodArgCount(a, fnE, mNm, argc, 1) {
+            checkStrMethodIntArg(a, args, 0, mNm)
+        }
+        return a.u8Type()
+    }
+    if mNm == "isEmpty" {
+        _ := checkStrMethodArgCount(a, fnE, mNm, argc, 0)
+        return a.boolType()
+    }
+    if mNm == "contains" || mNm == "startsWith" || mNm == "endsWith" {
+        if checkStrMethodArgCount(a, fnE, mNm, argc, 1) {
+            checkStrMethodStringArg(a, args, 0, mNm)
+        }
+        return a.boolType()
+    }
+    if mNm == "indexOf" || mNm == "lastIndexOf" {
+        if checkStrMethodArgCount(a, fnE, mNm, argc, 1) {
+            checkStrMethodStringArg(a, args, 0, mNm)
+        }
+        return types.wrapOptional(a.arena, a.usizeType())
+    }
+    if mNm == "slice" {
+        if checkStrMethodArgCount(a, fnE, mNm, argc, 2) {
+            checkStrMethodIntArg(a, args, 0, mNm)
+            checkStrMethodIntArg(a, args, 1, mNm)
+        }
+        return types.wrapOptional(a.arena, a.strType())
+    }
+    if mNm == "split" {
+        if checkStrMethodArgCount(a, fnE, mNm, argc, 1) {
+            checkStrMethodStringArg(a, args, 0, mNm)
+        }
+        return types.makeCompositeType(a.arena, types.KIND_GENERIC, "List<string>", "", a.strType(), 0)
+    }
+    if mNm == "lines" {
+        _ := checkStrMethodArgCount(a, fnE, mNm, argc, 0)
+        return types.makeCompositeType(a.arena, types.KIND_GENERIC, "List<string>", "", a.strType(), 0)
+    }
+    if mNm == "replace" {
+        if checkStrMethodArgCount(a, fnE, mNm, argc, 2) {
+            checkStrMethodStringArg(a, args, 0, mNm)
+            checkStrMethodStringArg(a, args, 1, mNm)
+        }
+        return a.strType()
+    }
+    if mNm == "repeat" {
+        if checkStrMethodArgCount(a, fnE, mNm, argc, 1) {
+            checkStrMethodIntArg(a, args, 0, mNm)
+        }
+        return a.strType()
+    }
+    if mNm == "toI64" {
+        _ := checkStrMethodArgCount(a, fnE, mNm, argc, 0)
+        return types.wrapOptional(a.arena, types.makePrimType(a.arena, types.KIND_INT, "i64", 64, true, false, false))
+    }
+    if mNm == "toU64" {
+        _ := checkStrMethodArgCount(a, fnE, mNm, argc, 0)
+        return types.wrapOptional(a.arena, types.makePrimType(a.arena, types.KIND_INT, "u64", 64, false, false, false))
+    }
+    if mNm == "toF64" {
+        _ := checkStrMethodArgCount(a, fnE, mNm, argc, 0)
+        return types.wrapOptional(a.arena, types.makePrimType(a.arena, types.KIND_FLOAT, "f64", 64, false, false, false))
+    }
+    if mNm == "toBool" {
+        _ := checkStrMethodArgCount(a, fnE, mNm, argc, 0)
+        return types.wrapOptional(a.arena, a.boolType())
+    }
+    let i: usize = 0
+    while i < argc {
+        _ := a.analyzeExpr(ast.getExprId(args, i), false)
+        i = i + 1
+    }
+    msg := arena_list.arenaConcat(a.arena, "cannot find method '", arena_list.arenaConcat(a.arena, mNm, "' on type 'string'"))
+    a.addDiag(fnE.line, fnE.col, "E0503", "method", msg, "method does not exist on 'string'", "")
+    a.unknownType()
+}
+
 func fmtSmallCount(a: *mem.Arena, n: usize) string {
     b := arena_list.newArenaBuf(a, 16)
     b.appendI64(i64(n))
@@ -1731,6 +1868,18 @@ impl Analyzer {
                         unsafe let rt: *types.Type = rtPtr as *types.Type
                         if rt.kind == types.KIND_POINTER && rt.elem != null {
                             rt = rt.elem as *types.Type
+                        }
+                        if rt.kind == types.KIND_STRING {
+                            if isBuiltinOwnedStrMethod(cal.text) { return false }
+                            if isBuiltinBorrowedStrMethod(cal.text) {
+                                if a.isStaticStrExpr(cal.left) { return false }
+                                if a.collectStrBorrowSources(cal.left, sourcesOut, hasTempOut, true) {
+                                    return true
+                                }
+                                *hasTempOut = true
+                                return true
+                            }
+                            return false
                         }
                         if rt.kind == types.KIND_GENERIC {
                             if cal.text == "get" || cal.text == "getOpt" {
@@ -4451,30 +4600,7 @@ impl Analyzer {
                 recvT = el
             }
             if recvT.kind == types.KIND_STRING {
-                let mNm: string = fnE.text
-                if mNm == "len" {
-                    if ast.exprIdListLen(args) != 0 {
-                        a.addDiag(fnE.line, fnE.col, "E0501", "call", "string.len takes no arguments", "wrong argument count", "s.len()")
-                    }
-                    return a.usizeType()
-                }
-                if mNm == "copy" {
-                    if ast.exprIdListLen(args) != 0 {
-                        a.addDiag(fnE.line, fnE.col, "E0501", "call", "string.copy takes no arguments", "wrong argument count", "s.copy()")
-                    }
-                    return a.strType()
-                }
-                if mNm == "byteAt" {
-                    if ast.exprIdListLen(args) != 1 {
-                        a.addDiag(fnE.line, fnE.col, "E0501", "call", "string.byteAt takes 1 index argument", "wrong argument count", "s.byteAt(0)")
-                    } else {
-                        it := a.analyzeExpr(ast.getExprId(args, 0), true)
-                        if it.kind != types.KIND_UNKNOWN && it.kind != types.KIND_INT {
-                            a.addDiag(fnE.line, fnE.col, "E0202", "type", "string.byteAt index must be an integer", "expected integer", "")
-                        }
-                    }
-                    return a.u8Type()
-                }
+                return checkStringMethod(a, fnE, args)
             }
             if recvT.kind == types.KIND_INT || recvT.kind == types.KIND_FLOAT {
                 return checkNumericMethod(a, call, fnE, recvT, args)
@@ -5297,6 +5423,14 @@ impl Analyzer {
                         unsafe let rt: *types.Type = rtOpt as *types.Type
                         if rt.kind == types.KIND_POINTER && rt.elem != null {
                             rt = rt.elem as *types.Type
+                        }
+                        if rt.kind == types.KIND_STRING {
+                            if isBuiltinOwnedStrMethod(cal.text) || isBuiltinQueryOrParseStrMethod(cal.text) {
+                                return false
+                            }
+                            if isBuiltinBorrowedStrMethod(cal.text) {
+                                return a.exprBorrowsFromParam(cal.left, selfName, methodName, methodPkg, tainted, depth)
+                            }
                         }
                         if rt.kind == types.KIND_STRUCT || rt.kind == types.KIND_ENUM {
                             let mOpt: ?*ast.FuncDecl = a.lookupMethod(rt, cal.text)
