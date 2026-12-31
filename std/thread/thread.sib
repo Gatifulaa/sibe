@@ -1,7 +1,6 @@
 struct ThreadInner {
     pub handle: i64,
-    pub resultPtr: *i64,
-    pub donePtr: *i64,
+    pub shared: *u8,
     pub joined: bool,
     pub detached: bool
 }
@@ -12,13 +11,24 @@ pub {
     }
 
     func spawn(fn: func() i64) Thread {
-        unsafe let rPtr: *i64 = box(i64(0))
-        unsafe let dPtr: *i64 = box(i64(0))
-        unsafe h := __thread_spawn(fn, rPtr as *u8, dPtr as *u8)
+        // shared layout (24 bytes): [0..7] result, [8..15] done, [16..23] refs
+        unsafe shared := __alloc(24)
+        unsafe if __ptr_to_usize(shared) == 0 {
+            panic("thread.spawn: out of memory")
+        }
+        unsafe rPtr := shared as *i64
+        unsafe dPtr := __ptr_add(shared, usize(8)) as *i64
+        unsafe rcPtr := __ptr_add(shared, usize(16)) as *i64
+        unsafe __atomic_store_i64(rPtr, i64(0))
+        unsafe __atomic_store_i64(dPtr, i64(0))
+        unsafe __atomic_store_i64(rcPtr, i64(2))
+        unsafe h := __thread_spawn(fn, shared, __ptr_add(shared, usize(8)))
+        if h == 0 {
+            unsafe _ := __atomic_sub_i64(rcPtr, i64(1))
+        }
         unsafe inn := box(ThreadInner{
             handle: h,
-            resultPtr: rPtr,
-            donePtr: dPtr,
+            shared: shared,
             joined: h == 0,
             detached: false
         })
@@ -50,7 +60,8 @@ pub impl Thread {
     }
 
     func isDone(self: *Thread) bool {
-        unsafe v := __atomic_load_i64(self.inner.donePtr)
+        unsafe dPtr := __ptr_add(self.inner.shared, usize(8)) as *i64
+        unsafe v := __atomic_load_i64(dPtr)
         v != 0
     }
 
@@ -64,7 +75,8 @@ pub impl Thread {
             inn.handle = 0
             inn.joined = true
         }
-        unsafe v := __atomic_load_i64(inn.resultPtr)
+        unsafe rPtr := inn.shared as *i64
+        unsafe v := __atomic_load_i64(rPtr)
         v
     }
 
@@ -77,5 +89,23 @@ pub impl Thread {
         unsafe rc := __thread_detach(inn.handle)
         inn.handle = 0
         rc == 0
+    }
+
+    func drop(self: *Thread) {
+        inn := self.inner
+        unsafe if __ptr_to_usize(inn as *u8) == 0 { return }
+        if !inn.joined && !inn.detached && inn.handle != 0 {
+            inn.detached = true
+            unsafe _ := __thread_detach(inn.handle)
+            inn.handle = 0
+        }
+        unsafe if __ptr_to_usize(inn.shared) != 0 {
+            unsafe rcPtr := __ptr_add(inn.shared, usize(16)) as *i64
+            unsafe old := __atomic_sub_i64(rcPtr, i64(1))
+            if old == 1 {
+                unsafe __free(inn.shared)
+            }
+        }
+        unsafe __free(inn as *u8)
     }
 }

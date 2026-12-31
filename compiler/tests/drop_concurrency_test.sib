@@ -1,0 +1,249 @@
+import {
+    std/atomic
+    std/bytes
+    std/thread
+}
+
+struct DropCounter {
+    pub count: atomic.AtomicI64,
+    pub tag: i64
+}
+
+impl DropCounter {
+    func drop(self: *DropCounter) {
+        _ := self.count.add(1)
+    }
+}
+
+struct AtomicBox {
+    pub counter: atomic.AtomicI64,
+    pub flag: atomic.AtomicBool
+}
+
+func isCStringErr(s: string) bool {
+    r := bytes.toCString(s)
+    if r == error { return true }
+    false
+}
+
+@test
+func test_atomic_refcount_containers_and_threads() {
+    cnt := atomic.atomicI64(0)
+    flg := atomic.atomicBool(false)
+
+    // Local copies + struct + optional
+    if true {
+        c2 := cnt
+        f2 := flg
+        b := AtomicBox { counter: c2, flag: f2 }
+        _ := b.counter.add(1)
+        b.flag.store(true)
+        let optC: ?atomic.AtomicI64 = cnt
+        if optC != null {
+            _ := optC.add(1)
+        }
+    }
+    assertEq(cnt.load(), i64(2))
+    assert(flg.load(), "flag must remain true after copy drops")
+
+    // List<AtomicI64> and Map<AtomicI64>
+    if true {
+        let xs: List<atomic.AtomicI64> = []
+        xs.push(cnt)
+        xs.push(cnt)
+        let xsCopy: List<atomic.AtomicI64> = xs.copy()
+        _ := xs.get(0).add(3)
+        _ := xsCopy.get(1).add(4)
+
+        let mp: Map<atomic.AtomicI64> = []
+        mp.set("k", cnt)
+        mp.set("k", cnt)
+        g := mp.get("k")
+        if g != null {
+            _ := g.add(5)
+        }
+    }
+    assertEq(cnt.load(), i64(14))
+
+    // 4 threads sharing copies of cnt and flg via closures
+    t1 := thread.spawn(func() i64 {
+        let i: i64 = 0
+        while i < 200 {
+            local := cnt
+            _ := local.add(1)
+            i = i + 1
+        }
+        200
+    })
+    t2 := thread.spawn(func() i64 {
+        let i: i64 = 0
+        while i < 200 {
+            local := cnt
+            _ := local.add(1)
+            i = i + 1
+        }
+        200
+    })
+    t3 := thread.spawn(func() i64 {
+        let i: i64 = 0
+        while i < 200 {
+            local := cnt
+            _ := local.add(1)
+            i = i + 1
+        }
+        200
+    })
+    t4 := thread.spawn(func() i64 {
+        flg.store(false)
+        let i: i64 = 0
+        while i < 200 {
+            local := cnt
+            _ := local.add(1)
+            i = i + 1
+        }
+        200
+    })
+    assertEq(t1.join(), i64(200))
+    assertEq(t2.join(), i64(200))
+    assertEq(t3.join(), i64(200))
+    assertEq(t4.join(), i64(200))
+    assertEq(cnt.load(), i64(814))
+    assert(!flg.load(), "flag must be false after worker store")
+
+    // Stress allocate/copy/container/drop cycle
+    let sum: i64 = 0
+    let iter: i64 = 0
+    while iter < 1000 {
+        a := atomic.atomicI64(iter)
+        b := atomic.atomicBool((iter % 2) == 0)
+        box := AtomicBox { counter: a, flag: b }
+        let lst: List<atomic.AtomicI64> = []
+        lst.push(a)
+        let mp2: Map<atomic.AtomicI64> = []
+        mp2.set("v", a)
+        _ := box.counter.add(1)
+        sum = sum + lst.get(0).load()
+        iter = iter + 1
+    }
+    assertEq(sum, i64(500500))
+}
+
+@test
+func test_closure_env_drop_exactly_once() {
+    // 1. Move-only closure capturing DropCounter, never called, dropped at scope exit
+    drops1 := atomic.atomicI64(0)
+    if true {
+        dc := DropCounter { count: drops1, tag: 11 }
+        unused := func() i64 {
+            dc.tag
+        }
+        _ := unused
+    }
+    assertEq(drops1.load(), i64(1))
+
+    // 2. Move-only closure moved into thread.spawn and joined
+    drops2 := atomic.atomicI64(0)
+    if true {
+        dc := DropCounter { count: drops2, tag: 42 }
+        worker := func() i64 {
+            dc.tag
+        }
+        h := thread.spawn(worker)
+        assertEq(h.join(), i64(42))
+    }
+    assertEq(drops2.load(), i64(1))
+
+    // 3. Temporary closure passed directly to thread.spawn
+    drops3 := atomic.atomicI64(0)
+    if true {
+        dc := DropCounter { count: drops3, tag: 77 }
+        h := thread.spawn(func() i64 {
+            dc.tag
+        })
+        assertEq(h.join(), i64(77))
+    }
+    assertEq(drops3.load(), i64(1))
+
+    // 4. Copy closure capturing AtomicI64 copied and called across 2 threads
+    shared := atomic.atomicI64(0)
+    if true {
+        inc := func() i64 {
+            _ := shared.add(1)
+            1
+        }
+        inc2 := inc
+        h1 := thread.spawn(inc)
+        h2 := thread.spawn(inc2)
+        assertEq(h1.join(), i64(1))
+        assertEq(h2.join(), i64(1))
+        assertEq(inc(), i64(1))
+    }
+    assertEq(shared.load(), i64(3))
+}
+
+@test
+func test_thread_detach_and_join_stress() {
+    done := atomic.atomicI64(0)
+    drops := atomic.atomicI64(0)
+
+    // Detach immediately and drop Thread handle before worker completes
+    if true {
+        dc := DropCounter { count: drops, tag: 9 }
+        let h: thread.Thread = thread.spawn(func() i64 {
+            thread.sleepMs(20)
+            _ := done.add(1)
+            dc.tag
+        })
+        assert(h.detach(), "detach should succeed")
+    }
+
+    let waited: i64 = 0
+    while (done.load() < 1 || drops.load() < 1) && waited < 5000 {
+        thread.sleepMs(5)
+        waited = waited + 5
+    }
+    assertEq(done.load(), i64(1))
+    assertEq(drops.load(), i64(1))
+
+    // Repeated spawn + join
+    let total: i64 = 0
+    let j: i64 = 0
+    while j < 16 {
+        dc := DropCounter { count: drops, tag: j + 1 }
+        h := thread.spawn(func() i64 {
+            dc.tag
+        })
+        total = total + h.join()
+        j = j + 1
+    }
+    assertEq(total, i64(136))
+    let waited2: i64 = 0
+    while drops.load() < 17 && waited2 < 5000 {
+        thread.sleepMs(5)
+        waited2 = waited2 + 5
+    }
+    assertEq(drops.load(), i64(17))
+}
+
+@test
+func test_cstring_automatic_drop_stress() {
+    let raw: bytes.Bytes = bytes.newBytes()
+    raw.push('a')
+    raw.push(0)
+    raw.push('b')
+    nulStr := raw.toString()
+
+    let i: i64 = 0
+    while i < 1000 {
+        cs := bytes.toCString("hello-drop")
+        if cs == error { panic("toCString failed") }
+        assertEq(cs.len(), usize(10))
+
+        es := bytes.toCString("")
+        if es == error { panic("empty toCString failed") }
+        assertEq(es.len(), usize(0))
+
+        assert(isCStringErr(nulStr), "interior NUL must error")
+        i = i + 1
+    }
+}

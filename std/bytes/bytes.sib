@@ -1019,4 +1019,10 @@ pub impl CString {
     func len(self: *CString) usize {
         self.len
     }
+
+    func drop(self: *CString) {
+        if self.cap > 0 {
+            unsafe __free(self.ptr)
+        }
+    }
 }
