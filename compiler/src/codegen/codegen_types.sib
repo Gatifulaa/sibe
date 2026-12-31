@@ -140,7 +140,8 @@ pub {
         pub nextDropGlueID: i64,
         pub zeroCapStrFuncs: *arena_map.ArenaStrMap,
         pub zeroCapProgsPtr: ?*u8,
-        pub zeroCapProgCount: usize
+        pub zeroCapProgCount: usize,
+        pub typeNeedsDropCache: *arena_map.ArenaStrMap
     }
 }
 
@@ -263,6 +264,7 @@ pub {
         cg.zeroCapStrFuncs = arena_map.newArenaStrMap(a, 64)
         cg.zeroCapProgsPtr = null
         cg.zeroCapProgCount = 0
+        cg.typeNeedsDropCache = arena_map.newArenaStrMap(a, 64)
         cg
     }
 
@@ -550,6 +552,7 @@ pub impl CodeGen {
         cg.nextStringID = 0
         cg.dropGlueMap = arena_map.newArenaStrMap(cg.arena, 32)
         cg.nextDropGlueID = 0
+        cg.typeNeedsDropCache = arena_map.newArenaStrMap(cg.arena, 64)
         cg.sc = syscalls.newSyscallGen(cg.arena, cg.tgt, cg.useOpaquePointers)
     }
 

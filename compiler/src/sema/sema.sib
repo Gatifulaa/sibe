@@ -48,6 +48,8 @@ pub {
         pub formatPlans: *arena_map.ArenaPtrMap,
         pub borrowedStrStmts: *arena_map.ArenaPtrMap,
         pub movedStrExprs: *arena_map.ArenaPtrMap,
+        pub borrowParamCache: *arena_map.ArenaStrMap,
+        pub innerDropCache: *arena_map.ArenaStrMap,
         pub resolvedSyms: *arena_map.ArenaPtrMap,
         pub own: *null_own.OwnershipTracker,
         pub nullEnv: *null_own.NullEnv,
@@ -116,6 +118,8 @@ pub {
         an.formatPlans = arena_map.newArenaPtrMap(a, 32)
         an.borrowedStrStmts = arena_map.newArenaPtrMap(a, 64)
         an.movedStrExprs = arena_map.newArenaPtrMap(a, 64)
+        an.borrowParamCache = arena_map.newArenaStrMap(a, 64)
+        an.innerDropCache = arena_map.newArenaStrMap(a, 64)
         an.resolvedSyms = arena_map.newArenaPtrMap(a, 128)
         an.own = null_own.newOwnershipTracker(a)
         an.nullEnv = null_own.newNullEnv(a)
@@ -1606,8 +1610,7 @@ impl Analyzer {
                 hasImplicitRecv = true
             }
             if isMethod && fnd.params.len() == 0 && cal.kind == ast.EXPR_FIELD {
-                tainted := arena_map.newArenaStrMap(a.arena, 16)
-                if a.stmtBorrowsFromParam(fnd.body, "self", fnd.name, defPkg, tainted, true, 0) {
+                if a.checkFuncBorrowsParamCached(fnd, "self", defPkg, 0) {
                     rid := rootIdent(a.astArenas, cal.left)
                     if !ast.isNoExpr(rid) {
                         let idN: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, rid)
@@ -1626,8 +1629,7 @@ impl Analyzer {
             let pi: usize = 0
             while pi < fnd.params.len() {
                 pd := fnd.params.get(pi)
-                tainted := arena_map.newArenaStrMap(a.arena, 16)
-                if a.stmtBorrowsFromParam(fnd.body, pd.name, fnd.name, defPkg, tainted, true, 0) {
+                if a.checkFuncBorrowsParamCached(fnd, pd.name, defPkg, 0) {
                     if isMethod && hasImplicitRecv && pi == 0 {
                         rid := rootIdent(a.astArenas, cal.left)
                         if !ast.isNoExpr(rid) {
@@ -2799,7 +2801,13 @@ impl Analyzer {
     func typeNeedsOwnedMove(a: *Analyzer, tOpt: ?*types.Type) bool {
         if tOpt == null { return false }
         let t: *types.Type = tOpt
-        if t.kind == types.KIND_STRING { return false }
+        if t.kind == types.KIND_INT || t.kind == types.KIND_FLOAT || t.kind == types.KIND_BOOL ||
+           t.kind == types.KIND_CHAR || t.kind == types.KIND_VOID || t.kind == types.KIND_POINTER ||
+           t.kind == types.KIND_NEVER || t.kind == types.KIND_ERROR || t.kind == types.KIND_UNKNOWN ||
+           t.kind == types.KIND_STRING {
+            return false
+        }
+        if t.kind == types.KIND_GENERIC { return true }
         if t.kind == types.KIND_FUNC { return t.isMoveOnly }
         if t.kind == types.KIND_STRUCT && isCopyStdHandle(t, a.pkgName) { return false }
         if t.kind == types.KIND_OPTIONAL && t.elem != null {
@@ -2807,6 +2815,16 @@ impl Analyzer {
             if el.kind == types.KIND_POINTER || el.kind == types.KIND_STRING { return false }
             if el.kind == types.KIND_FUNC && !el.isMoveOnly { return false }
             if el.kind == types.KIND_STRUCT && isCopyStdHandle(el, a.pkgName) { return false }
+        }
+        if t.kind == types.KIND_STRUCT || t.kind == types.KIND_ENUM {
+            k := typeVisitKey(a.arena, t, a.pkgName)
+            cPtr := a.innerDropCache.get(k)
+            if cPtr != null {
+                unsafe return __ptr_to_str(cPtr) == "2"
+            }
+            res := a.typeHasInnerDrop(t, arena_map.newArenaStrMap(a.arena, 8), 0)
+            unsafe a.innerDropCache.set(k, __str_to_ptr(if res : "2" ? "1"))
+            return res
         }
         a.typeHasInnerDrop(t, arena_map.newArenaStrMap(a.arena, 8), 0)
     }
@@ -5060,6 +5078,30 @@ impl Analyzer {
                 }
                 unsafe let fnd: *ast.FuncDecl = fnOpt as *ast.FuncDecl
                 if fnd.isExtern { return true }
+                if depth < 8 && !ast.isNoStmt(fnd.body) {
+                    let fRet: *types.Type = a.resolveAstTypeInPkg(fnd.retTy, methodPkg)
+                    if fRet.kind == types.KIND_VOID || fRet.kind == types.KIND_INT || fRet.kind == types.KIND_FLOAT || fRet.kind == types.KIND_BOOL || fRet.kind == types.KIND_CHAR {
+                        return false
+                    }
+                    if e.exprItems != null {
+                        unsafe let argsChkF: *ast.ExprIdList = e.exprItems as *ast.ExprIdList
+                        let ai: usize = 0
+                        let argCntF: usize = ast.exprIdListLen(argsChkF)
+                        while ai < argCntF && ai < fnd.params.len() {
+                            let pd: *ast.ParamDecl = fnd.params.get(ai)
+                            let pTy: *types.Type = a.resolveAstTypeInPkg(pd.ty, methodPkg)
+                            if pTy.kind != types.KIND_INT && pTy.kind != types.KIND_FLOAT && pTy.kind != types.KIND_BOOL && pTy.kind != types.KIND_CHAR && pTy.kind != types.KIND_VOID {
+                                if a.exprBorrowsFromParam(ast.getExprId(argsChkF, ai), selfName, methodName, methodPkg, tainted, depth) {
+                                    if a.checkFuncBorrowsParamCached(fnd, pd.name, methodPkg, depth + 1) {
+                                        return true
+                                    }
+                                }
+                            }
+                            ai = ai + 1
+                        }
+                    }
+                    return false
+                }
                 // Non-Copy-free helpers called with Copy-only args cannot carry a borrow from self.
                 if !types.isCopyType(a.resolveAstTypeInPkg(fnd.retTy, methodPkg)) {
                     // Check each parameter type: if a parameter is Copy, its argument cannot transfer a borrow.
@@ -5108,8 +5150,7 @@ impl Analyzer {
                                     if hasImplicitRecv {
                                         if a.exprBorrowsFromParam(cal.left, selfName, methodName, methodPkg, tainted, depth) {
                                             let p0: *ast.ParamDecl = fnd.params.get(0)
-                                            let rtTaint: *arena_map.ArenaStrMap = arena_map.newArenaStrMap(a.arena, 16)
-                                            if a.stmtBorrowsFromParam(fnd.body, p0.name, fnd.name, mPkg, rtTaint, true, depth + 1) {
+                                            if a.checkFuncBorrowsParamCached(fnd, p0.name, mPkg, depth + 1) {
                                                 return true
                                             }
                                         }
@@ -5124,8 +5165,7 @@ impl Analyzer {
                                                 let pTy: *types.Type = a.resolveAstTypeInPkg(pd.ty, mPkg)
                                                 if pTy.kind != types.KIND_INT && pTy.kind != types.KIND_FLOAT && pTy.kind != types.KIND_BOOL && pTy.kind != types.KIND_CHAR {
                                                     if a.exprBorrowsFromParam(ast.getExprId(argsChk, ai), selfName, methodName, methodPkg, tainted, depth) {
-                                                        let argTaint: *arena_map.ArenaStrMap = arena_map.newArenaStrMap(a.arena, 16)
-                                                        if a.stmtBorrowsFromParam(fnd.body, pd.name, fnd.name, mPkg, argTaint, true, depth + 1) {
+                                                        if a.checkFuncBorrowsParamCached(fnd, pd.name, mPkg, depth + 1) {
                                                             return true
                                                         }
                                                     }
@@ -5157,6 +5197,25 @@ impl Analyzer {
             return false
         }
         true
+    }
+
+    func checkFuncBorrowsParamCached(a: *Analyzer, fnd: *ast.FuncDecl, paramName: string, defPkg: string, depth: i32) bool {
+        if ast.isNoStmt(fnd.body) { return false }
+        kb := arena_list.newArenaBuf(a.arena, 32)
+        unsafe kb.appendU64(u64(__ptr_to_usize(fnd as *u8)))
+        kb.push(':')
+        kb.appendStr(paramName)
+        key := kb.toString()
+        cPtr := a.borrowParamCache.get(key)
+        if cPtr != null {
+            unsafe return __ptr_to_str(cPtr) == "2"
+        }
+        tainted := arena_map.newArenaStrMap(a.arena, 16)
+        res := a.stmtBorrowsFromParam(fnd.body, paramName, fnd.name, defPkg, tainted, true, depth)
+        if depth == 0 {
+            unsafe a.borrowParamCache.set(key, __str_to_ptr(if res : "2" ? "1"))
+        }
+        res
     }
 
     func stmtBorrowsFromParam(a: *Analyzer, sid: ast.StmtId, selfName: string, methodName: string, methodPkg: string, tainted: *arena_map.ArenaStrMap, isTail: bool, depth: i32) bool {
@@ -5244,8 +5303,7 @@ impl Analyzer {
         if fn.isExtern || ast.isNoStmt(fn.body) || fn.params.len() == 0 { return true }
         mPkg := if bytes.strLen(rt.pkg) == 0 : a.pkgName ? rt.pkg
         unsafe p0 := fn.params.get(0) as *ast.ParamDecl
-        tainted := arena_map.newArenaStrMap(a.arena, 16)
-        a.stmtBorrowsFromParam(fn.body, p0.name, fn.name, mPkg, tainted, true, 0)
+        a.checkFuncBorrowsParamCached(fn, p0.name, mPkg, 0)
     }
 
     func analyzeLetStmt(a: *Analyzer, stId: ast.StmtId) {

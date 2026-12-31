@@ -6500,10 +6500,22 @@ lv.sibeType = fSibe
     func typeNeedsDrop(cg: *codegen_types.CodeGen, tOpt: ?*types.Type) bool {
         if tOpt == null { return false }
         let t: *types.Type = tOpt
+        if t.kind == types.KIND_STRING || t.kind == types.KIND_FUNC || t.kind == types.KIND_GENERIC {
+            return true
+        }
         if t.kind != types.KIND_STRUCT && t.kind != types.KIND_ENUM && t.kind != types.KIND_ARRAY &&
-           t.kind != types.KIND_OPTIONAL && t.kind != types.KIND_FALLIBLE &&
-           t.kind != types.KIND_STRING && t.kind != types.KIND_FUNC && t.kind != types.KIND_GENERIC {
+           t.kind != types.KIND_OPTIONAL && t.kind != types.KIND_FALLIBLE {
             return false
+        }
+        if t.kind == types.KIND_STRUCT || t.kind == types.KIND_ENUM {
+            k := typeDropKey(cg, t)
+            cPtr := cg.typeNeedsDropCache.get(k)
+            if cPtr != null {
+                unsafe return __ptr_to_str(cPtr) == "2"
+            }
+            res := typeNeedsDropVis(cg, t, arena_map.newArenaStrMap(cg.arena, 8), 0)
+            unsafe cg.typeNeedsDropCache.set(k, __str_to_ptr(if res : "2" ? "1"))
+            return res
         }
         typeNeedsDropVis(cg, t, arena_map.newArenaStrMap(cg.arena, 8), 0)
     }
