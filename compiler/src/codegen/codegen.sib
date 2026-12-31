@@ -3112,6 +3112,337 @@ vb.appendStr("__")
         codegen_types.newIRVal(cg.arena, res, elemLLVM, elemSibe)
     }
 
+    func emitSelect(cg: *codegen_types.CodeGen, bb: *codegen_types.BasicBlock, dst: string, cond: string, ty: string, tVal: string, fVal: string) {
+        b := arena_list.newArenaBuf(cg.arena, 80)
+        b.appendStr(dst)
+        b.appendStr(" = select i1 ")
+        b.appendStr(cond)
+        b.appendStr(", ")
+        b.appendStr(ty)
+        b.push(' ')
+        b.appendStr(tVal)
+        b.appendStr(", ")
+        b.appendStr(ty)
+        b.push(' ')
+        b.appendStr(fVal)
+        cg.pushInstr(bb, b.toString())
+    }
+
+    func emitFCmp(cg: *codegen_types.CodeGen, bb: *codegen_types.BasicBlock, dst: string, pred: string, ty: string, lhs: string, rhs: string) {
+        b := arena_list.newArenaBuf(cg.arena, 64)
+        b.appendStr(dst)
+        b.appendStr(" = fcmp ")
+        b.appendStr(pred)
+        b.push(' ')
+        b.appendStr(ty)
+        b.push(' ')
+        b.appendStr(lhs)
+        b.appendStr(", ")
+        b.appendStr(rhs)
+        cg.pushInstr(bb, b.toString())
+    }
+
+    func emitMathUnaryDecl(cg: *codegen_types.CodeGen, sym: string, ty: string) {
+        if !cg.externalDecls.has(sym) {
+            b := arena_list.newArenaBuf(cg.arena, 64)
+            b.appendStr("declare ")
+            b.appendStr(ty)
+            b.push(' ')
+            b.appendStr(sym)
+            b.push('(')
+            b.appendStr(ty)
+            b.push(')')
+            unsafe cg.externalDecls.set(sym, __str_to_ptr(b.toString()))
+        }
+    }
+
+    func emitMathBinaryDecl(cg: *codegen_types.CodeGen, sym: string, ty: string) {
+        if !cg.externalDecls.has(sym) {
+            b := arena_list.newArenaBuf(cg.arena, 80)
+            b.appendStr("declare ")
+            b.appendStr(ty)
+            b.push(' ')
+            b.appendStr(sym)
+            b.push('(')
+            b.appendStr(ty)
+            b.appendStr(", ")
+            b.appendStr(ty)
+            b.push(')')
+            unsafe cg.externalDecls.set(sym, __str_to_ptr(b.toString()))
+        }
+    }
+
+    func emitMathUnaryCall(cg: *codegen_types.CodeGen, sym: string, ty: string, arg: string) string {
+        emitMathUnaryDecl(cg, sym, ty)
+        dst := cg.newTemp()
+        b := arena_list.newArenaBuf(cg.arena, 80)
+        b.appendStr(dst)
+        b.appendStr(" = call ")
+        b.appendStr(ty)
+        b.push(' ')
+        b.appendStr(sym)
+        b.push('(')
+        b.appendStr(ty)
+        b.push(' ')
+        b.appendStr(arg)
+        b.push(')')
+        cg.pushInstr(cg.curBB(), b.toString())
+        dst
+    }
+
+    func emitMathBinaryCall(cg: *codegen_types.CodeGen, sym: string, ty: string, a0: string, a1: string) string {
+        emitMathBinaryDecl(cg, sym, ty)
+        dst := cg.newTemp()
+        b := arena_list.newArenaBuf(cg.arena, 96)
+        b.appendStr(dst)
+        b.appendStr(" = call ")
+        b.appendStr(ty)
+        b.push(' ')
+        b.appendStr(sym)
+        b.push('(')
+        b.appendStr(ty)
+        b.push(' ')
+        b.appendStr(a0)
+        b.appendStr(", ")
+        b.appendStr(ty)
+        b.push(' ')
+        b.appendStr(a1)
+        b.push(')')
+        cg.pushInstr(cg.curBB(), b.toString())
+        dst
+    }
+
+    func emitFpConvert(cg: *codegen_types.CodeGen, op: string, fromTy: string, val: string, toTy: string) string {
+        dst := cg.newTemp()
+        b := arena_list.newArenaBuf(cg.arena, 64)
+        b.appendStr(dst)
+        b.appendStr(" = ")
+        b.appendStr(op)
+        b.push(' ')
+        b.appendStr(fromTy)
+        b.push(' ')
+        b.appendStr(val)
+        b.appendStr(" to ")
+        b.appendStr(toTy)
+        cg.pushInstr(cg.curBB(), b.toString())
+        dst
+    }
+
+    func emitBitcast(cg: *codegen_types.CodeGen, fromTy: string, val: string, toTy: string) string {
+        dst := cg.newTemp()
+        b := arena_list.newArenaBuf(cg.arena, 64)
+        b.appendStr(dst)
+        b.appendStr(" = bitcast ")
+        b.appendStr(fromTy)
+        b.push(' ')
+        b.appendStr(val)
+        b.appendStr(" to ")
+        b.appendStr(toTy)
+        cg.pushInstr(cg.curBB(), b.toString())
+        dst
+    }
+
+    func isLlvmFloatIntrinsic(mNm: string) bool {
+        mNm == "sqrt" || mNm == "floor" || mNm == "ceil" || mNm == "round" || mNm == "trunc" ||
+        mNm == "sin" || mNm == "cos" || mNm == "log" || mNm == "log2" || mNm == "log10" ||
+        mNm == "exp" || mNm == "pow"
+    }
+
+    func floatMathSymbol(cg: *codegen_types.CodeGen, mNm: string, callF32: bool) string {
+        if isLlvmFloatIntrinsic(mNm) {
+            suf := if callF32 : ".f32" ? ".f64"
+            return arena_list.arenaConcat(cg.arena, arena_list.arenaConcat(cg.arena, "@llvm.", mNm), suf)
+        }
+        if !callF32 {
+            return arena_list.arenaConcat(cg.arena, "@", mNm)
+        }
+        if mNm == "hypot" && cg.tgt.os == "windows" {
+            return "@_hypotf"
+        }
+        arena_list.arenaConcat(cg.arena, arena_list.arenaConcat(cg.arena, "@", mNm), "f")
+    }
+
+    func emitNumericMethod(cg: *codegen_types.CodeGen, ce: *ast.ExprNode, fnE: *ast.ExprNode, recvType: *types.Type, rawArgs: *ast.ExprIdList) *codegen_types.IRValue {
+        mNm := fnE.text
+        let T: *types.Type = recvType
+        if mNm == "isNan" || mNm == "isInf" || mNm == "isFinite" {
+            if T.untyped {
+                T = codegen_ops.tyF64(cg.arena)
+            }
+        } else {
+            unsafe ntPtr := cg.nodeTypes.get(ce as *u8)
+            if ntPtr != null {
+                unsafe T = ntPtr as *types.Type
+            } else if T.untyped {
+                if T.kind == types.KIND_FLOAT {
+                    T = codegen_ops.tyF64(cg.arena)
+                } else {
+                    T = codegen_ops.tyI32(cg.arena)
+                }
+            }
+        }
+        llvmTy := cg.llvmTypeFromSibe(T)
+        let rv: *codegen_types.IRValue = codegen_ops.unwrapOptional(cg, generateExpressionWithTarget(cg, fnE.left, T))
+        if rv.sibeType != null && rv.sibeType.kind == types.KIND_POINTER {
+            loaded := cg.newTemp()
+            cg.emitLoad(cg.curBB(), loaded, rv.reg, llvmTy)
+            rv = codegen_types.newIRVal(cg.arena, loaded, llvmTy, T)
+        }
+        rv = codegen_ops.coerceValue(cg, rv, T)
+
+        if T.kind == types.KIND_INT {
+            if mNm == "abs" {
+                // Wrapping negation (no nsw) so MIN.abs() == MIN
+                neg := cg.newTemp()
+                cg.emitTypedOp(cg.curBB(), neg, "sub", llvmTy, "0", rv.reg)
+                isNeg := cg.newTemp()
+                cg.emitTypedICmp(cg.curBB(), isNeg, "slt", llvmTy, rv.reg, "0")
+                res := cg.newTemp()
+                emitSelect(cg, cg.curBB(), res, isNeg, llvmTy, neg, rv.reg)
+                return codegen_types.newIRVal(cg.arena, res, llvmTy, T)
+            }
+            if mNm == "min" || mNm == "max" {
+                a0 := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), T), T)
+                pred := if mNm == "min" : (if T.signed : "slt" ? "ult") ? (if T.signed : "sgt" ? "ugt")
+                cmp := cg.newTemp()
+                cg.emitTypedICmp(cg.curBB(), cmp, pred, llvmTy, rv.reg, a0.reg)
+                res := cg.newTemp()
+                emitSelect(cg, cg.curBB(), res, cmp, llvmTy, rv.reg, a0.reg)
+                return codegen_types.newIRVal(cg.arena, res, llvmTy, T)
+            }
+            if mNm == "clamp" {
+                lo := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), T), T)
+                hi := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), T), T)
+                gtPred := if T.signed : "sgt" ? "ugt"
+                ltPred := if T.signed : "slt" ? "ult"
+                bad := cg.newTemp()
+                cg.emitTypedICmp(cg.curBB(), bad, gtPred, llvmTy, lo.reg, hi.reg)
+                badBB := cg.newBasicBlock("clamp.bad")
+                okBB := cg.newBasicBlock("clamp.ok")
+                unsafe let fc: *codegen_types.FunctionContext = cg.currentFunc as *codegen_types.FunctionContext
+                cg.emitCondBr(cg.curBB(), bad, badBB.name, okBB.name)
+                fc.currentBB = badBB
+                unsafe fc.blocks.push(badBB as *u8)
+                emitGenericOobPanic(cg, "panic: clamp: min is greater than max\n")
+                fc.currentBB = okBB
+                unsafe fc.blocks.push(okBB as *u8)
+                gt := cg.newTemp()
+                cg.emitTypedICmp(cg.curBB(), gt, gtPred, llvmTy, rv.reg, hi.reg)
+                s1 := cg.newTemp()
+                emitSelect(cg, okBB, s1, gt, llvmTy, hi.reg, rv.reg)
+                lt := cg.newTemp()
+                cg.emitTypedICmp(cg.curBB(), lt, ltPred, llvmTy, rv.reg, lo.reg)
+                res := cg.newTemp()
+                emitSelect(cg, okBB, res, lt, llvmTy, lo.reg, s1)
+                return codegen_types.newIRVal(cg.arena, res, llvmTy, T)
+            }
+            return rv
+        }
+
+        // Float methods
+        isF32 := T.bits == 32
+        fTy := if isF32 : "float" ? "double"
+        intTy := if isF32 : "i32" ? "i64"
+        if mNm == "abs" {
+            sym := if isF32 : "@llvm.fabs.f32" ? "@llvm.fabs.f64"
+            res := emitMathUnaryCall(cg, sym, fTy, rv.reg)
+            return codegen_types.newIRVal(cg.arena, res, fTy, T)
+        }
+        if mNm == "isNan" {
+            res := cg.newTemp()
+            emitFCmp(cg, cg.curBB(), res, "uno", fTy, rv.reg, rv.reg)
+            return codegen_types.newIRVal(cg.arena, res, "i1", codegen_ops.tyBool(cg.arena))
+        }
+        if mNm == "isInf" || mNm == "isFinite" {
+            magMask := if isF32 : "2147483647" ? "9223372036854775807"
+            infBits := if isF32 : "2139095040" ? "9218868437227405312"
+            bits := emitBitcast(cg, fTy, rv.reg, intTy)
+            mag := cg.newTemp()
+            cg.emitTypedOp(cg.curBB(), mag, "and", intTy, bits, magMask)
+            res := cg.newTemp()
+            pred := if mNm == "isInf" : "eq" ? "ult"
+            cg.emitTypedICmp(cg.curBB(), res, pred, intTy, mag, infBits)
+            return codegen_types.newIRVal(cg.arena, res, "i1", codegen_ops.tyBool(cg.arena))
+        }
+        if mNm == "min" || mNm == "max" {
+            // IEEE-754-2019: propagate NaN, tiebreak -0.0 < +0.0, no libm
+            bVal := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), T), T)
+            aNan := cg.newTemp()
+            emitFCmp(cg, cg.curBB(), aNan, "uno", fTy, rv.reg, rv.reg)
+            bNan := cg.newTemp()
+            emitFCmp(cg, cg.curBB(), bNan, "uno", fTy, bVal.reg, bVal.reg)
+            cmpPred := if mNm == "min" : "olt" ? "ogt"
+            aCmpB := cg.newTemp()
+            emitFCmp(cg, cg.curBB(), aCmpB, cmpPred, fTy, rv.reg, bVal.reg)
+            bCmpA := cg.newTemp()
+            emitFCmp(cg, cg.curBB(), bCmpA, cmpPred, fTy, bVal.reg, rv.reg)
+            aBits := emitBitcast(cg, fTy, rv.reg, intTy)
+            aNeg := cg.newTemp()
+            cg.emitTypedICmp(cg.curBB(), aNeg, "slt", intTy, aBits, "0")
+            eqPick := cg.newTemp()
+            if mNm == "min" {
+                emitSelect(cg, cg.curBB(), eqPick, aNeg, fTy, rv.reg, bVal.reg)
+            } else {
+                emitSelect(cg, cg.curBB(), eqPick, aNeg, fTy, bVal.reg, rv.reg)
+            }
+            step1 := cg.newTemp()
+            emitSelect(cg, cg.curBB(), step1, bCmpA, fTy, bVal.reg, eqPick)
+            ord := cg.newTemp()
+            emitSelect(cg, cg.curBB(), ord, aCmpB, fTy, rv.reg, step1)
+            nb := cg.newTemp()
+            emitSelect(cg, cg.curBB(), nb, bNan, fTy, bVal.reg, ord)
+            res := cg.newTemp()
+            emitSelect(cg, cg.curBB(), res, aNan, fTy, rv.reg, nb)
+            return codegen_types.newIRVal(cg.arena, res, fTy, T)
+        }
+        if mNm == "clamp" {
+            lo := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), T), T)
+            hi := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), T), T)
+            // ugt triggers on lo > hi OR lo is NaN OR hi is NaN
+            bad := cg.newTemp()
+            emitFCmp(cg, cg.curBB(), bad, "ugt", fTy, lo.reg, hi.reg)
+            badBB := cg.newBasicBlock("fclamp.bad")
+            okBB := cg.newBasicBlock("fclamp.ok")
+            unsafe let fc: *codegen_types.FunctionContext = cg.currentFunc as *codegen_types.FunctionContext
+            cg.emitCondBr(cg.curBB(), bad, badBB.name, okBB.name)
+            fc.currentBB = badBB
+            unsafe fc.blocks.push(badBB as *u8)
+            emitGenericOobPanic(cg, "panic: clamp: min is greater than max or NaN\n")
+            fc.currentBB = okBB
+            unsafe fc.blocks.push(okBB as *u8)
+            xNan := cg.newTemp()
+            emitFCmp(cg, okBB, xNan, "uno", fTy, rv.reg, rv.reg)
+            gt := cg.newTemp()
+            emitFCmp(cg, okBB, gt, "ogt", fTy, rv.reg, hi.reg)
+            s1 := cg.newTemp()
+            emitSelect(cg, okBB, s1, gt, fTy, hi.reg, rv.reg)
+            lt := cg.newTemp()
+            emitFCmp(cg, okBB, lt, "olt", fTy, rv.reg, lo.reg)
+            s2 := cg.newTemp()
+            emitSelect(cg, okBB, s2, lt, fTy, lo.reg, s1)
+            res := cg.newTemp()
+            emitSelect(cg, okBB, res, xNan, fTy, rv.reg, s2)
+            return codegen_types.newIRVal(cg.arena, res, fTy, T)
+        }
+
+        // Float libm / intrinsic calls; Windows x86 UCRT lacks most *f symbols, so promote via double
+        promoteWinX86 := isF32 && cg.tgt.os == "windows" && cg.tgt.arch == "x86"
+        callF32 := isF32 && !promoteWinX86
+        callTy := if callF32 : "float" ? "double"
+        sym := floatMathSymbol(cg, mNm, callF32)
+        arg0 := if promoteWinX86 : emitFpConvert(cg, "fpext", "float", rv.reg, "double") ? rv.reg
+        let callRes: string = ""
+        if mNm == "pow" || mNm == "atan2" || mNm == "hypot" {
+            a1Val := codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), T), T)
+            arg1 := if promoteWinX86 : emitFpConvert(cg, "fpext", "float", a1Val.reg, "double") ? a1Val.reg
+            callRes = emitMathBinaryCall(cg, sym, callTy, arg0, arg1)
+        } else {
+            callRes = emitMathUnaryCall(cg, sym, callTy, arg0)
+        }
+        res := if promoteWinX86 : emitFpConvert(cg, "fptrunc", "double", callRes, "float") ? callRes
+        codegen_types.newIRVal(cg.arena, res, fTy, T)
+    }
+
     func generateCallExpression(cg: *codegen_types.CodeGen, ce: *ast.ExprNode) *codegen_types.IRValue {
         rawArgs := if ce.exprItems != null : ce.exprItems as *ast.ExprIdList ? ast.newExprIdList(cg.arena, 2)
         if !ast.isNoExpr(ce.left) {
@@ -3407,6 +3738,9 @@ vb.appendStr("__")
                         cg.emitLoad(okBB, ch, ep, "i8")
                         return codegen_types.newIRVal(cg.arena, ch, "i8", codegen_ops.tyU8(cg.arena))
                     }
+                }
+                if structType.kind == types.KIND_INT || structType.kind == types.KIND_FLOAT {
+                    return emitNumericMethod(cg, ce, fnE, structType, rawArgs)
                 }
                 // Monomorphized generic container methods: List<T> and Map<T>
                 if structType.kind == types.KIND_GENERIC && structType.elem != null {

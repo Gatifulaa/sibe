@@ -18,6 +18,7 @@ pub {
         pub verifyIr: bool,
         pub staticCrt: bool,
         pub hasMain: bool,
+        pub needMath: bool,
         pub extraLinkInputs: *arena_list.ArenaList
     }
 
@@ -55,6 +56,7 @@ pub {
         o.verifyIr = false
         o.staticCrt = false
         o.hasMain = true
+        o.needMath = false
         o.extraLinkInputs = arena_list.newArenaList(a, 4)
         o
     }
@@ -1538,6 +1540,9 @@ pub {
         while di < lres.libDirs.len() {
             pushStr(args, arena_list.arenaConcat(a, "-L", getStr(lres.libDirs, di)))
             di = di + 1
+        }
+        if opts.needMath {
+            pushStr(args, "-lm")
         }
         pushStr(args, "-lpthread")
         pushStr(args, "-lc")
