@@ -8,13 +8,13 @@ pub {
     }
 
     func atomicI64(init: i64) AtomicI64 {
-        let p: *i64 = box(init)
+        unsafe let p: *i64 = box(init)
         AtomicI64{inner: p}
     }
 
     func atomicBool(init: bool) AtomicBool {
         iv := if init : i64(1) ? i64(0)
-        let p: *i64 = box(iv)
+        unsafe let p: *i64 = box(iv)
         AtomicBool{inner: p}
     }
 }

@@ -99,18 +99,20 @@ pub {
     }
 
     func arrayVal() JsonValue {
+        unsafe arrP := box(list.newPtrList())
         JsonValue{
             kind: JSON_ARRAY,
             boolVal: false,
             intVal: 0,
             rawNum: "",
             strVal: "",
-            arr: box(list.newPtrList()),
+            arr: arrP,
             obj: null
         }
     }
 
     func objectVal() JsonValue {
+        unsafe objP := box(map.newStrMap())
         JsonValue{
             kind: JSON_OBJECT,
             boolVal: false,
@@ -118,7 +120,7 @@ pub {
             rawNum: "",
             strVal: "",
             arr: null,
-            obj: box(map.newStrMap())
+            obj: objP
         }
     }
 

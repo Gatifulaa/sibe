@@ -420,6 +420,18 @@ pub impl OwnershipTracker {
             i = i + 1
         }
         ot.borrows = keep
+        let vi: usize = 0
+        while vi < ot.vars.keys.len() {
+            kp := ot.vars.keys.get(vi)
+            vOpt := ot.vars.get(kp)
+            if vOpt != null {
+                unsafe vo := vOpt as *VarOwnership
+                if vo.scopeDepth >= ot.scopeDepth && vo.borrowedFrom != null && vo.borrowedFrom.len() > 0 {
+                    vo.borrowedFrom.clear()
+                }
+            }
+            vi = vi + 1
+        }
         if ot.scopeDepth > 0 {
             ot.scopeDepth = ot.scopeDepth - 1
         }

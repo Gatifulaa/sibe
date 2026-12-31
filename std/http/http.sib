@@ -751,45 +751,42 @@ pub {
     func listen(addr:: string, backlog: i32 = 64) Server {
         pa := parseBindAddr(addr)
         if !pa.ok {
-            return Server{
-                inner: box(ServerInner{
-                    ok: false,
-                    errMsg: pa.errMsg.copy(),
-                    addr: addr,
-                    boundPort: 0,
-                    listener: null,
-                    routes: list.newPtrList(),
-                    readTimeoutMs: DEFAULT_HTTP_TIMEOUT_MS
-                })
-            }
-        }
-        lOpt := net.listen(pa.host, pa.port, backlog)
-        if lOpt == null {
-            return Server{
-                inner: box(ServerInner{
-                    ok: false,
-                    errMsg: bytes.strConcat("failed to listen on ", addr),
-                    addr: addr,
-                    boundPort: 0,
-                    listener: null,
-                    routes: list.newPtrList(),
-                    readTimeoutMs: DEFAULT_HTTP_TIMEOUT_MS
-                })
-            }
-        }
-        let l: net.TcpListener = lOpt
-        bp := l.localPort()
-        Server{
-            inner: box(ServerInner{
-                ok: true,
-                errMsg: "",
+            unsafe innerP := box(ServerInner{
+                ok: false,
+                errMsg: pa.errMsg.copy(),
                 addr: addr,
-                boundPort: bp,
-                listener: l,
+                boundPort: 0,
+                listener: null,
                 routes: list.newPtrList(),
                 readTimeoutMs: DEFAULT_HTTP_TIMEOUT_MS
             })
+            return Server{ inner: innerP }
         }
+        lOpt := net.listen(pa.host, pa.port, backlog)
+        if lOpt == null {
+            unsafe innerP := box(ServerInner{
+                ok: false,
+                errMsg: bytes.strConcat("failed to listen on ", addr),
+                addr: addr,
+                boundPort: 0,
+                listener: null,
+                routes: list.newPtrList(),
+                readTimeoutMs: DEFAULT_HTTP_TIMEOUT_MS
+            })
+            return Server{ inner: innerP }
+        }
+        let l: net.TcpListener = lOpt
+        bp := l.localPort()
+        unsafe innerP := box(ServerInner{
+            ok: true,
+            errMsg: "",
+            addr: addr,
+            boundPort: bp,
+            listener: l,
+            routes: list.newPtrList(),
+            readTimeoutMs: DEFAULT_HTTP_TIMEOUT_MS
+        })
+        Server{ inner: innerP }
     }
 }
 
@@ -974,7 +971,7 @@ pub impl Server {
     }
 
     func handle(self: *Server, method: string, path:: string, handler: func(Request) Response) {
-        r := box(Route{
+        unsafe r := box(Route{
             method: bytes.strToUpper(bytes.strTrim(method)),
             path: path,
             handler: handler

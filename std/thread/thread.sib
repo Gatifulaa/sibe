@@ -12,18 +12,17 @@ pub {
     }
 
     func spawn(fn: func() i64) Thread {
-        let rPtr: *i64 = box(i64(0))
-        let dPtr: *i64 = box(i64(0))
+        unsafe let rPtr: *i64 = box(i64(0))
+        unsafe let dPtr: *i64 = box(i64(0))
         unsafe h := __thread_spawn(fn, rPtr as *u8, dPtr as *u8)
-        Thread{
-            inner: box(ThreadInner{
-                handle: h,
-                resultPtr: rPtr,
-                donePtr: dPtr,
-                joined: h == 0,
-                detached: false
-            })
-        }
+        unsafe inn := box(ThreadInner{
+            handle: h,
+            resultPtr: rPtr,
+            donePtr: dPtr,
+            joined: h == 0,
+            detached: false
+        })
+        Thread{ inner: inn }
     }
 
     func sleepMs(ms: i64) {

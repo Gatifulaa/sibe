@@ -271,9 +271,11 @@ pub impl StrList {
     // Must perform a deep copy of owned strings before automatic free is enabled.
     func clone(l: *StrList) StrList {
         let out: StrList = strListWithCap(if l.cap < 8 : usize(8) ? l.cap)
-        if l.len > 0 {
-            unsafe { __memcpy(out.items as *u8, l.items as *u8, l.len * sizeof(string)) }
-            out.len = l.len
+        let i: usize = 0
+        while i < l.len {
+            unsafe item := l.items[i]
+            out.push(item.copy())
+            i = i + 1
         }
         out
     }

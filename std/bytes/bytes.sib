@@ -980,4 +980,43 @@ pub {
     func lineStartOffset(text: string, targetLine: usize) usize {
         lspPosToOffset(text, targetLine, 0)
     }
+
+    // Owned NUL-terminated C string buffer. Rejects interior NUL bytes instead of truncating.
+    // Callers passing asPtr() to C must ensure C does not retain the pointer past CString lifetime.
+    struct CString {
+        ptr: *u8,
+        len: usize,
+        cap: usize
+    }
+
+    func toCString(s: string) !CString {
+        n := __str_len(s)
+        let i: usize = 0
+        while i < n {
+            if s.byteAt(i) == 0 {
+                return error(1, "CString: string contains interior NUL byte")
+            }
+            i = i + 1
+        }
+        unsafe buf := __alloc(n + 1)
+        unsafe isNull := __ptr_to_usize(buf) == 0
+        if isNull {
+            return error(2, "CString: out of memory")
+        }
+        if n > 0 {
+            unsafe __memcpy(buf, __str_to_ptr(s), n)
+        }
+        unsafe buf[n] = '\0'
+        CString{ptr: buf, len: n, cap: n + 1}
+    }
+}
+
+pub impl CString {
+    unsafe func asPtr(self: *CString) *u8 {
+        self.ptr
+    }
+
+    func len(self: *CString) usize {
+        self.len
+    }
 }
