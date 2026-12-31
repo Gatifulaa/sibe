@@ -115,6 +115,7 @@ pub {
         pub isVerifiedRef: bool,
         pub isBorrowedStr: bool,
         pub isBorrowedStrParam: bool,
+        pub isBorrowedVal: bool,
         pub isMoveOnlyClosure: bool,
         pub isSendSafeClosure: bool,
         pub hasClosureInfo: bool,
@@ -420,6 +421,18 @@ pub impl OwnershipTracker {
             i = i + 1
         }
         ot.borrows = keep
+        let vi: usize = 0
+        while vi < ot.vars.keys.len() {
+            kp := ot.vars.keys.get(vi)
+            vOpt := ot.vars.get(kp)
+            if vOpt != null {
+                unsafe vo := vOpt as *VarOwnership
+                if vo.scopeDepth >= ot.scopeDepth && vo.borrowedFrom != null && vo.borrowedFrom.len() > 0 {
+                    vo.borrowedFrom.clear()
+                }
+            }
+            vi = vi + 1
+        }
         if ot.scopeDepth > 0 {
             ot.scopeDepth = ot.scopeDepth - 1
         }
@@ -601,6 +614,20 @@ pub impl OwnershipTracker {
         if vOpt == null { return false }
         unsafe vo := vOpt as *VarOwnership
         vo.isBorrowedStr
+    }
+
+    func setBorrowedVal(ot: *OwnershipTracker, sym: *Symbol, v: bool) {
+        unsafe vOpt := ot.vars.get(sym as *u8)
+        if vOpt == null { return }
+        unsafe vo := vOpt as *VarOwnership
+        vo.isBorrowedVal = v
+    }
+
+    func isBorrowedValVar(ot: *OwnershipTracker, sym: *Symbol) bool {
+        unsafe vOpt := ot.vars.get(sym as *u8)
+        if vOpt == null { return false }
+        unsafe vo := vOpt as *VarOwnership
+        vo.isBorrowedVal
     }
 
     func isBorrowedStrParamOnly(ot: *OwnershipTracker, sym: *Symbol) bool {

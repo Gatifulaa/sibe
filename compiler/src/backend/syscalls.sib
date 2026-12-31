@@ -53,7 +53,18 @@ pub {
     func newSyscallGen(arena: *mem.Arena, tgt: target.Target, opaquePtrs: bool) *SyscallGen {
         unsafe g := arena_list.arenaAllocZeroed(arena, sizeof(SyscallGen)) as *SyscallGen
         g.arena = arena
-        g.target = tgt
+        g.target = target.Target {
+            os: arena_list.arenaDupStr(arena, tgt.os),
+            arch: arena_list.arenaDupStr(arena, tgt.arch),
+            triple: arena_list.arenaDupStr(arena, tgt.triple),
+            dataLayout: arena_list.arenaDupStr(arena, tgt.dataLayout),
+            objExt: arena_list.arenaDupStr(arena, tgt.objExt),
+            exeExt: arena_list.arenaDupStr(arena, tgt.exeExt),
+            lldMachine: arena_list.arenaDupStr(arena, tgt.lldMachine),
+            dynamicLinker: arena_list.arenaDupStr(arena, tgt.dynamicLinker),
+            valid: tgt.valid,
+            errMsg: arena_list.arenaDupStr(arena, tgt.errMsg)
+        }
         g.opaquePtrs = opaquePtrs
         g
     }
@@ -171,6 +182,37 @@ pub impl SyscallGen {
         pp := g.ptrTo(p)
 
         if g.target.os != "windows" {
+            if g.needAlloc {
+                let cPat: string = if g.target.arch == "x86" : "declare {P} @calloc(i32, i32)" ? "declare {P} @calloc(i64, i64)"
+                let mPat: string = if g.target.arch == "x86" : "declare {P} @malloc(i32)" ? "declare {P} @malloc(i64)"
+                bCal := arena_list.newArenaBuf(g.arena, 64)
+                syscalls_exec.appendSubst(bCal, cPat, p, "", "", "", "", "")
+                sCal := bCal.toString()
+                if !seen.has(sCal) {
+                    unsafe {
+                        seen.set(sCal, __str_to_ptr(sCal))
+                        decls.push(__str_to_ptr(sCal))
+                    }
+                }
+                bMal := arena_list.newArenaBuf(g.arena, 64)
+                syscalls_exec.appendSubst(bMal, mPat, p, "", "", "", "", "")
+                sMal := bMal.toString()
+                if !seen.has(sMal) {
+                    unsafe {
+                        seen.set(sMal, __str_to_ptr(sMal))
+                        decls.push(__str_to_ptr(sMal))
+                    }
+                }
+                bFr := arena_list.newArenaBuf(g.arena, 64)
+                syscalls_exec.appendSubst(bFr, "declare void @free({P})", p, "", "", "", "", "")
+                sFr := bFr.toString()
+                if !seen.has(sFr) {
+                    unsafe {
+                        seen.set(sFr, __str_to_ptr(sFr))
+                        decls.push(__str_to_ptr(sFr))
+                    }
+                }
+            }
             if g.needDir {
                 b1 := arena_list.newArenaBuf(g.arena, 64)
                 syscalls_exec.appendSubst(b1, "declare {P} @opendir({P})", p, "", "", "", "", "")
@@ -288,16 +330,20 @@ pub impl SyscallGen {
             raw.push("declare {WCC}void @ExitProcess(i32) noreturn")
         }
         if g.needAlloc {
+            raw.push("declare {WCC}{P} @GetProcessHeap()")
             if isWinX86 {
-                raw.push("declare {WCC}{P} @VirtualAlloc({P}, i32, i32, i32)")
+                raw.push("declare {WCC}{P} @HeapAlloc({P}, i32, i32)")
             } else {
-                raw.push("declare {P} @VirtualAlloc({P}, i64, i32, i32)")
+                raw.push("declare {P} @HeapAlloc({P}, i32, i64)")
             }
+            raw.push("declare {WCC}i32 @HeapFree({P}, i32, {P})")
         }
         if g.needMemArena {
             if isWinX86 {
+                raw.push("declare {WCC}{P} @VirtualAlloc({P}, i32, i32, i32)")
                 raw.push("declare {WCC}i32 @VirtualFree({P}, i32, i32)")
             } else {
+                raw.push("declare {P} @VirtualAlloc({P}, i64, i32, i32)")
                 raw.push("declare i32 @VirtualFree({P}, i64, i32)")
             }
         }
@@ -395,10 +441,7 @@ pub impl SyscallGen {
         p := g.i8p()
         pp := g.ptrTo(p)
         b := arena_list.newArenaBuf(g.arena, 512)
-        if g.needAlloc {
-            syscalls_exec.appendSubst(b, "@__sibe_arena_ptr = internal global {P} null, align 8\n", p, "", "", pp, "", "")
-            b.appendLine("@__sibe_arena_rem = internal global i64 0, align 8")
-            b.appendLine("@__sibe_alloc_lock = internal global i64 0, align 8")
+        if g.needThread {
             b.appendLine("@__sibe_mt_active = internal global i8 0, align 1")
         }
         if g.needArgs || g.needEnv || g.needExec {
@@ -437,7 +480,14 @@ pub impl SyscallGen {
         }
         if g.needWrite { t.appendLine("declare i64 @__sibe_sys_write(i32, {P}, i64)") }
         if g.needExit { t.appendLine("declare void @__sibe_sys_exit(i32) noreturn") }
-        if g.needAlloc { t.appendLine("declare {P} @__sibe_alloc(i64)") }
+        if g.needAlloc {
+            t.appendLine("declare {P} @__sibe_alloc(i64)")
+            t.appendLine("declare {P} @__sibe_alloc_raw(i64)")
+            t.appendLine("declare void @__sibe_free({P})")
+            t.appendLine("declare void @__sibe_atomic_retain({P})")
+            t.appendLine("declare void @__sibe_closure_retain({P})")
+            t.appendLine("declare void @__sibe_closure_release({P})")
+        }
         if g.needMemcpy { t.appendLine("declare void @__sibe_memcpy({P}, {P}, i64)") }
         if g.needStrLen { t.appendLine("declare i64 @__sibe_strlen({P})") }
         if g.needStrEq { t.appendLine("declare i1 @__sibe_str_eq({P}, {P})") }
@@ -715,75 +765,155 @@ pub impl SyscallGen {
         t.toString()
     }
 
-    func emitArenaAlloc(g: *SyscallGen) string {
+    func emitHeapAlloc(g: *SyscallGen) string {
         p := g.i8p()
-        pp := g.ptrTo(p)
-        p64 := g.ptrTo("i64")
-        t := arena_list.newArenaBuf(g.arena, 1536)
+        isX86 := g.target.arch == "x86"
+        wcc := if isX86 : "x86_stdcallcc " ? ""
+        maxSz := if isX86 : "4294967295" ? "9223372036854775792"
+        t := arena_list.newArenaBuf(g.arena, 2048)
+
+        // Zero-initialized allocation: @__sibe_alloc(i64 %size)
         t.appendLine("define internal {P} @__sibe_alloc(i64 %size) nounwind {")
         t.appendLine("entry:")
-        t.appendLine("  %too_big = icmp ugt i64 %size, 9223372036854775792")
+        t.appendStr("  %too_big = icmp ugt i64 %size, ")
+        t.appendLine(maxSz)
         t.appendLine("  br i1 %too_big, label %oom, label %size_ok")
         t.appendLine("size_ok:")
         t.appendLine("  %is_zero = icmp ule i64 %size, 0")
         t.appendLine("  %req = select i1 %is_zero, i64 1, i64 %size")
-        t.appendLine("  %p7 = add i64 %req, 7")
-        t.appendLine("  %aligned = and i64 %p7, -8")
-        t.appendLine("  %mt = load i8, {P} @__sibe_mt_active, align 1")
-        t.appendLine("  %is_mt = icmp ne i8 %mt, 0")
-        t.appendLine("  br i1 %is_mt, label %spin_lock, label %locked")
-        t.appendLine("spin_lock:")
-        t.appendLine("  %cas = cmpxchg {P64} @__sibe_alloc_lock, i64 0, i64 1 acquire monotonic, align 8")
-        t.appendLine("  %got_lock = extractvalue { i64, i1 } %cas, 1")
-        t.appendLine("  br i1 %got_lock, label %locked, label %spin_lock")
-        t.appendLine("locked:")
-        t.appendLine("  %rem = load i64, {P64} @__sibe_arena_rem, align 8")
-        t.appendLine("  %has_space = icmp uge i64 %rem, %aligned")
-        t.appendLine("  br i1 %has_space, label %fast, label %slow")
-        t.appendLine("fast:")
-        t.appendLine("  %cur = load {P}, {PP} @__sibe_arena_ptr, align 8")
-        t.appendLine("  %next = getelementptr inbounds i8, {P} %cur, i64 %aligned")
-        t.appendLine("  %new_rem = sub i64 %rem, %aligned")
-        t.appendLine("  store {P} %next, {PP} @__sibe_arena_ptr, align 8")
-        t.appendLine("  store i64 %new_rem, {P64} @__sibe_arena_rem, align 8")
-        t.appendLine("  br i1 %is_mt, label %fast_unlock, label %fast_ret")
-        t.appendLine("fast_unlock:")
-        t.appendLine("  store atomic i64 0, {P64} @__sibe_alloc_lock release, align 8")
-        t.appendLine("  ret {P} %cur")
-        t.appendLine("fast_ret:")
-        t.appendLine("  ret {P} %cur")
-        t.appendLine("slow:")
-        t.appendLine("  %use_chunk = icmp ule i64 %aligned, 262144")
-        t.appendLine("  %alloc_sz = select i1 %use_chunk, i64 262144, i64 %aligned")
-        t.appendLine("  %mem = call {P} @__sibe_sys_mmap(i64 %alloc_sz)")
-        t.appendLine("  %is_null = icmp eq {P} %mem, null")
-        t.appendLine("  br i1 %is_null, label %oom_locked, label %mmap_ok")
-        t.appendLine("mmap_ok:")
-        t.appendLine("  br i1 %use_chunk, label %update_arena, label %ret_direct")
-        t.appendLine("update_arena:")
-        t.appendLine("  %next2 = getelementptr inbounds i8, {P} %mem, i64 %aligned")
-        t.appendLine("  %rem2 = sub i64 262144, %aligned")
-        t.appendLine("  store {P} %next2, {PP} @__sibe_arena_ptr, align 8")
-        t.appendLine("  store i64 %rem2, {P64} @__sibe_arena_rem, align 8")
-        t.appendLine("  br label %ret_direct")
-        t.appendLine("ret_direct:")
-        t.appendLine("  br i1 %is_mt, label %ret_unlock, label %ret_done")
-        t.appendLine("ret_unlock:")
-        t.appendLine("  store atomic i64 0, {P64} @__sibe_alloc_lock release, align 8")
+        if g.target.os == "windows" {
+            t.appendLine("  %heap = call {WCC}{P} @GetProcessHeap()")
+            t.appendLine("  %no_heap = icmp eq {P} %heap, null")
+            t.appendLine("  br i1 %no_heap, label %oom, label %do_alloc")
+            t.appendLine("do_alloc:")
+            if isX86 {
+                t.appendLine("  %req32 = trunc i64 %req to i32")
+                t.appendLine("  %mem = call {WCC}{P} @HeapAlloc({P} %heap, i32 8, i32 %req32)")
+            } else {
+                t.appendLine("  %mem = call {P} @HeapAlloc({P} %heap, i32 8, i64 %req)")
+            }
+        } else {
+            if isX86 {
+                t.appendLine("  %req32 = trunc i64 %req to i32")
+                t.appendLine("  %mem = call {P} @calloc(i32 1, i32 %req32)")
+            } else {
+                t.appendLine("  %mem = call {P} @calloc(i64 1, i64 %req)")
+            }
+        }
         t.appendLine("  ret {P} %mem")
-        t.appendLine("ret_done:")
-        t.appendLine("  ret {P} %mem")
-        t.appendLine("oom_locked:")
-        t.appendLine("  br i1 %is_mt, label %oom_unlock, label %oom")
-        t.appendLine("oom_unlock:")
-        t.appendLine("  store atomic i64 0, {P64} @__sibe_alloc_lock release, align 8")
-        t.appendLine("  ret {P} null")
         t.appendLine("oom:")
         t.appendLine("  ret {P} null")
         t.appendLine("}")
         t.appendLine("")
-        out := arena_list.newArenaBuf(g.arena, 1536)
-        syscalls_exec.appendSubst(out, t.toString(), p, "", p64, pp, "", "")
+
+        // Uninitialized allocation: @__sibe_alloc_raw(i64 %size)
+        t.appendLine("define internal {P} @__sibe_alloc_raw(i64 %size) nounwind {")
+        t.appendLine("entry:")
+        t.appendStr("  %too_big = icmp ugt i64 %size, ")
+        t.appendLine(maxSz)
+        t.appendLine("  br i1 %too_big, label %oom, label %size_ok")
+        t.appendLine("size_ok:")
+        t.appendLine("  %is_zero = icmp ule i64 %size, 0")
+        t.appendLine("  %req = select i1 %is_zero, i64 1, i64 %size")
+        if g.target.os == "windows" {
+            t.appendLine("  %heap = call {WCC}{P} @GetProcessHeap()")
+            t.appendLine("  %no_heap = icmp eq {P} %heap, null")
+            t.appendLine("  br i1 %no_heap, label %oom, label %do_alloc")
+            t.appendLine("do_alloc:")
+            if isX86 {
+                t.appendLine("  %req32 = trunc i64 %req to i32")
+                t.appendLine("  %mem = call {WCC}{P} @HeapAlloc({P} %heap, i32 0, i32 %req32)")
+            } else {
+                t.appendLine("  %mem = call {P} @HeapAlloc({P} %heap, i32 0, i64 %req)")
+            }
+        } else {
+            if isX86 {
+                t.appendLine("  %req32 = trunc i64 %req to i32")
+                t.appendLine("  %mem = call {P} @malloc(i32 %req32)")
+            } else {
+                t.appendLine("  %mem = call {P} @malloc(i64 %req)")
+            }
+        }
+        t.appendLine("  ret {P} %mem")
+        t.appendLine("oom:")
+        t.appendLine("  ret {P} null")
+        t.appendLine("}")
+        t.appendLine("")
+
+        // Null-safe deallocation: @__sibe_free({P} %ptr)
+        t.appendLine("define internal void @__sibe_free({P} %ptr) nounwind {")
+        t.appendLine("entry:")
+        t.appendLine("  %is_null = icmp eq {P} %ptr, null")
+        t.appendLine("  br i1 %is_null, label %done, label %do_free")
+        t.appendLine("do_free:")
+        if g.target.os == "windows" {
+            t.appendLine("  %heap = call {WCC}{P} @GetProcessHeap()")
+            t.appendLine("  %no_heap = icmp eq {P} %heap, null")
+            t.appendLine("  br i1 %no_heap, label %done, label %free_ok")
+            t.appendLine("free_ok:")
+            t.appendLine("  %ig = call {WCC}i32 @HeapFree({P} %heap, i32 0, {P} %ptr)")
+        } else {
+            t.appendLine("  call void @free({P} %ptr)")
+        }
+        t.appendLine("  br label %done")
+        t.appendLine("done:")
+        t.appendLine("  ret void")
+        t.appendLine("}")
+        t.appendLine("")
+
+        // Atomic refcount retain: @__sibe_atomic_retain({P} %inner)
+        t.appendLine("define internal void @__sibe_atomic_retain({P} %inner) nounwind {")
+        t.appendLine("entry:")
+        t.appendLine("  %is_null = icmp eq {P} %inner, null")
+        t.appendLine("  br i1 %is_null, label %done, label %do_ret")
+        t.appendLine("do_ret:")
+        t.appendLine("  %rp = getelementptr inbounds i8, {P} %inner, i64 8")
+        t.appendLine("  %old = atomicrmw add {P64} %rp, i64 1 monotonic, align 8")
+        t.appendLine("  br label %done")
+        t.appendLine("done:")
+        t.appendLine("  ret void")
+        t.appendLine("}")
+        t.appendLine("")
+
+        // Closure env retain: @__sibe_closure_retain({P} %env)
+        t.appendLine("define internal void @__sibe_closure_retain({P} %env) nounwind {")
+        t.appendLine("entry:")
+        t.appendLine("  %is_null = icmp eq {P} %env, null")
+        t.appendLine("  br i1 %is_null, label %done, label %do_ret")
+        t.appendLine("do_ret:")
+        t.appendLine("  %old = atomicrmw add {P64} %env, i64 1 monotonic, align 8")
+        t.appendLine("  br label %done")
+        t.appendLine("done:")
+        t.appendLine("  ret void")
+        t.appendLine("}")
+        t.appendLine("")
+
+        // Closure env release: @__sibe_closure_release({P} %env)
+        t.appendLine("define internal void @__sibe_closure_release({P} %env) nounwind {")
+        t.appendLine("entry:")
+        t.appendLine("  %is_null = icmp eq {P} %env, null")
+        t.appendLine("  br i1 %is_null, label %done, label %do_rel")
+        t.appendLine("do_rel:")
+        t.appendLine("  %old = atomicrmw sub {P64} %env, i64 1 acq_rel, align 8")
+        t.appendLine("  %is_last = icmp eq i64 %old, 1")
+        t.appendLine("  br i1 %is_last, label %drop_it, label %done")
+        t.appendLine("drop_it:")
+        t.appendLine("  %df_slot = getelementptr inbounds { i64, {P} }, {P} %env, i32 0, i32 1")
+        t.appendLine("  %drop_fn = load {P}, {PP} %df_slot, align 8")
+        t.appendLine("  %has_fn = icmp ne {P} %drop_fn, null")
+        t.appendLine("  br i1 %has_fn, label %call_drop, label %done")
+        t.appendLine("call_drop:")
+        t.appendLine("  call void %drop_fn({P} %env)")
+        t.appendLine("  br label %done")
+        t.appendLine("done:")
+        t.appendLine("  ret void")
+        t.appendLine("}")
+        t.appendLine("")
+
+        p64 := g.ptrTo("i64")
+        pp := g.ptrTo(p)
+        out := arena_list.newArenaBuf(g.arena, 3072)
+        syscalls_exec.appendSubstEx(out, t.toString(), p, "", p64, pp, "", "", wcc)
         out.toString()
     }
 
@@ -3111,10 +3241,10 @@ pub impl SyscallGen {
         if g.needWrite { b.appendStr(g.emitSysWrite()) }
         if g.needExit { b.appendStr(g.emitSysExit()) }
         if g.needAlloc {
-            b.appendStr(g.emitSysMmap())
-            b.appendStr(g.emitArenaAlloc())
+            b.appendStr(g.emitHeapAlloc())
         }
         if g.needMemArena {
+            b.appendStr(g.emitSysMmap())
             b.appendStr(g.emitSysMunmap())
             b.appendStr(g.emitMemArena())
         }

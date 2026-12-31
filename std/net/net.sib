@@ -204,6 +204,10 @@ pub impl TcpListener {
             l.fd = -1
         }
     }
+
+    func drop(self: *TcpListener) {
+        self.close()
+    }
 }
 
 pub impl TcpStream {
@@ -351,5 +355,9 @@ pub impl TcpStream {
             unsafe _ := __net_close(s.fd)
             s.fd = -1
         }
+    }
+
+    func drop(self: *TcpStream) {
+        self.close()
     }
 }

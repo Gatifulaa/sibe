@@ -8,13 +8,27 @@ pub {
     }
 
     func atomicI64(init: i64) AtomicI64 {
-        let p: *i64 = box(init)
+        unsafe raw := __alloc(16)
+        unsafe if __ptr_to_usize(raw) == 0 {
+            panic("atomic.atomicI64: out of memory")
+        }
+        unsafe let p: *i64 = raw as *i64
+        unsafe let rc: *i64 = __ptr_add(raw, usize(8)) as *i64
+        unsafe __atomic_store_i64(p, init)
+        unsafe __atomic_store_i64(rc, i64(1))
         AtomicI64{inner: p}
     }
 
     func atomicBool(init: bool) AtomicBool {
         iv := if init : i64(1) ? i64(0)
-        let p: *i64 = box(iv)
+        unsafe raw := __alloc(16)
+        unsafe if __ptr_to_usize(raw) == 0 {
+            panic("atomic.atomicBool: out of memory")
+        }
+        unsafe let p: *i64 = raw as *i64
+        unsafe let rc: *i64 = __ptr_add(raw, usize(8)) as *i64
+        unsafe __atomic_store_i64(p, iv)
+        unsafe __atomic_store_i64(rc, i64(1))
         AtomicBool{inner: p}
     }
 }
@@ -47,6 +61,16 @@ pub impl AtomicI64 {
     func swapIf(self: *AtomicI64, expected: i64, desired: i64) bool {
         unsafe ok := __atomic_cas_i64(self.inner, expected, desired)
         ok
+    }
+
+    func drop(self: *AtomicI64) {
+        unsafe raw := self.inner as *u8
+        unsafe if __ptr_to_usize(raw) == 0 { return }
+        unsafe rc := __ptr_add(raw, usize(8)) as *i64
+        unsafe old := __atomic_sub_i64(rc, i64(1))
+        if old == 1 {
+            unsafe __free(raw)
+        }
     }
 }
 
@@ -89,5 +113,15 @@ pub impl AtomicBool {
         des := if desired : i64(1) ? i64(0)
         unsafe ok := __atomic_cas_i64(self.inner, exp, des)
         ok
+    }
+
+    func drop(self: *AtomicBool) {
+        unsafe raw := self.inner as *u8
+        unsafe if __ptr_to_usize(raw) == 0 { return }
+        unsafe rc := __ptr_add(raw, usize(8)) as *i64
+        unsafe old := __atomic_sub_i64(rc, i64(1))
+        if old == 1 {
+            unsafe __free(raw)
+        }
     }
 }

@@ -94,7 +94,7 @@ func resolveGithubDep(a: *mem.Arena, d: *gtt.DepSpec, roots: *arena_list.ArenaLi
                     }
                     if take {
                         hasBest = true
-                        bestVer = svp.ver
+                        bestVer = semver.SemVer{major: svp.ver.major, minor: svp.ver.minor, patch: svp.ver.patch, pre: svp.ver.pre.copy()}
                         bestDir = candDir.copy()
                     }
                 }
@@ -140,7 +140,7 @@ func resolveGithubDep(a: *mem.Arena, d: *gtt.DepSpec, roots: *arena_list.ArenaLi
                         }
                         if take2 {
                             hasBest = true
-                            bestVer = svp.ver
+                            bestVer = semver.SemVer{major: svp.ver.major, minor: svp.ver.minor, patch: svp.ver.patch, pre: svp.ver.pre.copy()}
                             bestTag = tagName.copy()
                         }
                     }

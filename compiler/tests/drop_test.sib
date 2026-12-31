@@ -1,0 +1,396 @@
+import {
+    std/bytes
+    std/mem
+    frontend/parser
+    sema/sema
+}
+
+let gLog: [i64; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+let gLen: i64 = 0
+
+func resetLog() {
+    gLen = 0
+    let i: usize = 0
+    while i < usize(16) {
+        gLog[i] = 0
+        i = i + 1
+    }
+}
+
+func pushLog(id: i64) {
+    if gLen < 16 {
+        gLog[usize(gLen)] = id
+        gLen = gLen + 1
+    }
+}
+
+struct Tracked {
+    pub id: i64
+}
+
+impl Tracked {
+    func drop(self: *Tracked) {
+        pushLog(self.id)
+    }
+}
+
+func makeTracked(id: i64) Tracked {
+    Tracked { id: id }
+}
+
+func takeOwned(t:: Tracked) {
+    _ := t.id
+}
+
+func borrowOnly(t: Tracked) i64 {
+    t.id
+}
+
+struct Inner {
+    pub id: i64
+}
+
+impl Inner {
+    func drop(self: *Inner) {
+        pushLog(self.id)
+    }
+}
+
+struct Outer {
+    pub id: i64,
+    pub first: Inner,
+    pub second: Inner
+}
+
+impl Outer {
+    func drop(self: *Outer) {
+        pushLog(self.id)
+    }
+}
+
+enum Holder {
+    Empty,
+    Full(Tracked)
+}
+
+func makeFallible(ok: bool, id: i64) !Tracked {
+    if !ok {
+        return error(7, "boom")
+    }
+    makeTracked(id)
+}
+
+func earlyReturnHelper(flag: bool) Tracked {
+    a := makeTracked(10)
+    if flag {
+        b := makeTracked(20)
+        return a
+    }
+    b2 := makeTracked(30)
+    makeTracked(40)
+}
+
+func falliblePropHelper(ok: bool) !i64 {
+    a := makeTracked(100)
+    r := makeFallible(ok, 200)
+    r.id + a.id
+}
+
+func fallibleHandleHelper(ok: bool) i64 {
+    let r: Tracked = makeFallible(ok, 50)
+    if r == error {
+        r = makeTracked(60)
+    }
+    r.id
+}
+
+func assertSemaCode(a: *mem.Arena, src: string, name: string, code: string) {
+    prog := parser.parseProgram(a, src, name)
+    assertEq(prog.errors.len(), usize(0))
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assert(an.errors.len() >= 1, name)
+    let found: bool = false
+    let i: usize = 0
+    while i < an.errors.len() {
+        unsafe {
+            if bytes.strContains(__ptr_to_str(an.errors.get(i)), code) {
+                found = true
+            }
+        }
+        i = i + 1
+    }
+    assert(found, name)
+}
+
+@test
+func test_drop_lifo_and_nested_scopes() {
+    resetLog()
+    if true {
+        a := makeTracked(1)
+        b := makeTracked(2)
+        c := makeTracked(3)
+        _ := a.id + b.id + c.id
+    }
+    assertEq(gLen, i64(3))
+    assertEq(gLog[0], i64(3))
+    assertEq(gLog[1], i64(2))
+    assertEq(gLog[2], i64(1))
+
+    resetLog()
+    if true {
+        outer := makeTracked(1)
+        if true {
+            inner := makeTracked(2)
+            _ := inner.id
+        }
+        assertEq(gLen, i64(1))
+        assertEq(gLog[0], i64(2))
+        _ := outer.id
+    }
+    assertEq(gLen, i64(2))
+    assertEq(gLog[1], i64(1))
+}
+
+@test
+func test_drop_early_return_and_moved_return() {
+    resetLog()
+    if true {
+        res := earlyReturnHelper(true)
+        assertEq(res.id, i64(10))
+        // b (20) dropped on early return, a (10) moved out to caller
+        assertEq(gLen, i64(1))
+        assertEq(gLog[0], i64(20))
+    }
+    // Caller drops res (10) at scope exit
+    assertEq(gLen, i64(2))
+    assertEq(gLog[1], i64(10))
+
+    resetLog()
+    if true {
+        res2 := earlyReturnHelper(false)
+        assertEq(res2.id, i64(40))
+        assertEq(gLen, i64(2))
+        assertEq(gLog[0], i64(30))
+        assertEq(gLog[1], i64(10))
+    }
+    assertEq(gLen, i64(3))
+    assertEq(gLog[2], i64(40))
+}
+
+@test
+func test_drop_loops_break_and_continue() {
+    resetLog()
+    let i: i64 = 0
+    while i < 4 {
+        t := makeTracked(i + 1)
+        i = i + 1
+        if i == 2 {
+            continue
+        }
+        if i == 3 {
+            break
+        }
+        _ := t.id
+    }
+    assertEq(gLen, i64(3))
+    assertEq(gLog[0], i64(1))
+    assertEq(gLog[1], i64(2))
+    assertEq(gLog[2], i64(3))
+
+    resetLog()
+    for j in 0..4 {
+        t := makeTracked(i64(j) + 10)
+        if j == 1 {
+            continue
+        }
+        if j == 2 {
+            break
+        }
+        _ := t.id
+    }
+    assertEq(gLen, i64(3))
+    assertEq(gLog[0], i64(10))
+    assertEq(gLog[1], i64(11))
+    assertEq(gLog[2], i64(12))
+}
+
+func isPropErr(ok: bool) bool {
+    rBad := falliblePropHelper(ok)
+    if rBad == error { return true }
+    false
+}
+
+@test
+func test_drop_fallible_propagation_and_handler() {
+    resetLog()
+    assert(isPropErr(false), "expected error")
+    // Only a (100) dropped; failed makeFallible did not produce a live Tracked
+    assertEq(gLen, i64(1))
+    assertEq(gLog[0], i64(100))
+
+    resetLog()
+    rOk := falliblePropHelper(true)
+    if rOk == error {
+        panic("unexpected error")
+    }
+    assertEq(rOk, i64(300))
+    assertEq(gLen, i64(2))
+    assertEq(gLog[0], i64(200))
+    assertEq(gLog[1], i64(100))
+
+    resetLog()
+    assertEq(fallibleHandleHelper(false), i64(60))
+    assertEq(gLen, i64(1))
+    assertEq(gLog[0], i64(60))
+
+    resetLog()
+    assertEq(fallibleHandleHelper(true), i64(50))
+    assertEq(gLen, i64(1))
+    assertEq(gLog[0], i64(50))
+}
+
+@test
+func test_drop_conditional_move_overwrite_and_reinit() {
+    // Conditional move: branch taken
+    resetLog()
+    if true {
+        x := makeTracked(1)
+        if true {
+            takeOwned(x)
+            assertEq(gLen, i64(1))
+            assertEq(gLog[0], i64(1))
+        }
+    }
+    assertEq(gLen, i64(1))
+
+    // Conditional move: branch NOT taken
+    resetLog()
+    if true {
+        x := makeTracked(2)
+        if false {
+            takeOwned(x)
+        }
+        assertEq(gLen, i64(0))
+    }
+    assertEq(gLen, i64(1))
+    assertEq(gLog[0], i64(2))
+
+    // Overwrite assignment drops old before storing new
+    resetLog()
+    if true {
+        let y: Tracked = makeTracked(10)
+        y = makeTracked(20)
+        assertEq(gLen, i64(1))
+        assertEq(gLog[0], i64(10))
+    }
+    assertEq(gLen, i64(2))
+    assertEq(gLog[1], i64(20))
+
+    // Re-initialization after move
+    resetLog()
+    if true {
+        let z: Tracked = makeTracked(30)
+        takeOwned(z)
+        assertEq(gLen, i64(1))
+        assertEq(gLog[0], i64(30))
+        z = makeTracked(40)
+        assertEq(gLen, i64(1))
+    }
+    assertEq(gLen, i64(2))
+    assertEq(gLog[1], i64(40))
+}
+
+@test
+func test_drop_owned_vs_borrowed_params() {
+    resetLog()
+    if true {
+        a := makeTracked(7)
+        assertEq(borrowOnly(a), i64(7))
+        assertEq(gLen, i64(0))
+        takeOwned(a)
+        assertEq(gLen, i64(1))
+        assertEq(gLog[0], i64(7))
+    }
+    assertEq(gLen, i64(1))
+}
+
+@test
+func test_drop_nested_struct_enum_array_opt_and_discard() {
+    // Nested struct: outer drop runs first, then fields in reverse order
+    resetLog()
+    if true {
+        o := Outer { id: 1, first: Inner { id: 2 }, second: Inner { id: 3 } }
+        _ := o.id
+    }
+    assertEq(gLen, i64(3))
+    assertEq(gLog[0], i64(1))
+    assertEq(gLog[1], i64(3))
+    assertEq(gLog[2], i64(2))
+
+    // Enum with droppable payload vs empty variant
+    resetLog()
+    if true {
+        h1 := Holder.Full(makeTracked(41))
+        h2 := Holder.Empty
+        _ := h2
+        assertEq(gLen, i64(0))
+        _ := h1
+    }
+    assertEq(gLen, i64(1))
+    assertEq(gLog[0], i64(41))
+
+    // Fixed array drops in reverse order
+    resetLog()
+    if true {
+        let arr: [Tracked; 3] = [makeTracked(1), makeTracked(2), makeTracked(3)]
+        _ := arr[0].id
+    }
+    assertEq(gLen, i64(3))
+    assertEq(gLog[0], i64(3))
+    assertEq(gLog[1], i64(2))
+    assertEq(gLog[2], i64(1))
+
+    // Optional: Some drops, None does not
+    resetLog()
+    if true {
+        let o1: ?Tracked = makeTracked(55)
+        let o2: ?Tracked = null
+        _ := o1 != null
+        _ := o2 == null
+    }
+    assertEq(gLen, i64(1))
+    assertEq(gLog[0], i64(55))
+
+    // Discarded expression and _ :=
+    resetLog()
+    makeTracked(99)
+    assertEq(gLen, i64(1))
+    assertEq(gLog[0], i64(99))
+    _ := makeTracked(88)
+    assertEq(gLen, i64(2))
+    assertEq(gLog[1], i64(88))
+}
+
+@test
+func test_drop_sema_errors() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // Manual .drop() rejected with E0626
+    assertSemaCode(a, "struct R { pub n: i32 }\nimpl R { func drop(self: *R) { } }\nfunc main() { r := R { n: 1 }\n    r.drop() }\n", "manual_drop.sib", "E0626")
+
+    // Invalid return type rejected with E0505
+    assertSemaCode(a, "struct R { pub n: i32 }\nimpl R { func drop(self: *R) i32 { 0 } }\n", "drop_ret.sib", "E0505")
+
+    // Invalid param type rejected with E0505
+    assertSemaCode(a, "struct R { pub n: i32 }\nimpl R { func drop(self: R) { } }\n", "drop_param_val.sib", "E0505")
+
+    // Owned param rejected with E0505
+    assertSemaCode(a, "struct R { pub n: i32 }\nimpl R { func drop(self:: *R) { } }\n", "drop_param_own.sib", "E0505")
+
+    // Extra param rejected with E0505
+    assertSemaCode(a, "struct R { pub n: i32 }\nimpl R { func drop(self: *R, x: i32) { } }\n", "drop_param_extra.sib", "E0505")
+
+    unsafe a.destroy()
+}

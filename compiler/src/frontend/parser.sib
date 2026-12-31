@@ -1930,7 +1930,7 @@ pub {
 
         p := Parser{
             arena: a,
-            tokens: lexRes.tokens,
+            tokens: lexRes.tokens.copy(),
             pos: 0,
             prog: prog,
             allowStructLit: true,

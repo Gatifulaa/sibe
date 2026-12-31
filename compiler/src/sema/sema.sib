@@ -46,6 +46,8 @@ pub {
         pub impls: *arena_map.ArenaStrMap,
         pub nodeTypes: *arena_map.ArenaPtrMap,
         pub formatPlans: *arena_map.ArenaPtrMap,
+        pub borrowedStrStmts: *arena_map.ArenaPtrMap,
+        pub movedStrExprs: *arena_map.ArenaPtrMap,
         pub resolvedSyms: *arena_map.ArenaPtrMap,
         pub own: *null_own.OwnershipTracker,
         pub nullEnv: *null_own.NullEnv,
@@ -112,6 +114,8 @@ pub {
         an.impls = arena_map.newArenaStrMap(a, 32)
         an.nodeTypes = arena_map.newArenaPtrMap(a, 256)
         an.formatPlans = arena_map.newArenaPtrMap(a, 32)
+        an.borrowedStrStmts = arena_map.newArenaPtrMap(a, 64)
+        an.movedStrExprs = arena_map.newArenaPtrMap(a, 64)
         an.resolvedSyms = arena_map.newArenaPtrMap(a, 128)
         an.own = null_own.newOwnershipTracker(a)
         an.nullEnv = null_own.newNullEnv(a)
@@ -210,7 +214,7 @@ func isPtrOrOptPtr(t: *types.Type) bool {
 }
 
 func isUnsafeIntrinsic(name: string) bool {
-    name == "__alloc" || name == "__usize_to_ptr" || name == "__cast_i64_ptr" ||
+    name == "__alloc" || name == "__alloc_raw" || name == "__free" || name == "__usize_to_ptr" || name == "__cast_i64_ptr" ||
     name == "__cast_ptr_usize" || name == "__cast_ptr_i64" || name == "__cast_ptr_u64" ||
     name == "__ptr_to_usize" || name == "__ptr_to_str" || name == "__ptr_len_to_str" ||
     name == "__str_to_ptr" || name == "__ptr_add" || name == "__memcpy" || name == "__memzero" ||
@@ -232,7 +236,7 @@ func isUnsafeIntrinsic(name: string) bool {
 }
 
 func isRawPtrIntrinsic(name: string) bool {
-    name == "__alloc" || name == "__usize_to_ptr" || name == "__cast_i64_ptr" ||
+    name == "__alloc" || name == "__alloc_raw" || name == "__usize_to_ptr" || name == "__cast_i64_ptr" ||
     name == "__cast_ptr_usize" || name == "__cast_ptr_i64" || name == "__cast_ptr_u64" ||
     name == "__str_to_ptr" || name == "__str_concat_len" || name == "__ptr_add" ||
     name == "__arena_create" || name == "__arena_alloc" || name == "__rng_tls_state"
@@ -252,7 +256,7 @@ func isOwnedStrCallIdent(nm: string) bool {
     nm == "format" || nm == "__target_os" || nm == "__target_arch" ||
     nm == "__argv" || nm == "__sys_getenv" || nm == "__sys_getcwd" ||
     nm == "__sys_dir_next" || nm == "__sys_exec_io" || nm == "__sys_exec_io_len" ||
-    nm == "__alloc" || nm == "__str_concat_len" || nm == "__arena_alloc"
+    nm == "__alloc" || nm == "__alloc_raw" || nm == "__str_concat_len" || nm == "__arena_alloc"
 }
 
 func isStdNamedType(t: *types.Type, curPkg: string, wantPkg: string, wantName: string) bool {
@@ -1518,7 +1522,7 @@ impl Analyzer {
             let cal: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, e.left)
             if cal.kind == ast.EXPR_IDENT {
                 if isOwnedStrCallIdent(cal.text) { return false }
-                if cal.text == "__ptr_len_to_str" || cal.text == "__ptr_to_str" {
+                if cal.text == "__ptr_len_to_str" || cal.text == "__ptr_to_str" || cal.text == "__str_to_ptr" {
                     if e.exprItems != null && ast.exprIdListLen(e.exprItems) > 0 {
                         let ptrArg: ast.ExprId = ast.getExprId(e.exprItems, 0)
                         if a.isRawFreshPtrExpr(ptrArg) { return false }
@@ -1700,6 +1704,7 @@ impl Analyzer {
                 return
             }
             a.own.markStrMoved(s, fnName, paramName, e.line, e.col)
+            unsafe a.movedStrExprs.set(e as *u8, s as *u8)
             a.flushOwnErrors()
             return
         }
@@ -1718,6 +1723,276 @@ impl Analyzer {
             }
             a.addDiag(e.line, e.col, "E0624", "ownership", msg, "this expression borrows a string", tryLine)
         }
+    }
+
+    func isOwningPtrCall(a: *Analyzer, call: *ast.ExprNode) bool {
+        if ast.isNoExpr(call.left) { return false }
+        let callee: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, call.left)
+        if callee.kind == ast.EXPR_IDENT {
+            nm := callee.text
+            if nm == "box" || nm == "__alloc" || nm == "__alloc_raw" || nm == "__usize_to_ptr" ||
+               nm == "__str_to_ptr" || nm == "__str_concat_len" || nm == "__arena_alloc" ||
+               nm == "arenaAllocZeroed" {
+                return true
+            }
+            if bytes.strStartsWith(nm, "new") {
+                return true
+            }
+            return false
+        }
+        if callee.kind == ast.EXPR_FIELD && !ast.isNoExpr(callee.left) {
+            let obj: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, callee.left)
+            mn := callee.text
+            if obj.kind == ast.EXPR_IDENT && (obj.text == "arena_list" || obj.text == "arena_map") &&
+               (mn == "arenaAllocZeroed" || bytes.strStartsWith(mn, "new")) {
+                return true
+            }
+            if mn == "alloc" || mn == "allocZeroed" {
+                return true
+            }
+            if obj.kind == ast.EXPR_IDENT && a.importedPkgs.has(obj.text) && a.scope.resolve(obj.text) == null {
+                if bytes.strStartsWith(mn, "new") {
+                    return true
+                }
+            }
+        }
+        false
+    }
+
+    func collectPtrBorrowSources(a: *Analyzer, exprId: ast.ExprId, out: *arena_list.ArenaList, outHasTemp: *bool, outUnverified: *bool) bool {
+        if ast.isNoExpr(exprId) { return false }
+        let e: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, exprId)
+        if e.kind == ast.EXPR_NULL || e.kind == ast.EXPR_INT || e.kind == ast.EXPR_FLOAT ||
+           e.kind == ast.EXPR_BOOL || e.kind == ast.EXPR_CHAR || e.kind == ast.EXPR_STRING {
+            return false
+        }
+        if e.kind == ast.EXPR_CAST {
+            return a.collectPtrBorrowSources(e.left, out, outHasTemp, outUnverified)
+        }
+        if e.kind == ast.EXPR_PREFIX && e.op == "&" {
+            rid := rootIdent(a.astArenas, e.right)
+            if ast.isNoExpr(rid) {
+                *outHasTemp = true
+                return true
+            }
+            let id: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, rid)
+            sOpt := a.scope.resolve(id.text)
+            if sOpt != null {
+                let s: *null_own.Symbol = sOpt
+                if s.scopeDepth <= 1 { return false }
+                addBorrowSrcList(out, s)
+                return true
+            }
+            return false
+        }
+        if e.kind == ast.EXPR_IDENT {
+            sOpt := a.scope.resolve(e.text)
+            if sOpt == null { return false }
+            let s: *null_own.Symbol = sOpt
+            if s.scopeDepth <= 1 { return false }
+            let before: usize = out.len()
+            unsafe vOpt := a.own.vars.get(s as *u8)
+            if vOpt != null {
+                unsafe vo := vOpt as *null_own.VarOwnership
+                let ai: usize = 0
+                while ai < vo.aliases.len() {
+                    unsafe addBorrowSrcList(out, vo.aliases.get(ai) as *null_own.Symbol)
+                    ai = ai + 1
+                }
+                if vo.borrowedFrom != null {
+                    let bi: usize = 0
+                    while bi < vo.borrowedFrom.len() {
+                        unsafe addBorrowSrcList(out, vo.borrowedFrom.get(bi) as *null_own.Symbol)
+                        bi = bi + 1
+                    }
+                }
+            }
+            if out.len() == before && s.kind == null_own.SYM_PARAM {
+                addBorrowSrcList(out, s)
+            }
+            return out.len() > before
+        }
+        if e.kind == ast.EXPR_FIELD {
+            let found: bool = a.collectPtrBorrowSources(e.left, out, outHasTemp, outUnverified)
+            if !found {
+                rid := rootIdent(a.astArenas, e.left)
+                if !ast.isNoExpr(rid) {
+                    let id: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, rid)
+                    sOpt := a.scope.resolve(id.text)
+                    if sOpt != null {
+                        let s: *null_own.Symbol = sOpt
+                        if s.scopeDepth > 1 {
+                            let addRoot: bool = false
+                            if s.kind == null_own.SYM_PARAM {
+                                addRoot = true
+                            } else if s.resolvedType != null {
+                                let srt: *types.Type = s.resolvedType
+                                if !isPtrOrOptPtr(srt) {
+                                    addRoot = true
+                                }
+                            }
+                            if addRoot {
+                                addBorrowSrcList(out, s)
+                                return true
+                            }
+                        }
+                    }
+                }
+            }
+            return found
+        }
+        if e.kind == ast.EXPR_IF {
+            let f1: bool = a.collectPtrBorrowSources(e.left, out, outHasTemp, outUnverified)
+            let f2: bool = a.collectPtrBorrowSources(e.right, out, outHasTemp, outUnverified)
+            return f1 || f2
+        }
+        if e.kind == ast.EXPR_MATCH && e.items != null {
+            let found: bool = false
+            unsafe arms := e.items as *arena_list.ArenaList
+            let i: usize = 0
+            while i < arms.len() {
+                unsafe arm := arms.get(i) as *ast.MatchArmNode
+                if !ast.isNoStmt(arm.body) {
+                    let b: *ast.StmtNode = ast.getStmtFromArenas(a.astArenas, arm.body)
+                    if b.kind == ast.STMT_EXPR {
+                        if a.collectPtrBorrowSources(b.expr, out, outHasTemp, outUnverified) { found = true }
+                    } else if b.kind == ast.STMT_BLOCK && b.stmts != null {
+                        unsafe sl := b.stmts as *ast.StmtIdList
+                        if ast.stmtIdListLen(sl) > 0 {
+                            ls := ast.getStmtFromArenas(a.astArenas, ast.getStmtId(sl, ast.stmtIdListLen(sl) - 1))
+                            if ls.kind == ast.STMT_EXPR {
+                                if a.collectPtrBorrowSources(ls.expr, out, outHasTemp, outUnverified) { found = true }
+                            }
+                        }
+                    }
+                }
+                i = i + 1
+            }
+            return found
+        }
+        if e.kind == ast.EXPR_CALL {
+            if a.isOwningPtrCall(e) {
+                return false
+            }
+            let anyFound: bool = false
+            let isDirectKnown: bool = false
+            if !ast.isNoExpr(e.left) {
+                let cal: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, e.left)
+                if cal.kind == ast.EXPR_IDENT {
+                    let fOpt: ?*ast.FuncDecl = a.funcDecls.get(mangleName(a.arena, a.pkgName, cal.text))
+                    if fOpt != null {
+                        unsafe fnd := fOpt as *ast.FuncDecl
+                        if !fnd.isExtern { isDirectKnown = true }
+                    }
+                } else if cal.kind == ast.EXPR_FIELD && !ast.isNoExpr(cal.left) {
+                    let obj: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, cal.left)
+                    if obj.kind == ast.EXPR_IDENT && a.importedPkgs.has(obj.text) && a.scope.resolve(obj.text) == null {
+                        unsafe pi := a.importedPkgs.get(obj.text) as *null_own.PackageInfo
+                        let fOpt: ?*u8 = pi.funcs.get(cal.text)
+                        if fOpt != null {
+                            unsafe fnd := fOpt as *ast.FuncDecl
+                            if !fnd.isExtern { isDirectKnown = true }
+                        }
+                    } else {
+                        let otOpt: ?*u8 = ast.getExprType(a.astArenas, cal.left)
+                        if otOpt != null {
+                            unsafe ot := otOpt as *types.Type
+                            let rtBase: *types.Type = ot
+                            if rtBase.kind == types.KIND_OPTIONAL && rtBase.elem != null {
+                                rtBase = rtBase.elem as *types.Type
+                            }
+                            if rtBase.kind == types.KIND_POINTER && rtBase.elem != null {
+                                rtBase = rtBase.elem as *types.Type
+                            }
+                            if rtBase.kind == types.KIND_STRUCT || rtBase.kind == types.KIND_ENUM {
+                                if a.lookupMethod(rtBase, cal.text) != null {
+                                    isDirectKnown = true
+                                }
+                            } else if rtBase.kind == types.KIND_GENERIC {
+                                isDirectKnown = true
+                            }
+                        }
+                        if a.collectPtrBorrowSources(cal.left, out, outHasTemp, outUnverified) {
+                            anyFound = true
+                        } else if otOpt != null {
+                            unsafe ot := otOpt as *types.Type
+                            if !isPtrOrOptPtr(ot) && (ot.kind == types.KIND_STRUCT || ot.kind == types.KIND_ENUM || ot.kind == types.KIND_GENERIC || ot.kind == types.KIND_ARRAY) {
+                                rid := rootIdent(a.astArenas, cal.left)
+                                if ast.isNoExpr(rid) {
+                                    *outHasTemp = true
+                                    anyFound = true
+                                } else {
+                                    let id: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, rid)
+                                    sOpt := a.scope.resolve(id.text)
+                                    if sOpt != null {
+                                        let s: *null_own.Symbol = sOpt
+                                        if s.scopeDepth > 1 {
+                                            addBorrowSrcList(out, s)
+                                            anyFound = true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !isDirectKnown {
+                *outUnverified = true
+            }
+            let retElemOpt: ?*types.Type = null
+            let retTyOpt: ?*u8 = ast.getExprType(a.astArenas, exprId)
+            if retTyOpt != null {
+                unsafe retTy := retTyOpt as *types.Type
+                let rb: *types.Type = retTy
+                if rb.kind == types.KIND_OPTIONAL && rb.elem != null {
+                    rb = rb.elem as *types.Type
+                }
+                if rb.kind == types.KIND_POINTER && rb.elem != null {
+                    retElemOpt = rb.elem as *types.Type
+                }
+            }
+            if e.exprItems != null {
+                unsafe args := e.exprItems as *ast.ExprIdList
+                let ai: usize = 0
+                while ai < ast.exprIdListLen(args) {
+                    argId := ast.getExprId(args, ai)
+                    let atOpt: ?*u8 = ast.getExprType(a.astArenas, argId)
+                    let argInteresting: bool = false
+                    if atOpt != null {
+                        unsafe at := atOpt as *types.Type
+                        if isPtrOrOptPtr(at) {
+                            argInteresting = true
+                            let ab: *types.Type = at
+                            if ab.kind == types.KIND_OPTIONAL && ab.elem != null {
+                                ab = ab.elem as *types.Type
+                            }
+                            if ab.kind == types.KIND_POINTER && ab.elem != null && retElemOpt != null {
+                                let aElem: *types.Type = ab.elem as *types.Type
+                                let retElem: *types.Type = retElemOpt
+                                let isPrim: bool = aElem.kind == types.KIND_INT || aElem.kind == types.KIND_FLOAT ||
+                                    aElem.kind == types.KIND_BOOL || aElem.kind == types.KIND_STRING
+                                if isPrim && aElem.name != "u8" && retElem.name != "u8" && !types.typesEqual(aElem, retElem) {
+                                    argInteresting = false
+                                }
+                            }
+                        } else if at.kind == types.KIND_STRUCT || at.kind == types.KIND_ENUM ||
+                                  at.kind == types.KIND_GENERIC || at.kind == types.KIND_ARRAY {
+                            vArg := arena_map.newArenaStrMap(a.arena, 8)
+                            argInteresting = a.containsPointerType(at, vArg)
+                        }
+                    }
+                    if argInteresting {
+                        if a.collectPtrBorrowSources(argId, out, outHasTemp, outUnverified) {
+                            anyFound = true
+                        }
+                    }
+                    ai = ai + 1
+                }
+            }
+            return anyFound || *outHasTemp || *outUnverified
+        }
+        false
     }
 
     func checkReturnEscapeAt(a: *Analyzer, exprId: ast.ExprId, minDepth: i32, line: usize, col: usize) {
@@ -1768,6 +2043,31 @@ impl Analyzer {
                         a.addDiag(e.line, e.col, "E0602", "ownership", arena_list.arenaConcat(a.arena, "cannot return '", arena_list.arenaConcat(a.arena, s.name, "' while a borrow is active")), "value is borrowed", "note: copy the borrowed value with '.copy()' before returning")
                     }
                     return
+                }
+                if s.resolvedType != null {
+                    let srt: *types.Type = s.resolvedType
+                    if isPtrOrOptPtr(srt) {
+                        pSrcs := arena_list.newArenaList(a.arena, 4)
+                        let pTemp: bool = false
+                        let pUnver: bool = false
+                        if a.collectPtrBorrowSources(exprId, pSrcs, &pTemp, &pUnver) {
+                            let pi: usize = 0
+                            while pi < pSrcs.len() {
+                                unsafe t := pSrcs.get(pi) as *null_own.Symbol
+                                if t.kind != null_own.SYM_PARAM {
+                                    unsafe tvOpt := a.own.vars.get(t as *u8)
+                                    if tvOpt != null {
+                                        unsafe tvo := tvOpt as *null_own.VarOwnership
+                                        if tvo.scopeDepth >= minDepth {
+                                            a.addDiag(line, col, "E0605", "ownership", arena_list.arenaConcat(a.arena, "cannot return pointer referencing local variable '", arena_list.arenaConcat(a.arena, t.name, "'")), "dangling pointer", "")
+                                            return
+                                        }
+                                    }
+                                }
+                                pi = pi + 1
+                            }
+                        }
+                    }
                 }
                 unsafe vOpt := a.own.vars.get(s as *u8)
                 if vOpt != null {
@@ -1826,43 +2126,38 @@ impl Analyzer {
                 }
             }
         }
-        if e.kind == ast.EXPR_CALL && e.exprItems != null {
-            // Conservative: if a call returns a pointer and receives a local verified ref, treat as escaping
+        if e.kind == ast.EXPR_CALL {
+            // Conservative borrow-binding for returned *T / ?*T (fail-closed when origin is unverified outside unsafe)
             if a.curRetType != null {
                 let crt: *types.Type = a.curRetType
-                if crt.kind == types.KIND_POINTER {
-                    unsafe args := e.exprItems as *ast.ExprIdList
-                    let ci: usize = 0
-                    while ci < ast.exprIdListLen(args) {
-                        argId := ast.getExprId(args, ci)
-                        let arg: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, argId)
-                        if arg.kind == ast.EXPR_PREFIX && arg.op == "&" {
-                            rid := rootIdent(a.astArenas, arg.right)
-                            if !ast.isNoExpr(rid) {
-                                let id: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, rid)
-                                sOpt := a.scope.resolve(id.text)
-                                if sOpt != null {
-                                    let s: *null_own.Symbol = sOpt
-                                    unsafe vOpt := a.own.vars.get(s as *u8)
-                                    if vOpt != null {
-                                        unsafe vo := vOpt as *null_own.VarOwnership
-                                        if s.kind != null_own.SYM_PARAM && vo.scopeDepth >= minDepth {
-                                            a.addDiag(line, col, "E0623", "ownership", arena_list.arenaConcat(a.arena, "cannot return a reference to local variable '", arena_list.arenaConcat(a.arena, s.name, "'")), "reference escapes its scope through function return", "return by value and update the function return type to remove '*'")
-                                            return
-                                        }
+                if isPtrOrOptPtr(crt) {
+                    pSrcs := arena_list.newArenaList(a.arena, 4)
+                    let pTemp: bool = false
+                    let pUnver: bool = false
+                    if a.collectPtrBorrowSources(exprId, pSrcs, &pTemp, &pUnver) {
+                        if pTemp {
+                            a.addDiag(line, col, "E0605", "ownership", "cannot return pointer referencing a temporary value", "temporary value does not live long enough", "note: bind the value to a variable with a longer lifetime before taking its address")
+                            return
+                        }
+                        let pi: usize = 0
+                        while pi < pSrcs.len() {
+                            unsafe ps := pSrcs.get(pi) as *null_own.Symbol
+                            if ps.kind != null_own.SYM_PARAM {
+                                unsafe pvOpt := a.own.vars.get(ps as *u8)
+                                if pvOpt != null {
+                                    unsafe pvo := pvOpt as *null_own.VarOwnership
+                                    if pvo.scopeDepth >= minDepth {
+                                        a.addDiag(line, col, "E0623", "ownership", arena_list.arenaConcat(a.arena, "cannot return a reference to local variable '", arena_list.arenaConcat(a.arena, ps.name, "'")), "reference escapes its scope through function return", "return by value and update the function return type to remove '*'")
+                                        return
                                     }
                                 }
                             }
-                        } else if arg.kind == ast.EXPR_IDENT {
-                            let argTyOpt: ?*u8 = ast.getExprType(a.astArenas, argId)
-                            if argTyOpt != null {
-                                unsafe let argTy: *types.Type = argTyOpt as *types.Type
-                                if argTy.kind == types.KIND_POINTER {
-                                    a.checkReturnEscapeAt(argId, minDepth, line, col)
-                                }
-                            }
+                            pi = pi + 1
                         }
-                        ci = ci + 1
+                        if pUnver && a.unsafeDepth == 0 {
+                            a.addDiag(line, col, "E0605", "ownership", "cannot prove returned pointer does not dangle", "unverified pointer origin", "note: return a value instead, or wrap an explicit unsafe pointer return in 'unsafe'")
+                            return
+                        }
                     }
                 }
             }
@@ -2357,7 +2652,7 @@ impl Analyzer {
         } else if expr.kind == ast.EXPR_CALL {
             res = a.analyzeCallExpr(expr)
         } else if expr.kind == ast.EXPR_FIELD {
-            res = a.analyzeFieldExpr(exprId)
+            res = a.analyzeFieldExpr(exprId, moveIfNonCopy)
         } else if expr.kind == ast.EXPR_INDEX {
             res = a.analyzeIndexExpr(expr)
         } else if expr.kind == ast.EXPR_CAST {
@@ -2411,8 +2706,109 @@ impl Analyzer {
             res = a.neverType()
         }
 
+        if moveIfNonCopy && a.unsafeDepth == 0 && a.typeNeedsOwnedMove(res) {
+            if expr.kind == ast.EXPR_INDEX {
+                a.addDiag(expr.line, expr.col, "E0602", "ownership", "cannot move element out of an indexed slot", "moving an owned value out of an array or pointer index would duplicate ownership", "note: borrow with '&' or clone/copy the element instead")
+            } else if expr.kind == ast.EXPR_PREFIX && expr.op == "*" {
+                a.addDiag(expr.line, expr.col, "E0602", "ownership", "cannot move value out of a dereferenced pointer", "moving an owned value out of '*p' would leave the pointed memory uninitialized", "note: borrow through the pointer or clone/copy the value instead")
+            }
+        }
+
         unsafe ast.setExprType(a.astArenas, exprId, res as *u8)
         res
+    }
+
+    func typeHasInnerDrop(a: *Analyzer, tOpt: ?*types.Type, visited: *arena_map.ArenaStrMap, depth: i32) bool {
+        if tOpt == null || depth > 16 { return false }
+        let t: *types.Type = tOpt
+        if t.kind == types.KIND_GENERIC || t.kind == types.KIND_FUNC || t.kind == types.KIND_STRING { return true }
+        if t.kind == types.KIND_STRUCT {
+            if (t.pkg == "mem" || (bytes.strLen(t.pkg) == 0 && a.pkgName == "mem")) && t.name == "Arena" {
+                return false
+            }
+            if isCopyStdHandle(t, a.pkgName) { return true }
+            if a.lookupMethod(t, "drop") != null { return true }
+            key := typeVisitKey(a.arena, t, a.pkgName)
+            if visited.has(key) { return false }
+            unsafe visited.set(key, t as *u8)
+            sdOpt := a.lookupStructDecl(t)
+            if sdOpt == null { return false }
+            let sd: *ast.StructDecl = sdOpt
+            dp := if bytes.strLen(t.pkg) == 0 : a.pkgName ? t.pkg
+            let fi: usize = 0
+            while fi < sd.fields.len() {
+                fd := sd.fields.get(fi)
+                ft := a.resolveAstTypeInPkg(fd.ty, dp)
+                if a.typeHasInnerDrop(ft, visited, depth + 1) { return true }
+                fi = fi + 1
+            }
+            return false
+        }
+        if t.kind == types.KIND_ENUM {
+            key := typeVisitKey(a.arena, t, a.pkgName)
+            if visited.has(key) { return false }
+            unsafe visited.set(key, t as *u8)
+            edOpt := a.lookupEnumDecl(t)
+            if edOpt == null { return false }
+            let ed: *ast.EnumDecl = edOpt
+            dp := if bytes.strLen(t.pkg) == 0 : a.pkgName ? t.pkg
+            let vi: usize = 0
+            while vi < ed.variants.len() {
+                vd := ed.variants.get(vi)
+                let ti: usize = 0
+                while ti < ast.typeIdListLen(vd.tupleTypes) {
+                    tt := ast.getTypeId(vd.tupleTypes, ti)
+                    ft := a.resolveAstTypeInPkg(tt, dp)
+                    if a.typeHasInnerDrop(ft, visited, depth + 1) { return true }
+                    ti = ti + 1
+                }
+                let fi: usize = 0
+                while fi < vd.fields.len() {
+                    fd := vd.fields.get(fi)
+                    ft := a.resolveAstTypeInPkg(fd.ty, dp)
+                    if a.typeHasInnerDrop(ft, visited, depth + 1) { return true }
+                    fi = fi + 1
+                }
+                vi = vi + 1
+            }
+            return false
+        }
+        if t.kind == types.KIND_ARRAY {
+            return a.typeHasInnerDrop(t.elem, visited, depth + 1)
+        }
+        if t.kind == types.KIND_OPTIONAL {
+            if t.elem != null {
+                let el: *types.Type = t.elem
+                if el.kind == types.KIND_POINTER || el.kind == types.KIND_STRING { return false }
+                return a.typeHasInnerDrop(el, visited, depth + 1)
+            }
+            return false
+        }
+        if t.kind == types.KIND_FALLIBLE {
+            if t.elem != null {
+                let el: *types.Type = t.elem
+                if el.kind != types.KIND_VOID {
+                    return a.typeHasInnerDrop(el, visited, depth + 1)
+                }
+            }
+            return false
+        }
+        false
+    }
+
+    func typeNeedsOwnedMove(a: *Analyzer, tOpt: ?*types.Type) bool {
+        if tOpt == null { return false }
+        let t: *types.Type = tOpt
+        if t.kind == types.KIND_STRING { return false }
+        if t.kind == types.KIND_FUNC { return t.isMoveOnly }
+        if t.kind == types.KIND_STRUCT && isCopyStdHandle(t, a.pkgName) { return false }
+        if t.kind == types.KIND_OPTIONAL && t.elem != null {
+            let el: *types.Type = t.elem
+            if el.kind == types.KIND_POINTER || el.kind == types.KIND_STRING { return false }
+            if el.kind == types.KIND_FUNC && !el.isMoveOnly { return false }
+            if el.kind == types.KIND_STRUCT && isCopyStdHandle(el, a.pkgName) { return false }
+        }
+        a.typeHasInnerDrop(t, arena_map.newArenaStrMap(a.arena, 8), 0)
     }
 
     func funcDeclToType(a: *Analyzer, fn: *ast.FuncDecl, defPkg: string) *types.Type {
@@ -2750,6 +3146,8 @@ impl Analyzer {
             a.own.declare(sym, pType, true, false, null)
             if isStringLikeType(pType) {
                 a.own.setBorrowedStr(sym, !pd.isOwned, !pd.isOwned)
+            } else if !pd.isOwned {
+                a.own.setBorrowedVal(sym, true)
             }
             pi = pi + 1
         }
@@ -2808,8 +3206,18 @@ impl Analyzer {
                     hasNonCopyCap = true
                 } else {
                     if !a.isCopyCaptureType(cc.ty, vCopy) {
-                        a.own.markMovedByClosure(cs, ex.line, ex.col)
-                        a.flushOwnErrors()
+                        if a.unsafeDepth == 0 && a.own.isBorrowedValVar(cs) && a.typeNeedsOwnedMove(cc.ty) {
+                            msg := arena_list.arenaConcat(a.arena, "cannot move borrowed value '", arena_list.arenaConcat(a.arena, cs.name, "' into a closure"))
+                            note := "note: clone/copy the value before the closure or accept ownership with '::'"
+                            if cs.line >= 1 {
+                                a.addDiagCtx(ex.line, ex.col, cs.line, cs.col, "declared here", "E0602", "ownership", msg, "closures capture non-Copy values by move, but this value is borrowed", note)
+                            } else {
+                                a.addDiag(ex.line, ex.col, "E0602", "ownership", msg, "closures capture non-Copy values by move, but this value is borrowed", note)
+                            }
+                        } else {
+                            a.own.markMovedByClosure(cs, ex.line, ex.col)
+                            a.flushOwnErrors()
+                        }
                         hasNonCopyCap = true
                     }
                     if !a.isSendSafeType(cc.ty, vSend) {
@@ -2856,12 +3264,22 @@ impl Analyzer {
         }
         let sym: *null_own.Symbol = symOpt
         unsafe a.resolvedSyms.set(id as *u8, sym as *u8)
-        a.own.checkUse(sym, id.line, id.col, moveIfNonCopy)
+        let baseT: *types.Type = if sym.resolvedType != null : sym.resolvedType ? a.unknownType()
+        let blockBorrowedMove: bool = moveIfNonCopy && a.unsafeDepth == 0 && (a.own.isBorrowedValVar(sym) || a.isCapturedOuterSym(sym)) && a.typeNeedsOwnedMove(baseT)
+        if blockBorrowedMove {
+            if a.isCapturedOuterSym(sym) {
+                msg := arena_list.arenaConcat(a.arena, "cannot move captured value '", arena_list.arenaConcat(a.arena, sym.name, "' out of a closure"))
+                a.addDiag(id.line, id.col, "E0602", "ownership", msg, "moving an owned value out of a closure environment would duplicate ownership", "note: borrow the captured value through methods or '&', or clone/copy it instead")
+            } else {
+                msg := arena_list.arenaConcat(a.arena, "cannot move borrowed value '", arena_list.arenaConcat(a.arena, sym.name, "'"))
+                a.addDiag(id.line, id.col, "E0602", "ownership", msg, "this value is borrowed from the caller or enclosing container", "note: clone/copy the value or accept ownership with '::'")
+            }
+        }
+        a.own.checkUse(sym, id.line, id.col, moveIfNonCopy && !blockBorrowedMove)
         a.flushOwnErrors()
         if sym.kind == null_own.SYM_FUNC && sym.node != null {
             unsafe return a.funcDeclToType(sym.node as *ast.FuncDecl, sym.pkg)
         }
-        let baseT: *types.Type = if sym.resolvedType != null : sym.resolvedType ? a.unknownType()
         a.recordClosureCapture(sym, baseT)
         a.applyNullRefinement(idId, baseT)
     }
@@ -2936,7 +3354,7 @@ impl Analyzer {
             return types.makePtrType(a.arena, rt)
         }
         if pe.op == "*" {
-            rt := a.analyzeExpr(pe.right, true)
+            rt := a.analyzeExpr(pe.right, false)
             if !ast.isNoExpr(pe.right) {
                 let r: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, pe.right)
                 if r.kind == ast.EXPR_NULL {
@@ -2973,7 +3391,7 @@ impl Analyzer {
             a.analyzeCondition(ieId, a.nullEnv, &tE, &fE)
             return a.boolType()
         }
-        moveOps := ie.op != "==" && ie.op != "!="
+        moveOps := false
         lt := a.analyzeExpr(ie.left, moveOps)
         rt := a.analyzeExpr(ie.right, moveOps)
 
@@ -3219,7 +3637,7 @@ impl Analyzer {
 
     func checkIntrinsic(a: *Analyzer, name: string, call: *ast.ExprNode, args: *ast.ExprIdList, matchedOut: *bool) *types.Type {
         let ret: ?*types.Type = null
-        if name == "__alloc" || name == "__usize_to_ptr" || name == "__cast_i64_ptr" { ret = a.ptrU8Type() }
+        if name == "__alloc" || name == "__alloc_raw" || name == "__usize_to_ptr" || name == "__cast_i64_ptr" { ret = a.ptrU8Type() }
         else if name == "__ptr_to_usize" { ret = a.usizeType() }
         else if name == "__next_arena_id" { ret = types.makePrimType(a.arena, types.KIND_INT, "u32", 32, false, false, false) }
         else if name == "__sys_entropy" { ret = a.i32Type() }
@@ -3235,7 +3653,7 @@ impl Analyzer {
         else if name == "__ptr_to_str" || name == "__ptr_len_to_str" { ret = a.strType() }
         else if name == "__str_to_ptr" { ret = a.ptrU8Type() }
         else if name == "__ptr_add" { ret = a.ptrU8Type() }
-        else if name == "__memcpy" || name == "__memzero" { ret = a.voidType() }
+        else if name == "__memcpy" || name == "__memzero" || name == "__free" { ret = a.voidType() }
         else if name == "__str_len" { ret = a.usizeType() }
         else if name == "__argc" { ret = a.i32Type() }
         else if name == "__argv" { ret = types.wrapOptional(a.arena, a.strType()) }
@@ -3604,6 +4022,9 @@ impl Analyzer {
                 return types.makeErrorType(a.arena)
             }
             if nm == "box" {
+                if a.unsafeDepth == 0 {
+                    a.addDiag(call.line, call.col, "E0625", "unsafe", "cannot call 'box' outside an 'unsafe' block", "unmanaged heap allocation requires explicit opt-in", "note: wrap 'box(...)' in an 'unsafe { ... }' block or use a safe standard library container")
+                }
                 if ast.exprIdListLen(args) != 1 {
                     a.addDiag(call.line, call.col, "E0501", "call", "box expects 1 argument", "argument count mismatch", "use box(value)")
                     let i: usize = 0
@@ -3904,13 +4325,31 @@ impl Analyzer {
                 if mNm == "len" { return a.usizeType() }
                 if isList {
                     if mNm == "push" { return a.voidType() }
-                    if mNm == "get" { return elemT }
-                    if mNm == "getOpt" { return types.wrapOptional(a.arena, elemT) }
+                    if mNm == "get" {
+                        if a.unsafeDepth == 0 && a.typeNeedsOwnedMove(elemT) {
+                            msg := arena_list.arenaConcat(a.arena, "cannot copy owned element out of '", arena_list.arenaConcat(a.arena, recvT.name, "' with 'get'"))
+                            a.addDiag(fnE.line, fnE.col, "E0602", "ownership", msg, "returning an owned value by copy would duplicate ownership", "note: use '.remove()' to take ownership or store a copyable handle")
+                        }
+                        return elemT
+                    }
+                    if mNm == "getOpt" {
+                        if a.unsafeDepth == 0 && a.typeNeedsOwnedMove(elemT) {
+                            msg := arena_list.arenaConcat(a.arena, "cannot copy owned element out of '", arena_list.arenaConcat(a.arena, recvT.name, "' with 'getOpt'"))
+                            a.addDiag(fnE.line, fnE.col, "E0602", "ownership", msg, "returning an owned value by copy would duplicate ownership", "note: use '.remove()' to take ownership or store a copyable handle")
+                        }
+                        return types.wrapOptional(a.arena, elemT)
+                    }
                     if mNm == "remove" { return elemT }
                     if mNm == "copy" { return recvT }
                 } else {
                     if mNm == "set" { return a.voidType() }
-                    if mNm == "get" { return types.wrapOptional(a.arena, elemT) }
+                    if mNm == "get" {
+                        if a.unsafeDepth == 0 && a.typeNeedsOwnedMove(elemT) {
+                            msg := arena_list.arenaConcat(a.arena, "cannot copy owned element out of '", arena_list.arenaConcat(a.arena, recvT.name, "' with 'get'"))
+                            a.addDiag(fnE.line, fnE.col, "E0602", "ownership", msg, "returning an owned value by copy would duplicate ownership", "note: use '.remove()' to take ownership or store a copyable handle")
+                        }
+                        return types.wrapOptional(a.arena, elemT)
+                    }
                     if mNm == "remove" { return types.wrapOptional(a.arena, elemT) }
                 }
                 a.addDiag(fnE.line, fnE.col, "E0503", "method", arena_list.arenaConcat(a.arena, "unknown method '", arena_list.arenaConcat(a.arena, mNm, arena_list.arenaConcat(a.arena, "' on ", recvT.name))), "method not found", "")
@@ -3953,6 +4392,10 @@ impl Analyzer {
                 return a.unknownType()
             }
             let method: *ast.FuncDecl = mOpt
+            if fnE.text == "drop" {
+                a.addDiag(fnE.line, fnE.col, "E0626", "ownership", "cannot call 'drop' manually", "destructors run automatically when a value goes out of scope", "note: remove the explicit '.drop()' call; Sibe calls 'drop' automatically")
+                return a.voidType()
+            }
             defPkg := if bytes.strLen(recvT.pkg) == 0 : a.pkgName ? recvT.pkg
             if defPkg != a.pkgName && !method.isPub {
                 a.addDiag(fnE.line, fnE.col, "E0702", "visibility", arena_list.arenaConcat(a.arena, "private method ", fnE.text), "private method", "")
@@ -3960,7 +4403,7 @@ impl Analyzer {
             return a.validateCallArgs(method, defPkg, recvT, call, args)
         }
 
-        fnValT := a.analyzeExpr(call.left, true)
+        fnValT := a.analyzeExpr(call.left, false)
         if fnValT.kind == types.KIND_FUNC {
             return a.validateFuncValCall(fnValT, call, args)
         }
@@ -3972,7 +4415,7 @@ impl Analyzer {
         a.unknownType()
     }
 
-    func analyzeFieldExpr(a: *Analyzer, faId: ast.ExprId) *types.Type {
+    func analyzeFieldExpr(a: *Analyzer, faId: ast.ExprId, moveIfNonCopy: bool) *types.Type {
         let fa: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, faId)
         if ast.isNoExpr(fa.left) { return a.unknownType() }
         let obj: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, fa.left)
@@ -4067,6 +4510,10 @@ impl Analyzer {
                     a.addDiag(fa.line, fa.col, "E0702", "visibility", arena_list.arenaConcat(a.arena, "private field ", fd.name), "private field", "")
                 }
                 ft := a.resolveAstTypeInPkg(fd.ty, stPkg)
+                if moveIfNonCopy && a.unsafeDepth == 0 && a.typeNeedsOwnedMove(ft) {
+                    msg := arena_list.arenaConcat(a.arena, "cannot move field '", arena_list.arenaConcat(a.arena, fa.text, "' out of a struct"))
+                    a.addDiag(fa.line, fa.col, "E0602", "ownership", msg, "moving an owned value out of a field would duplicate ownership", "note: borrow with '&' or clone/copy the value instead")
+                }
                 return a.applyNullRefinement(faId, ft)
             }
             i = i + 1
@@ -4375,7 +4822,7 @@ impl Analyzer {
     }
 
     func analyzeMatchExpr(a: *Analyzer, me: *ast.ExprNode, expected: ?*types.Type) *types.Type {
-        targetType := a.analyzeExpr(me.cond, true)
+        targetType := a.analyzeExpr(me.cond, false)
         if targetType.kind == types.KIND_OPTIONAL || targetType.kind == types.KIND_NULL {
             a.addDiag(me.line, me.col, "E0301", "null-safety", "cannot match on nullable value without null check", "may be null", "")
             return a.unknownType()
@@ -4432,6 +4879,7 @@ impl Analyzer {
                                 sym.pkg = arena_list.arenaDupStr(a.arena, a.pkgName)
                                 a.scope.define(bName, sym)
                                 a.own.declare(sym, bt, true, false, null)
+                                a.own.setBorrowedVal(sym, true)
                             }
                             bi = bi + 1
                         }
@@ -4456,6 +4904,7 @@ impl Analyzer {
                                 sym.pkg = arena_list.arenaDupStr(a.arena, a.pkgName)
                                 a.scope.define(fName, sym)
                                 a.own.declare(sym, ft, true, false, null)
+                                a.own.setBorrowedVal(sym, true)
                             }
                             fbi = fbi + 1
                         }
@@ -4583,12 +5032,12 @@ impl Analyzer {
             }
             if cal.kind == ast.EXPR_IDENT {
                 if isOwnedStrCallIdent(cal.text) { return false }
-                if cal.text == "__alloc" || cal.text == "__str_concat_len" || cal.text == "__arena_alloc" ||
+                if cal.text == "__alloc" || cal.text == "__alloc_raw" || cal.text == "__str_concat_len" || cal.text == "__arena_alloc" ||
                    cal.text == "allocChecked" || cal.text == "allocBufRaw" || cal.text == "allocListBuf" ||
                    cal.text == "__str_len" {
                     return false
                 }
-                if cal.text == "__ptr_len_to_str" || cal.text == "__ptr_to_str" {
+                if cal.text == "__ptr_len_to_str" || cal.text == "__ptr_to_str" || cal.text == "__str_to_ptr" {
                     if e.exprItems != null && ast.exprIdListLen(e.exprItems) > 0 {
                         return a.exprBorrowsFromParam(ast.getExprId(e.exprItems, 0), selfName, methodName, methodPkg, tainted, depth)
                     }
@@ -4606,7 +5055,7 @@ impl Analyzer {
                     }
                 }
                 if fnOpt == null {
-                    if cal.text == "__alloc" || cal.text == "__str_concat_len" { return false }
+                    if cal.text == "__alloc" || cal.text == "__alloc_raw" || cal.text == "__str_concat_len" { return false }
                     return true
                 }
                 unsafe let fnd: *ast.FuncDecl = fnOpt as *ast.FuncDecl
@@ -4991,6 +5440,7 @@ impl Analyzer {
                             bi = bi + 1
                         }
                         a.own.setBorrowedStr(sym, true, areAllParamSyms(srcs))
+                        unsafe a.borrowedStrStmts.set(st as *u8, sym as *u8)
                     }
                 } else {
                     a.own.setBorrowedStr(sym, false, false)
@@ -5038,18 +5488,6 @@ impl Analyzer {
                         }
                     }
                 }
-            } else if (finalT.kind == types.KIND_POINTER || (finalT.kind == types.KIND_OPTIONAL && finalT.elem != null && (finalT.elem as *types.Type).kind == types.KIND_POINTER)) && exB.kind == ast.EXPR_IDENT {
-                srcOpt := a.scope.resolve(exB.text)
-                if srcOpt != null {
-                    unsafe let srcSym: *null_own.Symbol = srcOpt as *null_own.Symbol
-                    roots := arena_list.newArenaList(a.arena, 4)
-                    a.addSymOrBorrowRoots(roots, srcSym)
-                    let rbi: usize = 0
-                    while rbi < roots.len() {
-                        unsafe a.own.addBorrowedFrom(sym, roots.get(rbi) as *null_own.Symbol)
-                        rbi = rbi + 1
-                    }
-                }
             }
         }
         if aliases.len() > 0 {
@@ -5058,6 +5496,22 @@ impl Analyzer {
             while bi < aliases.len() {
                 unsafe a.own.addBorrowedFrom(sym, aliases.get(bi) as *null_own.Symbol)
                 bi = bi + 1
+            }
+        }
+        if !ast.isNoExpr(st.expr) && isPtrOrOptPtr(finalT) {
+            pSrcs := arena_list.newArenaList(a.arena, 4)
+            let pTemp: bool = false
+            let pUnver: bool = false
+            if a.collectPtrBorrowSources(st.expr, pSrcs, &pTemp, &pUnver) && pSrcs.len() > 0 {
+                let pi: usize = 0
+                while pi < pSrcs.len() {
+                    unsafe ps := pSrcs.get(pi) as *null_own.Symbol
+                    a.own.addBorrowedFrom(sym, ps)
+                    pi = pi + 1
+                }
+                if aliases.len() == 0 {
+                    a.own.setAliases(sym, pSrcs)
+                }
             }
         }
         if finalT.kind == types.KIND_OPTIONAL {
@@ -5131,8 +5585,13 @@ impl Analyzer {
                     a.addDiag(st.line, st.col, "E0202", "type", "assignment type mismatch", "type mismatch", "")
                 }
             }
-            // Escape check: outer pointer assigned reference to inner local (&inner)
+            // Escape check: outer pointer assigned reference to inner local (&inner or pointer-returning call)
             aliases := a.exprAliases(st.expr)
+            if isPtrOrOptPtr(dt) && !ast.isNoExpr(st.expr) {
+                let pTempA: bool = false
+                let pUnverA: bool = false
+                _ := a.collectPtrBorrowSources(st.expr, aliases, &pTempA, &pUnverA)
+            }
             unsafe vSymOpt := a.own.vars.get(sym as *u8)
             if vSymOpt != null && aliases.len() > 0 {
                 unsafe vo := vSymOpt as *null_own.VarOwnership
@@ -5143,7 +5602,7 @@ impl Analyzer {
                     if alVOpt != null {
                         unsafe alvo := alVOpt as *null_own.VarOwnership
                         if alvo.scopeDepth > vo.scopeDepth {
-                            a.addDiag(st.line, st.col, "E0605", "ownership", arena_list.arenaConcat(a.arena, "cannot assign reference to inner-scope local variable ", alSym.name), "dangling reference", "")
+                            a.addDiag(st.line, st.col, "E0605", "ownership", arena_list.arenaConcat(a.arena, "cannot assign pointer referencing inner-scope local variable '", arena_list.arenaConcat(a.arena, alSym.name, "'")), "dangling reference", "")
                         }
                     }
                     ai = ai + 1
@@ -5187,6 +5646,7 @@ impl Analyzer {
                                 if !a.own.isBorrowedStrVar(xSym) && xSym.kind != null_own.SYM_FIELD {
                                     // Owned inner-scope local moves cleanly into outer binding.
                                     a.own.markStrMoved(xSym, sym.name, sym.name, st.line, st.col)
+                                    unsafe a.movedStrExprs.set(rhsN as *u8, xSym as *u8)
                                     a.flushOwnErrors()
                                     a.own.clearBorrowedFrom(sym)
                                     a.own.setBorrowedStr(sym, false, false)
@@ -5203,6 +5663,7 @@ impl Analyzer {
                                             bi = bi + 1
                                         }
                                         a.own.setBorrowedStr(sym, true, true)
+                                        unsafe a.borrowedStrStmts.set(st as *u8, sym as *u8)
                                         handledStrAssign = true
                                     } else {
                                         tryLine := a.buildCopyTryLine(st.expr, "note: copy the string with '.copy()' before assigning it to an outer variable")
@@ -5251,6 +5712,7 @@ impl Analyzer {
                                     bi = bi + 1
                                 }
                                 a.own.setBorrowedStr(sym, true, areAllParamSyms(srcs))
+                                unsafe a.borrowedStrStmts.set(st as *u8, sym as *u8)
                             }
                         } else {
                             a.own.setBorrowedStr(sym, false, false)
@@ -5734,7 +6196,7 @@ impl Analyzer {
     }
 
     func analyzeForInStmt(a: *Analyzer, st: *ast.StmtNode) {
-        itType := a.analyzeExpr(st.expr, true)
+        itType := a.analyzeExpr(st.expr, false)
         let elemT: *types.Type = a.i32Type()
         if itType.kind == types.KIND_RANGE && itType.elem != null {
             let el: *types.Type = itType.elem
@@ -5757,6 +6219,7 @@ impl Analyzer {
         sym.pkg = arena_list.arenaDupStr(a.arena, a.pkgName)
         a.scope.define(st.name, sym)
         a.own.declare(sym, elemT, true, false, null)
+        a.own.setBorrowedVal(sym, true)
 
         _ := a.analyzeBlock(st.body, false)
 
@@ -5922,6 +6385,34 @@ impl Analyzer {
             a.addDiag(fn.testLine, fn.testCol, "E0505", "signature", arena_list.arenaConcat(a.arena, "@test function must take 0 parameters: ", fn.name), "@test functions cannot take parameters", "")
         }
 
+        if bytes.strLen(implStruct) > 0 && fn.name == "drop" {
+            if a.pkgName == "mem" && implStruct == "Arena" {
+                a.addDiag(fn.line, fn.col, "E0505", "signature", "cannot define 'drop' on 'mem.Arena'", "'mem.Arena' uses explicit 'unsafe destroy()' instead of automatic drop", "note: remove 'func drop' from 'impl Arena'")
+            }
+            if retType.kind != types.KIND_VOID {
+                a.addDiag(fn.line, fn.col, "E0505", "signature", "'drop' must return 'void'", "destructors cannot return a value", "note: remove the return type from 'func drop(self: *T)'")
+            }
+            let dropSigOk: bool = false
+            if fn.params.len() == 1 {
+                dp0 := fn.params.get(0)
+                if !dp0.isOwned {
+                    dp0Opt := a.resolveAstTypeOpt(dp0.ty, a.pkgName)
+                    if dp0Opt != null {
+                        let dpt: *types.Type = dp0Opt
+                        if dpt.kind == types.KIND_POINTER && dpt.elem != null {
+                            let del: *types.Type = dpt.elem
+                            if del.kind == types.KIND_STRUCT && del.name == implStruct {
+                                dropSigOk = true
+                            }
+                        }
+                    }
+                }
+            }
+            if !dropSigOk {
+                a.addDiag(fn.line, fn.col, "E0505", "signature", "'drop' must have signature 'func drop(self: *T)'", "invalid destructor signature", "note: declare 'func drop(self: *T)' with a single borrowed pointer parameter")
+            }
+        }
+
         let parentForFn: ?*null_own.Scope = prevScope
         let hasExplicitReceiver: bool = false
         if bytes.strLen(implStruct) > 0 && fn.params.len() > 0 {
@@ -6013,6 +6504,8 @@ impl Analyzer {
             a.own.declare(sym, pType, true, false, null)
             if isStringLikeType(pType) {
                 a.own.setBorrowedStr(sym, !pd.isOwned, !pd.isOwned)
+            } else if !pd.isOwned {
+                a.own.setBorrowedVal(sym, true)
             }
             if !ast.isNoExpr(pd.defaultVal) {
                 dt := a.analyzeExpr(pd.defaultVal, true)

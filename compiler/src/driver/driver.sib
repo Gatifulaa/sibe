@@ -1020,6 +1020,8 @@ pub {
                 copyPtrMap(cg.nodeTypes, u.analyzer.nodeTypes)
                 copyPtrMap(cg.formatPlans, u.analyzer.formatPlans)
                 copyPtrMap(cg.panicPlans, u.analyzer.formatPlans)
+                copyPtrMap(cg.borrowedStrStmts, u.analyzer.borrowedStrStmts)
+                copyPtrMap(cg.movedStrExprs, u.analyzer.movedStrExprs)
                 copyStrMap(cg.importedPkgs, u.analyzer.importedPkgs)
                 ui = ui + 1
             }
@@ -1103,6 +1105,7 @@ pub {
                 irMods := arena_list.newArenaList(a, graph.order.len() + 2)
                 rtIr := syscalls.newSyscallGen(a, target.parseSpec(a, cfg.targetSpec), opaque).emitRuntimeModule()
                 unsafe irMods.push(__str_to_ptr(rtIr))
+                let sharedZeroCapLto: ?*arena_map.ArenaStrMap = null
                 ui = 0
                 while ui < graph.order.len() {
                     u := graph.order.get(ui)
@@ -1111,11 +1114,22 @@ pub {
                     pkgCG.nodeTypes = u.analyzer.nodeTypes
                     pkgCG.formatPlans = u.analyzer.formatPlans
                     pkgCG.panicPlans = u.analyzer.formatPlans
+                    pkgCG.borrowedStrStmts = u.analyzer.borrowedStrStmts
+                    pkgCG.movedStrExprs = u.analyzer.movedStrExprs
+                    if sharedZeroCapLto != null {
+                        let szc: *arena_map.ArenaStrMap = sharedZeroCapLto
+                        pkgCG.zeroCapStrFuncs = szc
+                        unsafe pkgCG.zeroCapProgsPtr = programs as *u8
+                        pkgCG.zeroCapProgCount = programs.len()
+                    }
                     pkgCG.testMode = cfg.testMode
                     if isEntry && cfg.testMode {
                         pkgCG.testTargets = testTargets.copy()
                     }
                     pkgIr := codegen.generatePackageIR(pkgCG, programs, u.prog, u.analyzer.importedPkgs, isEntry)
+                    if sharedZeroCapLto == null {
+                        sharedZeroCapLto = pkgCG.zeroCapStrFuncs
+                    }
                     if bytes.strLen(arena_list.arenaTrim(a, pkgIr)) == 0 {
                         return arena_list.arenaConcat(a, "code generation produced empty LLVM IR for ", u.pkgName)
                     }
@@ -1174,6 +1188,7 @@ pub {
             unsafe objPaths.push(__str_to_ptr(rtObjPath))
 
             // 2. Per-package object files
+            let sharedZeroCap: ?*arena_map.ArenaStrMap = null
             ui = 0
             while ui < graph.order.len() {
                 u := graph.order.get(ui)
@@ -1216,11 +1231,22 @@ pub {
                     pkgCG.nodeTypes = u.analyzer.nodeTypes
                     pkgCG.formatPlans = u.analyzer.formatPlans
                     pkgCG.panicPlans = u.analyzer.formatPlans
+                    pkgCG.borrowedStrStmts = u.analyzer.borrowedStrStmts
+                    pkgCG.movedStrExprs = u.analyzer.movedStrExprs
+                    if sharedZeroCap != null {
+                        let szc: *arena_map.ArenaStrMap = sharedZeroCap
+                        pkgCG.zeroCapStrFuncs = szc
+                        unsafe pkgCG.zeroCapProgsPtr = programs as *u8
+                        pkgCG.zeroCapProgCount = programs.len()
+                    }
                     pkgCG.testMode = cfg.testMode
                     if isEntry && cfg.testMode {
                         pkgCG.testTargets = testTargets.copy()
                     }
                     pkgIr := codegen.generatePackageIR(pkgCG, programs, u.prog, u.analyzer.importedPkgs, isEntry)
+                    if sharedZeroCap == null {
+                        sharedZeroCap = pkgCG.zeroCapStrFuncs
+                    }
                     if bytes.strLen(arena_list.arenaTrim(a, pkgIr)) == 0 {
                         return arena_list.arenaConcat(a, "code generation produced empty LLVM IR for ", u.pkgName)
                     }

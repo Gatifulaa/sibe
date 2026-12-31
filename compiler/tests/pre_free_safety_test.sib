@@ -1,0 +1,196 @@
+import {
+    std/bytes
+    std/io
+    std/list
+    std/mem
+    std/os
+    driver/driver
+    frontend/ast
+    frontend/parser
+    sema/sema
+}
+
+func assertSemaErrCode(a: *mem.Arena, src: string, name: string, code: string) {
+    prog := parser.parseProgram(a, src, name)
+    if prog.errors.len() != 0 {
+        unsafe pe := prog.errors.get(0) as *ast.ParseError
+        panic("parse error in {}: {}", name, pe.msg)
+    }
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    if an.errors.len() == 0 {
+        panic("expected {} in {}, got 0 errors", code, name)
+    }
+    unsafe msg := __ptr_to_str(an.errors.get(0))
+    if !bytes.strContains(msg, code) {
+        panic("expected {} in {}, got: {}", code, name, msg)
+    }
+}
+
+func assertSemaOk(a: *mem.Arena, src: string, name: string) {
+    prog := parser.parseProgram(a, src, name)
+    if prog.errors.len() != 0 {
+        unsafe pe := prog.errors.get(0) as *ast.ParseError
+        panic("parse error in {}: {}", name, pe.msg)
+    }
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    if an.errors.len() != 0 {
+        unsafe msg := __ptr_to_str(an.errors.get(0))
+        panic("expected 0 errors in {}, got: {}", name, msg)
+    }
+}
+
+@test
+func test_strlist_clone_is_deep() {
+    let orig: list.StrList = list.newStrList()
+    orig.push(format("alpha-{}", 1))
+    orig.push(format("beta-{}", 2))
+
+    let dup: list.StrList = orig.clone()
+    assertEq(dup.len(), usize(2))
+
+    // Verify independent backing buffers for cloned strings
+    unsafe pOrig0 := __str_to_ptr(orig.get(0))
+    unsafe pDup0 := __str_to_ptr(dup.get(0))
+    assert(pOrig0 != pDup0, "StrList.clone must allocate independent string buffers")
+
+    // Mutate original and ensure clone is untouched
+    orig.set(0, format("changed"))
+    orig.push(format("gamma"))
+    assertEq(orig.len(), usize(3))
+    assertEq(dup.len(), usize(2))
+    assertEq(dup.get(0), "alpha-1")
+    assertEq(dup.get(1), "beta-2")
+}
+
+@test
+func test_bytes_cstring_valid_and_nul_rejected() {
+    // Valid string creates NUL-terminated buffer
+    csRes := bytes.toCString("hello")
+    if csRes == error { panic("toCString(hello) failed") }
+    assertEq(csRes.len(), usize(5))
+    unsafe p := csRes.asPtr()
+    unsafe {
+        assertEq(p[0], u8('h'))
+        assertEq(p[4], u8('o'))
+        assertEq(p[5], u8(0))
+    }
+
+    // Empty string still produces valid NUL-terminated buffer
+    emptyRes := bytes.toCString("")
+    if emptyRes == error { panic("toCString(\"\") failed") }
+    assertEq(emptyRes.len(), usize(0))
+    unsafe ep := emptyRes.asPtr()
+    unsafe assertEq(ep[0], u8(0))
+
+    // Interior NUL MUST return error (never truncate)
+    let raw: bytes.Bytes = bytes.newBytes()
+    raw.push('a')
+    raw.push(0)
+    raw.push('b')
+    assert(isToCStringErr(raw.toString()), "toCString with interior NUL must return error")
+
+    // Calling asPtr() outside unsafe must fail with E0625
+    let ar: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &ar
+    td := os.tempDir()
+    sp := os.joinPath(td, "sibe_cstr_unsafe.sib")
+    assert(io.writeFile(sp, "import std/bytes\nfunc main() {\n    cs := bytes.toCString(\"x\")\n    if cs == error { return }\n    _ := cs.asPtr()\n}\n"), "write cstr probe")
+    cfg := driver.newBuildConfig(a)
+    cfg.inputFile = sp.copy()
+    cfg.quiet = true
+    r := driver.loadPackageGraph(a, cfg)
+    _ := os.removeFile(sp)
+    assert(!r.ok && bytes.strContains(r.err, "semantic analysis failed"), "CString.asPtr() must require unsafe")
+    unsafe a.destroy()
+}
+
+func isToCStringErr(s: string) bool {
+    badRes := bytes.toCString(s)
+    if badRes == error { return true }
+    false
+}
+
+@test
+func test_box_requires_unsafe() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    assertSemaErrCode(a, "func main() { p := box(42) }", "box_safe_err.sib", "E0625")
+    assertSemaOk(a, "func main() { unsafe p := box(42)\n    _ := *p }\n", "box_unsafe_ok.sib")
+
+    unsafe a.destroy()
+}
+
+@test
+func test_ptr_return_borrow_binding_fail_closed() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // Must-fail: returning &local
+    assertSemaErrCode(a, "func bad() *i32 {\n    let x: i32 = 1\n    return &x\n}\n", "ret_addr_local.sib", "E0623")
+
+    // Must-fail: returning p derived from getPtr(&local)
+    assertSemaErrCode(a, "func getPtr(p: *i32) *i32 { p }\nfunc bad() *i32 {\n    let x: i32 = 1\n    p := getPtr(&x)\n    return p\n}\n", "ret_bound_ptr_local.sib", "E0605")
+
+    // Must-fail: returning getPtr(&local) directly
+    assertSemaErrCode(a, "func getPtr(p: *i32) *i32 { p }\nfunc bad() *i32 {\n    let x: i32 = 1\n    return getPtr(&x)\n}\n", "ret_call_addr_local.sib", "E0623")
+
+    // Must-fail: returning h.p from local struct (caught at struct literal)
+    assertSemaErrCode(a, "struct H { pub p: *i32 }\nfunc bad() *i32 {\n    let x: i32 = 1\n    h := H { p: &x }\n    return h.p\n}\n", "ret_local_struct_ptr.sib", "E0624")
+
+    // Must-fail: returning pointer from local struct method directly
+    assertSemaErrCode(a, "struct S { pub v: i32 }\nimpl S { func ptr(self: *S) *i32 { &self.v } }\nfunc bad() *i32 {\n    let s: S = S { v: 1 }\n    return s.ptr()\n}\n", "ret_local_method_ptr.sib", "E0623")
+
+    // Must-fail: returning bound pointer from local struct method
+    assertSemaErrCode(a, "struct S { pub v: i32 }\nimpl S { func ptr(self: *S) *i32 { &self.v } }\nfunc bad() *i32 {\n    let s: S = S { v: 1 }\n    p := s.ptr()\n    return p\n}\n", "ret_bound_method_ptr.sib", "E0605")
+
+    // Must-fail: assigning inner-scope getPtr(&inner) to outer pointer
+    assertSemaErrCode(a, "func getPtr(p: *i32) *i32 { p }\nfunc bad() {\n    let outP: ?*i32 = null\n    if true {\n        let inner: i32 = 9\n        outP = getPtr(&inner)\n    }\n}\n", "assign_inner_ptr_call.sib", "E0605")
+
+    // Must-fail (fail-closed): indirect function-value call returning *T outside unsafe
+    assertSemaErrCode(a, "func id(p: *i32) *i32 { p }\nfunc bad(p: *i32) *i32 {\n    f := id\n    return f(p)\n}\n", "ret_fnval_ptr.sib", "E0605")
+
+    // Must-fail (fail-closed): closure call returning *T outside unsafe
+    assertSemaErrCode(a, "func bad(p: *i32) *i32 {\n    fn := func(x: *i32) *i32 { x }\n    return fn(p)\n}\n", "ret_closure_ptr.sib", "E0605")
+
+    // Must-pass: returning getPtr(paramPtr) and local use
+    assertSemaOk(a, "func getPtr(p: *i32) *i32 { p }\nfunc ok(paramPtr: *i32) *i32 {\n    return getPtr(paramPtr)\n}\nfunc useLocal(paramPtr: *i32) i32 {\n    p := getPtr(paramPtr)\n    *p\n}\n", "ret_param_ptr_ok.sib")
+
+    unsafe a.destroy()
+}
+
+@test
+func test_os_allocator_zeroed_raw_and_free() {
+    unsafe {
+        p := __alloc(64)
+        assert(p != null, "__alloc(64) must return non-null")
+        let i: usize = 0
+        while i < usize(64) {
+            assertEq(p[i], u8(0))
+            i = i + 1
+        }
+        p[0] = u8(42)
+        p[63] = u8(99)
+        assertEq(p[0], u8(42))
+        assertEq(p[63], u8(99))
+        __free(p)
+
+        r := __alloc_raw(64)
+        assert(r != null, "__alloc_raw(64) must return non-null")
+        r[0] = u8(7)
+        r[63] = u8(88)
+        assertEq(r[0], u8(7))
+        assertEq(r[63], u8(88))
+        __free(r)
+
+        __free(null as *u8)
+    }
+
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    assertSemaErrCode(a, "func main() { p := __alloc_raw(16) }", "alloc_raw_safe_err.sib", "E0625")
+    assertSemaErrCode(a, "func main() { __free(null as *u8) }", "free_safe_err.sib", "E0625")
+    unsafe a.destroy()
+}

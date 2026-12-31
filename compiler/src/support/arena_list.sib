@@ -127,6 +127,10 @@ pub impl ArenaList {
         l.len = 0
     }
 
+    func pushStrDup(l: *ArenaList, s: string) {
+        unsafe l.push(__str_to_ptr(arenaDupStr(l.arena, s)))
+    }
+
     func pop(l: *ArenaList) {
         if l.len > 0 {
             l.len = l.len - 1

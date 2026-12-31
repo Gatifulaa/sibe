@@ -215,7 +215,7 @@ func test_string_borrow_e0624_and_try_compile() {
     assertErrAndVerifyTry(a, "func f(b: string) !i32 {\n    return error(1, b)\n}\n", "e0624_error_msg.sib", "E0624", true)
 
     // box(b)
-    assertErrAndVerifyTry(a, "func f(b: string) *string {\n    return box(b)\n}\n", "e0624_box.sib", "E0624", true)
+    assertErrAndVerifyTry(a, "func f(b: string) *string {\n    unsafe return box(b)\n}\n", "e0624_box.sib", "E0624", true)
 
     // s:: string owned parameter
     assertErrAndVerifyTry(a, "func take(s:: string) {}\nfunc f(b: string) {\n    take(b)\n}\n", "e0624_owned_param.sib", "E0624", true)

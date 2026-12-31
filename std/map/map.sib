@@ -72,6 +72,13 @@ pub {
     }
 }
 
+func dropStrSlot(p: *string) {
+    unsafe {
+        let tmp: string = *p
+        _ := tmp.len()
+    }
+}
+
 impl StrMap {
     func rehash(m: *StrMap, newCap: usize) {
         limit := maxMapCap()
@@ -102,6 +109,12 @@ impl StrMap {
             }
             i = i + 1
         }
+        oldStates := m.states
+        oldKeys := m.keys
+        oldHashes := m.hashes
+        oldVals := m.vals
+        oldStrVals := m.strVals
+        oldCap := m.cap
         m.states = next.states
         m.keys = next.keys
         m.hashes = next.hashes
@@ -111,6 +124,16 @@ impl StrMap {
         m.used = next.used
         m.tombstones = next.tombstones
         m.cap = next.cap
+        next.cap = 0
+        if oldCap > 0 {
+            unsafe {
+                __free(oldStates)
+                __free(oldKeys as *u8)
+                __free(oldHashes as *u8)
+                __free(oldVals as *u8)
+                __free(oldStrVals as *u8)
+            }
+        }
     }
 
     func insertRawFull(m: *StrMap, key:: string, h: u64, val: u64, sVal:: string) {
@@ -155,6 +178,7 @@ impl StrMap {
         let t: usize = usize(target)
         if isOverwrite {
             unsafe {
+                dropStrSlot(&m.strVals[t])
                 m.vals[t] = val
                 m.strVals[t] = sVal
             }
@@ -280,8 +304,10 @@ pub impl StrMap {
         if slot < 0 {
             return null
         }
-        unsafe v := m.strVals[usize(slot)]
-        v
+        unsafe {
+            v := m.strVals[usize(slot)]
+            return __ptr_len_to_str(__str_to_ptr(v), __str_len(v))
+        }
     }
 
     func keysList(m: *StrMap) list.StrList {
@@ -301,6 +327,13 @@ pub impl StrMap {
     func clear(m: *StrMap) {
         let i: usize = 0
         while i < m.cap {
+            unsafe st := m.states[i]
+            if st == STATE_OCCUPIED {
+                unsafe {
+                    dropStrSlot(&m.keys[i])
+                    dropStrSlot(&m.strVals[i])
+                }
+            }
             unsafe m.states[i] = STATE_EMPTY
             i = i + 1
         }
@@ -314,7 +347,11 @@ pub impl StrMap {
         if slot < 0 {
             return false
         }
-        unsafe m.states[usize(slot)] = STATE_TOMBSTONE
+        unsafe {
+            dropStrSlot(&m.keys[usize(slot)])
+            dropStrSlot(&m.strVals[usize(slot)])
+            m.states[usize(slot)] = STATE_TOMBSTONE
+        }
         m.len = m.len - 1
         m.used = m.used - 1
         m.tombstones = m.tombstones + 1
@@ -338,5 +375,32 @@ pub impl StrMap {
             i = i + 1
         }
         out
+    }
+
+    func drop(self: *StrMap) {
+        if self.cap > 0 {
+            let i: usize = 0
+            while i < self.cap {
+                unsafe st := self.states[i]
+                if st == STATE_OCCUPIED {
+                    unsafe {
+                        dropStrSlot(&self.keys[i])
+                        dropStrSlot(&self.strVals[i])
+                    }
+                }
+                i = i + 1
+            }
+            unsafe {
+                __free(self.states)
+                __free(self.keys as *u8)
+                __free(self.hashes as *u8)
+                __free(self.vals as *u8)
+                __free(self.strVals as *u8)
+            }
+            self.cap = 0
+            self.len = 0
+            self.used = 0
+            self.tombstones = 0
+        }
     }
 }
