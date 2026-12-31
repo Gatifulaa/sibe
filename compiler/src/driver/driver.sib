@@ -1020,6 +1020,8 @@ pub {
                 copyPtrMap(cg.nodeTypes, u.analyzer.nodeTypes)
                 copyPtrMap(cg.formatPlans, u.analyzer.formatPlans)
                 copyPtrMap(cg.panicPlans, u.analyzer.formatPlans)
+                copyPtrMap(cg.borrowedStrStmts, u.analyzer.borrowedStrStmts)
+                copyPtrMap(cg.movedStrExprs, u.analyzer.movedStrExprs)
                 copyStrMap(cg.importedPkgs, u.analyzer.importedPkgs)
                 ui = ui + 1
             }
@@ -1111,6 +1113,8 @@ pub {
                     pkgCG.nodeTypes = u.analyzer.nodeTypes
                     pkgCG.formatPlans = u.analyzer.formatPlans
                     pkgCG.panicPlans = u.analyzer.formatPlans
+                    pkgCG.borrowedStrStmts = u.analyzer.borrowedStrStmts
+                    pkgCG.movedStrExprs = u.analyzer.movedStrExprs
                     pkgCG.testMode = cfg.testMode
                     if isEntry && cfg.testMode {
                         pkgCG.testTargets = testTargets.copy()
@@ -1216,6 +1220,8 @@ pub {
                     pkgCG.nodeTypes = u.analyzer.nodeTypes
                     pkgCG.formatPlans = u.analyzer.formatPlans
                     pkgCG.panicPlans = u.analyzer.formatPlans
+                    pkgCG.borrowedStrStmts = u.analyzer.borrowedStrStmts
+                    pkgCG.movedStrExprs = u.analyzer.movedStrExprs
                     pkgCG.testMode = cfg.testMode
                     if isEntry && cfg.testMode {
                         pkgCG.testTargets = testTargets.copy()

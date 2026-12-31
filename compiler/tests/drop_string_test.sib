@@ -1,0 +1,244 @@
+import {
+    std/bytes
+    std/list
+    std/map
+    std/mem
+    frontend/parser
+    sema/sema
+}
+
+struct User {
+    pub name: string,
+    pub age: i64
+}
+
+enum Msg {
+    Empty,
+    Text(string)
+}
+
+func strIdentity(s: string) string {
+    s
+}
+
+func consumeOwnedStr(s:: string) usize {
+    s.len()
+}
+
+func makeOptStr(kind: i64) ?string {
+    if kind == 0 { return null }
+    if kind == 1 { return "" }
+    if kind == 2 { return format("") }
+    format("opt-{}", kind)
+}
+
+func assertStrDropSemaCode(a: *mem.Arena, src: string, name: string, code: string) {
+    prog := parser.parseProgram(a, src, name)
+    assertEq(prog.errors.len(), usize(0))
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assert(an.errors.len() >= 1, name)
+    let found: bool = false
+    let i: usize = 0
+    while i < an.errors.len() {
+        unsafe {
+            if bytes.strContains(__ptr_to_str(an.errors.get(i)), code) {
+                found = true
+            }
+        }
+        i = i + 1
+    }
+    assert(found, name)
+}
+
+@test
+func test_drop_string_owned_and_empty_format_stress() {
+    let i: i64 = 0
+    while i < 10000 {
+        let a: string = format("hello-{}", i)
+        let b: string = a.copy()
+        let e: string = format("")
+        assert(a == b, "copy matches")
+        assertEq(e.len(), usize(0))
+        _ := format("nested-{}", format("inner-{}", i))
+        i = i + 1
+    }
+}
+
+@test
+func test_drop_string_borrow_reassign_and_conditional_move() {
+    let i: i64 = 0
+    while i < 2000 {
+        let a: string = format("orig-{}", i)
+        let b: string = a
+        assertEq(b, a)
+        // Reassign borrowed var to owned, then back to borrowed, then back to owned
+        b = format("owned-{}", i)
+        assertEq(b, format("owned-{}", i))
+        b = a
+        assertEq(b, a)
+        b = format("final-{}", i)
+        assertEq(b, format("final-{}", i))
+
+        // Conditional move from inner scope to outer binding
+        let outer: string = format("outer-{}", i)
+        if i % 2 == 0 {
+            let inner: string = format("inner-{}", i)
+            outer = inner
+        }
+        if i % 2 == 0 {
+            assertEq(outer, format("inner-{}", i))
+        } else {
+            assertEq(outer, format("outer-{}", i))
+        }
+
+        // Self-formatting assignment must read old buffer before freeing it
+        outer = format("{}+tail", outer)
+        assert(bytes.strEndsWith(outer, "+tail"), "self format tail")
+        i = i + 1
+    }
+}
+
+@test
+func test_drop_string_params_fields_and_optionals() {
+    let i: i64 = 0
+    while i < 2000 {
+        let a: string = format("param-{}", i)
+        expectedLen := a.len()
+        {
+            let view: string = strIdentity(a)
+            assertEq(view, a)
+        }
+        assertEq(consumeOwnedStr(a.copy()), expectedLen)
+        assertEq(consumeOwnedStr(a), expectedLen)
+
+        let u: User = User { name: format("user-{}", i), age: i }
+        assertEq(u.name, format("user-{}", i))
+        u.name = format("updated-{}", i)
+        assertEq(u.name, format("updated-{}", i))
+
+        let o0: ?string = makeOptStr(0)
+        let o1: ?string = makeOptStr(1)
+        let o2: ?string = makeOptStr(2)
+        let o3: ?string = makeOptStr(3)
+        assert(o0 == null, "null opt")
+        assert(o1 != null && o1 == "", "empty lit opt")
+        assert(o2 != null && o2 == "", "empty format opt")
+        assert(o3 != null && o3 == "opt-3", "owned opt")
+        i = i + 1
+    }
+}
+
+@test
+func test_drop_string_containers_stress() {
+    let iter: i64 = 0
+    while iter < 500 {
+        // Generic List<string>
+        let gl: List<string> = []
+        let gm: Map<string> = []
+        let k: i64 = 0
+        while k < 16 {
+            gl.push(format("g-{}", k))
+            gm.set(format("mk-{}", k), format("mv-{}", k))
+            k = k + 1
+        }
+        assertEq(gl.get(3), "g-3")
+        {
+            gOpt := gl.getOpt(4)
+            assert(gOpt != null && gOpt == "g-4", "List<string>.getOpt")
+        }
+        glCopy := gl.copy()
+        assertEq(glCopy.len(), usize(16))
+        removedG := gl.remove(0)
+        assertEq(removedG, "g-0")
+
+        gm.set("mk-0", format("new-{}", iter))
+        {
+            mOpt := gm.get("mk-0")
+            assert(mOpt != null && mOpt == format("new-{}", iter), "Map<string> overwrite")
+        }
+        mRem := gm.remove("mk-1")
+        assert(mRem != null && mRem == "mv-1", "Map<string> remove")
+
+        // Std StrList
+        let sl: list.StrList = list.newStrList()
+        k = 0
+        while k < 16 {
+            sl.push(format("s-{}", k))
+            k = k + 1
+        }
+        sl.set(0, format("set-{}", iter))
+        assertEq(sl.get(0), format("set-{}", iter))
+        {
+            popped := sl.pop()
+            assert(popped != null && popped == "s-15", "StrList.pop")
+        }
+        {
+            rem := sl.removeAt(1)
+            assertEq(rem, "s-1")
+        }
+        slClone := sl.clone()
+        assertEq(slClone.len(), sl.len())
+        sl.clear()
+        assertEq(sl.len(), usize(0))
+
+        // Std StrMap
+        let sm: map.StrMap = map.newStrMap()
+        k = 0
+        while k < 16 {
+            sm.setStr(format("sk-{}", k), format("sv-{}", k))
+            k = k + 1
+        }
+        sm.setStr("sk-0", format("ov-{}", iter))
+        {
+            svOpt := sm.getStr("sk-0")
+            assert(svOpt != null && svOpt == format("ov-{}", iter), "StrMap overwrite")
+        }
+        assert(sm.remove("sk-1"), "StrMap remove")
+        smClone := sm.clone()
+        assertEq(smClone.len(), sm.len())
+        sm.clear()
+        assertEq(sm.len(), usize(0))
+
+        iter = iter + 1
+    }
+}
+
+@test
+func test_drop_string_closure_if_match_and_e0602() {
+    let i: i64 = 0
+    while i < 1000 {
+        let cap: string = format("cap-{}", i)
+        capLen := cap.len()
+        f := func() usize {
+            cap.len()
+        }
+        assertEq(f(), capLen)
+
+        let a: string = format("branch-{}", i)
+        let cond: bool = (i % 2 == 0)
+        picked := if cond : a ? "lit"
+        if cond {
+            assertEq(picked, a)
+        } else {
+            assertEq(picked, "lit")
+        }
+
+        let m: Msg = if cond : Msg.Text(format("msg-{}", i)) ? Msg.Empty
+        let ml: usize = match m {
+            Msg.Text(t) => t.len(),
+            Msg.Empty => usize(0)
+        }
+        if cond {
+            assert(ml >= usize(5), "msg len")
+        } else {
+            assertEq(ml, usize(0))
+        }
+        i = i + 1
+    }
+
+    let raw: mem.Arena = mem.createScratchArena()
+    let ar: *mem.Arena = &raw
+    assertStrDropSemaCode(ar, "struct User { pub name: string }\nstruct Outer { pub user: User }\nfunc main() {\n    o := Outer { user: User { name: \"a\" } }\n    u := o.user\n    _ := u\n}\n", "move_struct_with_string.sib", "E0602")
+    unsafe ar.destroy()
+}

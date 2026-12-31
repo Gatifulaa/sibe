@@ -46,6 +46,8 @@ pub {
         pub impls: *arena_map.ArenaStrMap,
         pub nodeTypes: *arena_map.ArenaPtrMap,
         pub formatPlans: *arena_map.ArenaPtrMap,
+        pub borrowedStrStmts: *arena_map.ArenaPtrMap,
+        pub movedStrExprs: *arena_map.ArenaPtrMap,
         pub resolvedSyms: *arena_map.ArenaPtrMap,
         pub own: *null_own.OwnershipTracker,
         pub nullEnv: *null_own.NullEnv,
@@ -112,6 +114,8 @@ pub {
         an.impls = arena_map.newArenaStrMap(a, 32)
         an.nodeTypes = arena_map.newArenaPtrMap(a, 256)
         an.formatPlans = arena_map.newArenaPtrMap(a, 32)
+        an.borrowedStrStmts = arena_map.newArenaPtrMap(a, 64)
+        an.movedStrExprs = arena_map.newArenaPtrMap(a, 64)
         an.resolvedSyms = arena_map.newArenaPtrMap(a, 128)
         an.own = null_own.newOwnershipTracker(a)
         an.nullEnv = null_own.newNullEnv(a)
@@ -1518,7 +1522,7 @@ impl Analyzer {
             let cal: *ast.ExprNode = ast.getExprFromArenas(a.astArenas, e.left)
             if cal.kind == ast.EXPR_IDENT {
                 if isOwnedStrCallIdent(cal.text) { return false }
-                if cal.text == "__ptr_len_to_str" || cal.text == "__ptr_to_str" {
+                if cal.text == "__ptr_len_to_str" || cal.text == "__ptr_to_str" || cal.text == "__str_to_ptr" {
                     if e.exprItems != null && ast.exprIdListLen(e.exprItems) > 0 {
                         let ptrArg: ast.ExprId = ast.getExprId(e.exprItems, 0)
                         if a.isRawFreshPtrExpr(ptrArg) { return false }
@@ -1700,6 +1704,7 @@ impl Analyzer {
                 return
             }
             a.own.markStrMoved(s, fnName, paramName, e.line, e.col)
+            unsafe a.movedStrExprs.set(e as *u8, s as *u8)
             a.flushOwnErrors()
             return
         }
@@ -2716,7 +2721,7 @@ impl Analyzer {
     func typeHasInnerDrop(a: *Analyzer, tOpt: ?*types.Type, visited: *arena_map.ArenaStrMap, depth: i32) bool {
         if tOpt == null || depth > 16 { return false }
         let t: *types.Type = tOpt
-        if t.kind == types.KIND_GENERIC || t.kind == types.KIND_FUNC { return true }
+        if t.kind == types.KIND_GENERIC || t.kind == types.KIND_FUNC || t.kind == types.KIND_STRING { return true }
         if t.kind == types.KIND_STRUCT {
             if (t.pkg == "mem" || (bytes.strLen(t.pkg) == 0 && a.pkgName == "mem")) && t.name == "Arena" {
                 return false
@@ -5032,7 +5037,7 @@ impl Analyzer {
                    cal.text == "__str_len" {
                     return false
                 }
-                if cal.text == "__ptr_len_to_str" || cal.text == "__ptr_to_str" {
+                if cal.text == "__ptr_len_to_str" || cal.text == "__ptr_to_str" || cal.text == "__str_to_ptr" {
                     if e.exprItems != null && ast.exprIdListLen(e.exprItems) > 0 {
                         return a.exprBorrowsFromParam(ast.getExprId(e.exprItems, 0), selfName, methodName, methodPkg, tainted, depth)
                     }
@@ -5435,6 +5440,7 @@ impl Analyzer {
                             bi = bi + 1
                         }
                         a.own.setBorrowedStr(sym, true, areAllParamSyms(srcs))
+                        unsafe a.borrowedStrStmts.set(st as *u8, sym as *u8)
                     }
                 } else {
                     a.own.setBorrowedStr(sym, false, false)
@@ -5640,6 +5646,7 @@ impl Analyzer {
                                 if !a.own.isBorrowedStrVar(xSym) && xSym.kind != null_own.SYM_FIELD {
                                     // Owned inner-scope local moves cleanly into outer binding.
                                     a.own.markStrMoved(xSym, sym.name, sym.name, st.line, st.col)
+                                    unsafe a.movedStrExprs.set(rhsN as *u8, xSym as *u8)
                                     a.flushOwnErrors()
                                     a.own.clearBorrowedFrom(sym)
                                     a.own.setBorrowedStr(sym, false, false)
@@ -5656,6 +5663,7 @@ impl Analyzer {
                                             bi = bi + 1
                                         }
                                         a.own.setBorrowedStr(sym, true, true)
+                                        unsafe a.borrowedStrStmts.set(st as *u8, sym as *u8)
                                         handledStrAssign = true
                                     } else {
                                         tryLine := a.buildCopyTryLine(st.expr, "note: copy the string with '.copy()' before assigning it to an outer variable")
@@ -5704,6 +5712,7 @@ impl Analyzer {
                                     bi = bi + 1
                                 }
                                 a.own.setBorrowedStr(sym, true, areAllParamSyms(srcs))
+                                unsafe a.borrowedStrStmts.set(st as *u8, sym as *u8)
                             }
                         } else {
                             a.own.setBorrowedStr(sym, false, false)

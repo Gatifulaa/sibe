@@ -61,7 +61,7 @@ pub {
 }
 
 func pushStr(list: *arena_list.ArenaList, s: string) {
-    unsafe list.push(__str_to_ptr(s))
+    list.pushStrDup(s)
 }
 
 func getStr(list: *arena_list.ArenaList, idx: usize) string {

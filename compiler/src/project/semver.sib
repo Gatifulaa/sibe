@@ -68,7 +68,11 @@ func findByte(s: string, ch: u8, start: usize) usize {
     n
 }
 
-func addComp(a: *mem.Arena, list: *arena_list.ArenaList, op: i32, v: SemVer) {
+func cloneSemVer(v: *SemVer) SemVer {
+    SemVer{major: v.major, minor: v.minor, patch: v.patch, pre: v.pre.copy()}
+}
+
+func addComp(a: *mem.Arena, list: *arena_list.ArenaList, op: i32, v:: SemVer) {
     unsafe c := arena_list.arenaAllocZeroed(a, sizeof(Comparator)) as *Comparator
     c.op = op
     c.ver = v
@@ -170,37 +174,37 @@ func parseConstraintToken(a: *mem.Arena, tok: string, list: *arena_list.ArenaLis
     if bytes.strStartsWith(tok, ">=") {
         r := parseSemVer(a, arena_list.arenaSlice(a, tok, 2, tlen))
         if !r.ok { return r.err.copy() }
-        addComp(a, list, CMP_GTE, r.ver)
+        addComp(a, list, CMP_GTE, cloneSemVer(&r.ver))
         return ""
     }
     if bytes.strStartsWith(tok, "<=") {
         r := parseSemVer(a, arena_list.arenaSlice(a, tok, 2, tlen))
         if !r.ok { return r.err.copy() }
-        addComp(a, list, CMP_LTE, r.ver)
+        addComp(a, list, CMP_LTE, cloneSemVer(&r.ver))
         return ""
     }
     if bytes.strStartsWith(tok, ">") {
         r := parseSemVer(a, arena_list.arenaSlice(a, tok, 1, tlen))
         if !r.ok { return r.err.copy() }
-        addComp(a, list, CMP_GT, r.ver)
+        addComp(a, list, CMP_GT, cloneSemVer(&r.ver))
         return ""
     }
     if bytes.strStartsWith(tok, "<") {
         r := parseSemVer(a, arena_list.arenaSlice(a, tok, 1, tlen))
         if !r.ok { return r.err.copy() }
-        addComp(a, list, CMP_LT, r.ver)
+        addComp(a, list, CMP_LT, cloneSemVer(&r.ver))
         return ""
     }
     if bytes.strStartsWith(tok, "=") {
         r := parseSemVer(a, arena_list.arenaSlice(a, tok, 1, tlen))
         if !r.ok { return r.err.copy() }
-        addComp(a, list, CMP_EQ, r.ver)
+        addComp(a, list, CMP_EQ, cloneSemVer(&r.ver))
         return ""
     }
     if bytes.strStartsWith(tok, "^") {
         r := parseSemVer(a, arena_list.arenaSlice(a, tok, 1, tlen))
         if !r.ok { return r.err.copy() }
-        addComp(a, list, CMP_GTE, r.ver)
+        addComp(a, list, CMP_GTE, cloneSemVer(&r.ver))
         if r.ver.major > 0 {
             addComp(a, list, CMP_LT, SemVer{major: r.ver.major + 1, minor: 0, patch: 0, pre: ""})
         } else if r.ver.minor > 0 {
@@ -213,7 +217,7 @@ func parseConstraintToken(a: *mem.Arena, tok: string, list: *arena_list.ArenaLis
     if bytes.strStartsWith(tok, "~") {
         r := parseSemVer(a, arena_list.arenaSlice(a, tok, 1, tlen))
         if !r.ok { return r.err.copy() }
-        addComp(a, list, CMP_GTE, r.ver)
+        addComp(a, list, CMP_GTE, cloneSemVer(&r.ver))
         addComp(a, list, CMP_LT, SemVer{major: r.ver.major, minor: r.ver.minor + 1, patch: 0, pre: ""})
         return ""
     }
@@ -222,7 +226,7 @@ func parseConstraintToken(a: *mem.Arena, tok: string, list: *arena_list.ArenaLis
     }
     r := parseSemVer(a, tok)
     if !r.ok { return r.err.copy() }
-    addComp(a, list, CMP_EQ, r.ver)
+    addComp(a, list, CMP_EQ, cloneSemVer(&r.ver))
     ""
 }
 
@@ -356,7 +360,7 @@ pub {
         if !c.ok || c.items.len() == 0 {
             return false
         }
-        let vm: SemVer = v
+        let vm: SemVer = SemVer{major: v.major, minor: v.minor, patch: v.patch, pre: v.pre.copy()}
         let i: usize = 0
         while i < c.items.len() {
             unsafe comp := c.items.get(i) as *Comparator

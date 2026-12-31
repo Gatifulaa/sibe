@@ -111,6 +111,8 @@ pub {
         pub nodeTypes: *arena_map.ArenaPtrMap,
         pub formatPlans: *arena_map.ArenaPtrMap,
         pub panicPlans: *arena_map.ArenaPtrMap,
+        pub borrowedStrStmts: *arena_map.ArenaPtrMap,
+        pub movedStrExprs: *arena_map.ArenaPtrMap,
         pub pendingErrOk: string,
         pub pendingErrCode: string,
         pub pendingErrMsg: string,
@@ -234,6 +236,8 @@ pub {
         cg.nodeTypes = arena_map.newArenaPtrMap(a, 256)
         cg.formatPlans = arena_map.newArenaPtrMap(a, 64)
         cg.panicPlans = arena_map.newArenaPtrMap(a, 32)
+        cg.borrowedStrStmts = arena_map.newArenaPtrMap(a, 64)
+        cg.movedStrExprs = arena_map.newArenaPtrMap(a, 64)
         cg.sc = syscalls.newSyscallGen(a, tgt, opaquePtrs)
         let initGvs: Map<*GlobalVarInfo> = []
         let initSgs: Map<*StringGlobal> = []

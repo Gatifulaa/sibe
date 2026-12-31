@@ -53,7 +53,18 @@ pub {
     func newSyscallGen(arena: *mem.Arena, tgt: target.Target, opaquePtrs: bool) *SyscallGen {
         unsafe g := arena_list.arenaAllocZeroed(arena, sizeof(SyscallGen)) as *SyscallGen
         g.arena = arena
-        g.target = tgt
+        g.target = target.Target {
+            os: arena_list.arenaDupStr(arena, tgt.os),
+            arch: arena_list.arenaDupStr(arena, tgt.arch),
+            triple: arena_list.arenaDupStr(arena, tgt.triple),
+            dataLayout: arena_list.arenaDupStr(arena, tgt.dataLayout),
+            objExt: arena_list.arenaDupStr(arena, tgt.objExt),
+            exeExt: arena_list.arenaDupStr(arena, tgt.exeExt),
+            lldMachine: arena_list.arenaDupStr(arena, tgt.lldMachine),
+            dynamicLinker: arena_list.arenaDupStr(arena, tgt.dynamicLinker),
+            valid: tgt.valid,
+            errMsg: arena_list.arenaDupStr(arena, tgt.errMsg)
+        }
         g.opaquePtrs = opaquePtrs
         g
     }
