@@ -1,0 +1,500 @@
+import {
+    std/bytes
+    std/list
+}
+
+const OPT_INT: i64 = 1
+const OPT_STR: i64 = 2
+const OPT_FLAG: i64 = 3
+
+struct IntSlot {
+    refCount: i64,
+    val: i64
+}
+
+struct BoolSlot {
+    refCount: i64,
+    val: bool
+}
+
+struct StrSlot {
+    refCount: i64,
+    ptr: *u8,
+    len: usize,
+    cap: usize
+}
+
+func newIntSlot(defVal: i64) *u8 {
+    unsafe raw := __alloc(sizeof(IntSlot))
+    unsafe if __ptr_to_usize(raw) == 0 {
+        panic("std/args: out of memory")
+    }
+    unsafe {
+        let s: *IntSlot = raw as *IntSlot
+        s.refCount = 2
+        s.val = defVal
+    }
+    raw
+}
+
+func releaseIntSlot(raw: *u8) {
+    unsafe if __ptr_to_usize(raw) == 0 { return }
+    unsafe {
+        let s: *IntSlot = raw as *IntSlot
+        s.refCount = s.refCount - 1
+        if s.refCount <= 0 {
+            __free(raw)
+        }
+    }
+}
+
+func newBoolSlot(defVal: bool) *u8 {
+    unsafe raw := __alloc(sizeof(BoolSlot))
+    unsafe if __ptr_to_usize(raw) == 0 {
+        panic("std/args: out of memory")
+    }
+    unsafe {
+        let s: *BoolSlot = raw as *BoolSlot
+        s.refCount = 2
+        s.val = defVal
+    }
+    raw
+}
+
+func releaseBoolSlot(raw: *u8) {
+    unsafe if __ptr_to_usize(raw) == 0 { return }
+    unsafe {
+        let s: *BoolSlot = raw as *BoolSlot
+        s.refCount = s.refCount - 1
+        if s.refCount <= 0 {
+            __free(raw)
+        }
+    }
+}
+
+func allocStrBuf(val: string, outLen: *usize, outCap: *usize) *u8 {
+    n := bytes.strLen(val)
+    cap := n + 1
+    unsafe buf := __alloc(cap)
+    unsafe if __ptr_to_usize(buf) == 0 {
+        panic("std/args: out of memory")
+    }
+    if n > 0 {
+        unsafe __memcpy(buf, __str_to_ptr(val), n)
+    }
+    unsafe buf[n] = 0
+    *outLen = n
+    *outCap = cap
+    buf
+}
+
+func newStrSlot(defVal: string) *u8 {
+    unsafe raw := __alloc(sizeof(StrSlot))
+    unsafe if __ptr_to_usize(raw) == 0 {
+        panic("std/args: out of memory")
+    }
+    let n: usize = 0
+    let c: usize = 0
+    buf := allocStrBuf(defVal, &n, &c)
+    unsafe {
+        let s: *StrSlot = raw as *StrSlot
+        s.refCount = 2
+        s.ptr = buf
+        s.len = n
+        s.cap = c
+    }
+    raw
+}
+
+func strSlotSet(raw: *u8, val: string) {
+    let n: usize = 0
+    let c: usize = 0
+    buf := allocStrBuf(val, &n, &c)
+    unsafe {
+        let s: *StrSlot = raw as *StrSlot
+        if s.cap > 0 {
+            __free(s.ptr)
+        }
+        s.ptr = buf
+        s.len = n
+        s.cap = c
+    }
+}
+
+func strSlotGet(raw: *u8) string {
+    unsafe {
+        let s: *StrSlot = raw as *StrSlot
+        p := s.ptr
+        n := s.len
+        cap := n + 1
+        out := __alloc(cap)
+        if __ptr_to_usize(out) == 0 {
+            panic("std/args: out of memory")
+        }
+        if n > 0 {
+            __memcpy(out, p, n)
+        }
+        out[n] = 0
+        return __ptr_len_cap_to_str(out, n, cap)
+    }
+}
+
+func releaseStrSlot(raw: *u8) {
+    unsafe if __ptr_to_usize(raw) == 0 { return }
+    unsafe {
+        let s: *StrSlot = raw as *StrSlot
+        s.refCount = s.refCount - 1
+        if s.refCount <= 0 {
+            if s.cap > 0 {
+                __free(s.ptr)
+                s.cap = 0
+            }
+            __free(raw)
+        }
+    }
+}
+
+func normalizeOptName(name: string) string {
+    n := bytes.strLen(name)
+    let clean: string = name.copy()
+    if n >= 2 && bytes.strStartsWith(name, "--") {
+        clean = bytes.strSlice(name, 2, n)
+    }
+    if bytes.strLen(clean) == 0 {
+        panic("std/args: option name must not be empty")
+    }
+    if bytes.strIndexOfByte(clean, '=') >= 0 {
+        panic("std/args: option name must not contain '='")
+    }
+    if clean == "help" {
+        panic("std/args: '--help' is reserved")
+    }
+    clean
+}
+
+pub {
+    struct IntOpt {
+        slot: *u8
+    }
+
+    struct StrOpt {
+        slot: *u8
+    }
+
+    struct BoolOpt {
+        slot: *u8
+    }
+
+    struct Parser {
+        name: string,
+        description: string,
+        specKinds: list.I64List,
+        specNames: list.StrList,
+        specHelps: list.StrList,
+        specDefs: list.StrList,
+        specSlots: list.PtrList,
+        pos: List<string>
+    }
+
+    // raw returns all command-line arguments including the program name at index 0.
+    func raw() List<string> {
+        let out: List<string> = []
+        n := __argc()
+        for i in (0..n) {
+            arg := __argv(i)
+            if arg != null {
+                let s: string = arg
+                out.push(s.copy())
+            }
+        }
+        out
+    }
+
+    // new creates a long-option CLI parser.
+    func new(name: string, description: string) Parser {
+        let pos: List<string> = []
+        Parser{
+            name: name.copy(),
+            description: description.copy(),
+            specKinds: list.newI64List(),
+            specNames: list.newStrList(),
+            specHelps: list.newStrList(),
+            specDefs: list.newStrList(),
+            specSlots: list.newPtrList(),
+            pos: pos
+        }
+    }
+}
+
+pub impl IntOpt {
+    func get(o: *IntOpt) i64 {
+        unsafe let s: *IntSlot = o.slot as *IntSlot
+        s.val
+    }
+
+    func drop(self: *IntOpt) {
+        releaseIntSlot(self.slot)
+        unsafe self.slot = __usize_to_ptr(0)
+    }
+}
+
+pub impl StrOpt {
+    func get(o: *StrOpt) string {
+        strSlotGet(o.slot)
+    }
+
+    func drop(self: *StrOpt) {
+        releaseStrSlot(self.slot)
+        unsafe self.slot = __usize_to_ptr(0)
+    }
+}
+
+pub impl BoolOpt {
+    func get(o: *BoolOpt) bool {
+        unsafe let s: *BoolSlot = o.slot as *BoolSlot
+        s.val
+    }
+
+    func drop(self: *BoolOpt) {
+        releaseBoolSlot(self.slot)
+        unsafe self.slot = __usize_to_ptr(0)
+    }
+}
+
+func ensureUniqueName(p: *Parser, name: string) {
+    let i: usize = 0
+    while i < p.specNames.len() {
+        if p.specNames.get(i) == name {
+            panic("std/args: duplicate option '--{}'", name)
+        }
+        i = i + 1
+    }
+}
+
+func findSpec(p: *Parser, name: string) isize {
+    let i: usize = 0
+    while i < p.specNames.len() {
+        if p.specNames.get(i) == name {
+            return isize(i)
+        }
+        i = i + 1
+    }
+    -1
+}
+
+pub impl Parser {
+    // int registers a long integer option (--name <int> or --name=<int>).
+    func int(p: *Parser, name: string, defaultVal: i64, help: string) IntOpt {
+        clean := normalizeOptName(name)
+        ensureUniqueName(p, clean)
+        slot := newIntSlot(defaultVal)
+        b := bytes.newBytes()
+        b.appendI64(defaultVal)
+        p.specKinds.push(OPT_INT)
+        p.specNames.push(clean.copy())
+        p.specHelps.push(help.copy())
+        p.specDefs.push(b.toString())
+        p.specSlots.push(slot)
+        IntOpt{slot: slot}
+    }
+
+    // str registers a long string option (--name <string> or --name=<string>).
+    func str(p: *Parser, name: string, defaultVal: string, help: string) StrOpt {
+        clean := normalizeOptName(name)
+        ensureUniqueName(p, clean)
+        slot := newStrSlot(defaultVal)
+        p.specKinds.push(OPT_STR)
+        p.specNames.push(clean.copy())
+        p.specHelps.push(help.copy())
+        p.specDefs.push(defaultVal.copy())
+        p.specSlots.push(slot)
+        StrOpt{slot: slot}
+    }
+
+    // flag registers a long boolean flag (--name).
+    func flag(p: *Parser, name: string, help: string) BoolOpt {
+        clean := normalizeOptName(name)
+        ensureUniqueName(p, clean)
+        slot := newBoolSlot(false)
+        p.specKinds.push(OPT_FLAG)
+        p.specNames.push(clean.copy())
+        p.specHelps.push(help.copy())
+        p.specDefs.push("false".copy())
+        p.specSlots.push(slot)
+        BoolOpt{slot: slot}
+    }
+
+    // usage formats the help text listing all registered options and --help.
+    func usage(p: *Parser) string {
+        out := bytes.newBytes()
+        out.appendStr("Usage: ")
+        out.appendStr(p.name)
+        out.appendStr(" [OPTIONS]\n")
+        if bytes.strLen(p.description) > 0 {
+            out.appendStr(p.description)
+            out.push('\n')
+        }
+        out.appendStr("\nOptions:\n")
+        let i: usize = 0
+        while i < p.specNames.len() {
+            kind := p.specKinds.get(i)
+            nm := p.specNames.get(i)
+            hlp := p.specHelps.get(i)
+            defv := p.specDefs.get(i)
+            out.appendStr("  --")
+            out.appendStr(nm)
+            if kind == OPT_INT {
+                out.appendStr(" <int>   ")
+                if bytes.strLen(hlp) > 0 {
+                    out.appendStr(hlp)
+                    out.push(' ')
+                }
+                out.appendStr("(default: ")
+                out.appendStr(defv)
+                out.appendStr(")\n")
+            } else if kind == OPT_STR {
+                out.appendStr(" <string>  ")
+                if bytes.strLen(hlp) > 0 {
+                    out.appendStr(hlp)
+                    out.push(' ')
+                }
+                out.appendStr("(default: ")
+                out.appendStr(defv)
+                out.appendStr(")\n")
+            } else {
+                out.appendStr("         ")
+                out.appendStr(hlp)
+                out.push('\n')
+            }
+            i = i + 1
+        }
+        out.appendStr("  --help           Show this help message\n")
+        out.toString()
+    }
+
+    // parse parses process arguments (skipping argv[0]). Returns true if --help was passed.
+    func parse(p: *Parser) !bool {
+        rawArgs := raw()
+        let rest: List<string> = []
+        let i: usize = 1
+        while i < rawArgs.len() {
+            rest.push(rawArgs.get(i).copy())
+            i = i + 1
+        }
+        p.parseList(&rest)
+    }
+
+    // parseList parses an explicit argument list without argv[0]. Returns true if --help was passed.
+    func parseList(p: *Parser, items: *List<string>) !bool {
+        let emptyPos: List<string> = []
+        p.pos = emptyPos
+        let afterDashDash: bool = false
+        let i: usize = 0
+        while i < items.len() {
+            tok := items.get(i)
+            if afterDashDash {
+                p.pos.push(tok.copy())
+                i = i + 1
+                continue
+            }
+            if tok == "--" {
+                afterDashDash = true
+                i = i + 1
+                continue
+            }
+            if tok == "--help" {
+                print("{}", p.usage())
+                return true
+            }
+            tlen := bytes.strLen(tok)
+            if tlen > 2 && bytes.strStartsWith(tok, "--") {
+                rest := bytes.strSlice(tok, 2, tlen)
+                eqIdx := bytes.strIndexOfByte(rest, '=')
+                let optName: string = ""
+                let hasEq: bool = false
+                let eqVal: string = ""
+                if eqIdx >= 0 {
+                    hasEq = true
+                    optName = bytes.strSlice(rest, 0, usize(eqIdx))
+                    eqVal = bytes.strSlice(rest, usize(eqIdx) + 1, bytes.strLen(rest))
+                } else {
+                    optName = rest.copy()
+                }
+                idx := findSpec(p, optName)
+                if idx < 0 {
+                    return error(format("unknown option '--{}'", optName))
+                }
+                kind := p.specKinds.get(usize(idx))
+                slot := p.specSlots.get(usize(idx))
+                if kind == OPT_FLAG {
+                    if hasEq {
+                        return error(format("option '--{}' does not accept a value", optName))
+                    }
+                    unsafe {
+                        let bs: *BoolSlot = slot as *BoolSlot
+                        bs.val = true
+                    }
+                    i = i + 1
+                    continue
+                }
+                let valStr: string = ""
+                if hasEq {
+                    valStr = eqVal.copy()
+                } else {
+                    if i + 1 >= items.len() {
+                        return error(format("option '--{}' requires a value", optName))
+                    }
+                    i = i + 1
+                    valStr = items.get(i).copy()
+                }
+                if kind == OPT_INT {
+                    parsed := bytes.parseI64(valStr)
+                    if parsed == null {
+                        return error(format("invalid integer value for '--{}': '{}'", optName, valStr))
+                    }
+                    unsafe {
+                        let islot: *IntSlot = slot as *IntSlot
+                        islot.val = parsed
+                    }
+                } else {
+                    strSlotSet(slot, valStr)
+                }
+                i = i + 1
+                continue
+            }
+            if tlen > 1 && bytes.strByteAt(tok, 0) == '-' {
+                return error(format("unknown option '{}'", tok))
+            }
+            p.pos.push(tok.copy())
+            i = i + 1
+        }
+        false
+    }
+
+    // positional returns a copy of positional arguments collected by parse/parseList.
+    func positional(p: *Parser) List<string> {
+        let out: List<string> = []
+        let i: usize = 0
+        while i < p.pos.len() {
+            out.push(p.pos.get(i).copy())
+            i = i + 1
+        }
+        out
+    }
+
+    func drop(self: *Parser) {
+        let i: usize = 0
+        while i < self.specKinds.len() {
+            kind := self.specKinds.get(i)
+            slot := self.specSlots.get(i)
+            if kind == OPT_INT {
+                releaseIntSlot(slot)
+            } else if kind == OPT_STR {
+                releaseStrSlot(slot)
+            } else {
+                releaseBoolSlot(slot)
+            }
+            i = i + 1
+        }
+    }
+}

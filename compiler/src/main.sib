@@ -1,4 +1,5 @@
 import {
+    std/args
     std/bytes
     std/hash
     std/io
@@ -1132,13 +1133,21 @@ func cmdUninstall(ws: *mem.Arena, args: *list.StrList) i32 {
 }
 
 func main() {
-    args := os.args()
-    if args.len() < 2 {
+    rawArgs := args.raw()
+    // Copy into StrList for bootstrap compatibility with S3A_SHA (be891aa),
+    // which miscompiles *List<string> parameter receiver addressing.
+    cliArgs := list.newStrList()
+    let ai: usize = 0
+    while ai < rawArgs.len() {
+        cliArgs.push(rawArgs.get(ai).copy())
+        ai = ai + 1
+    }
+    if cliArgs.len() < 2 {
         printHelp()
         os.exit(1)
     }
 
-    cmd := args.get(1)
+    cmd := cliArgs.get(1)
     if cmd == "help" || cmd == "-h" || cmd == "--help" {
         printHelp()
         return
@@ -1148,27 +1157,27 @@ func main() {
         return
     }
 
-    cleanupOldExe(args.get(0))
+    cleanupOldExe(cliArgs.get(0))
     ws := mem.createWorkspaceArena()
     let code: i32 = 0
     if cmd == "init" {
-        code = cmdInit(&ws, &args)
+        code = cmdInit(&ws, &cliArgs)
     } else if cmd == "add" {
-        code = cmdAdd(&ws, &args)
+        code = cmdAdd(&ws, &cliArgs)
     } else if cmd == "check" {
-        code = cmdCheck(&ws, &args)
+        code = cmdCheck(&ws, &cliArgs)
     } else if cmd == "build" || cmd == "run" {
-        code = cmdBuildOrRun(&ws, cmd, &args)
+        code = cmdBuildOrRun(&ws, cmd, &cliArgs)
     } else if cmd == "test" {
-        code = cmdTest(&ws, &args)
+        code = cmdTest(&ws, &cliArgs)
     } else if cmd == "clean" {
-        code = cmdClean(&ws, &args)
+        code = cmdClean(&ws, &cliArgs)
     } else if cmd == "fmt" {
-        code = cmdFmt(&ws, &args)
+        code = cmdFmt(&ws, &cliArgs)
     } else if cmd == "update" {
-        code = cmdUpdate(&ws, args.get(0))
+        code = cmdUpdate(&ws, cliArgs.get(0))
     } else if cmd == "uninstall" {
-        code = cmdUninstall(&ws, &args)
+        code = cmdUninstall(&ws, &cliArgs)
     } else {
         println("unknown command: {}", cmd)
         printHelp()

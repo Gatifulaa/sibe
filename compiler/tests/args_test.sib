@@ -1,0 +1,256 @@
+import {
+    std/args
+    std/bytes
+    std/io
+    std/mem
+    std/os
+    driver/driver
+}
+
+func makeList1(a: string) List<string> {
+    let out: List<string> = []
+    out.push(a.copy())
+    out
+}
+
+func makeList2(a: string, b: string) List<string> {
+    let out: List<string> = []
+    out.push(a.copy())
+    out.push(b.copy())
+    out
+}
+
+func parseHelperReturnsHandlesOutlivingParser() string {
+    let p: args.Parser = args.new("tool", "helper")
+    port := p.int("port", 8080, "Port")
+    host := p.str("host", "localhost", "Host")
+    verbose := p.flag("verbose", "Verbose")
+    let input: List<string> = []
+    input.push("--port=9090".copy())
+    input.push("--host".copy())
+    input.push("0.0.0.0".copy())
+    input.push("--verbose".copy())
+    help := p.parseList(&input)
+    if help == error { panic("unexpected parse error") }
+    assert(!help, "expected help=false")
+    assertEq(port.get(), i64(9090))
+    assert(verbose.get(), "expected verbose=true")
+    // Force Parser to be dropped before reading host one last time in caller via returned copy
+    host.get()
+}
+
+func makeOutlivedIntOpt() args.IntOpt {
+    let p: args.Parser = args.new("tool", "desc")
+    opt := p.int("num", 7, "Number")
+    let input: List<string> = []
+    input.push("--num".copy())
+    input.push("42".copy())
+    help := p.parseList(&input)
+    if help == error { panic("unexpected parse error") }
+    opt
+}
+
+func makeOutlivedStrOpt() args.StrOpt {
+    let p: args.Parser = args.new("tool", "desc")
+    opt := p.str("name", "default", "Name")
+    let input: List<string> = []
+    input.push("--name=alice".copy())
+    help := p.parseList(&input)
+    if help == error { panic("unexpected parse error") }
+    opt
+}
+
+func makeOutlivedBoolOpt() args.BoolOpt {
+    let p: args.Parser = args.new("tool", "desc")
+    opt := p.flag("debug", "Debug")
+    let input: List<string> = []
+    input.push("--debug".copy())
+    help := p.parseList(&input)
+    if help == error { panic("unexpected parse error") }
+    opt
+}
+
+@test
+func test_args_defaults_and_long_options() {
+    let p: args.Parser = args.new("myapp", "Example CLI")
+    port := p.int("port", 8080, "Server port")
+    host := p.str("host", "127.0.0.1", "Bind address")
+    offset := p.int("offset", 0, "Signed offset")
+    verbose := p.flag("verbose", "Enable verbose logs")
+
+    // Defaults before parse
+    assertEq(port.get(), i64(8080))
+    assertEq(host.get(), "127.0.0.1")
+    assertEq(offset.get(), i64(0))
+    assert(!verbose.get(), "flag default must be false")
+
+    // Empty parse keeps defaults
+    let empty: List<string> = []
+    h0 := p.parseList(&empty)
+    if h0 == error { panic("empty parse failed") }
+    assert(!h0, "empty parse help must be false")
+    assertEq(port.get(), i64(8080))
+    assertEq(host.get(), "127.0.0.1")
+
+    // Space-separated, equals-separated, negative ints, repeated overrides
+    let argv: List<string> = []
+    argv.push("--port".copy())
+    argv.push("3000".copy())
+    argv.push("--port=4000".copy())
+    argv.push("--host".copy())
+    argv.push("first".copy())
+    argv.push("--host=second".copy())
+    argv.push("--offset".copy())
+    argv.push("-42".copy())
+    argv.push("--verbose".copy())
+    h1 := p.parseList(&argv)
+    if h1 == error { panic("valid parse failed") }
+    assert(!h1, "valid parse help must be false")
+    assertEq(port.get(), i64(4000))
+    assertEq(host.get(), "second")
+    assertEq(offset.get(), i64(-42))
+    assert(verbose.get(), "verbose must be true")
+
+    // Negative integer with '='
+    let negEq: List<string> = makeList1("--offset=-99")
+    h2 := p.parseList(&negEq)
+    if h2 == error { panic("negEq parse failed") }
+    assertEq(offset.get(), i64(-99))
+}
+
+@test
+func test_args_help_and_usage_do_not_exit() {
+    let p: args.Parser = args.new("srv", "HTTP server")
+    _ := p.int("port", 8080, "Port")
+    _ := p.str("config", "srv.conf", "Config path")
+    _ := p.flag("verbose", "Verbose output")
+
+    u := p.usage()
+    assert(u.contains("Usage: srv"), "usage has name")
+    assert(u.contains("--port"), "usage lists --port")
+    assert(u.contains("--config"), "usage lists --config")
+    assert(u.contains("--verbose"), "usage lists --verbose")
+    assert(u.contains("--help"), "usage lists --help")
+
+    let helpArg: List<string> = makeList1("--help")
+    help := p.parseList(&helpArg)
+    if help == error { panic("--help should not error") }
+    assert(help, "--help must return true without exiting")
+}
+
+func expectParseErr(items: *List<string>, label: string) {
+    let p: args.Parser = args.new("cli", "")
+    _ := p.int("port", 8080, "Port")
+    _ := p.flag("verbose", "Verbose")
+    r := p.parseList(items)
+    if r == error { return }
+    panic(label)
+}
+
+@test
+func test_args_errors_unknown_short_missing_and_invalid() {
+    // Unknown long option
+    let bad1: List<string> = makeList1("--unknown")
+    expectParseErr(&bad1, "unknown option must error")
+
+    // Short options rejected (long names only)
+    let bad2: List<string> = makeList1("-v")
+    expectParseErr(&bad2, "short flag -v must error")
+
+    let bad3: List<string> = makeList1("-h")
+    expectParseErr(&bad3, "short flag -h must error")
+
+    // Flag with value rejected
+    let bad4: List<string> = makeList1("--verbose=true")
+    expectParseErr(&bad4, "flag with value must error")
+
+    // Missing option value
+    let bad5: List<string> = makeList1("--port")
+    expectParseErr(&bad5, "missing value must error")
+
+    // Invalid integer value
+    let bad6: List<string> = makeList2("--port", "abc")
+    expectParseErr(&bad6, "non-integer value must error")
+
+    let bad7: List<string> = makeList1("--port=999999999999999999999999")
+    expectParseErr(&bad7, "overflow integer must error")
+}
+
+@test
+func test_args_positional_and_double_dash() {
+    let p: args.Parser = args.new("cp", "")
+    force := p.flag("force", "Overwrite")
+    let argv: List<string> = []
+    argv.push("src.txt".copy())
+    argv.push("--force".copy())
+    argv.push("-".copy())
+    argv.push("--".copy())
+    argv.push("--not-a-flag".copy())
+    argv.push("-x".copy())
+    help := p.parseList(&argv)
+    if help == error { panic("positional parse failed") }
+    assert(!help, "help false")
+    assert(force.get(), "force true")
+    pos := p.positional()
+    assertEq(pos.len(), usize(4))
+    assertEq(pos.get(0), "src.txt")
+    assertEq(pos.get(1), "-")
+    assertEq(pos.get(2), "--not-a-flag")
+    assertEq(pos.get(3), "-x")
+}
+
+@test
+func test_args_drop_order_and_stress() {
+    // Handles outlive Parser
+    iOpt := makeOutlivedIntOpt()
+    sOpt := makeOutlivedStrOpt()
+    bOpt := makeOutlivedBoolOpt()
+    assertEq(iOpt.get(), i64(42))
+    assertEq(sOpt.get(), "alice")
+    assert(bOpt.get(), "outlived bool opt")
+    assertEq(parseHelperReturnsHandlesOutlivingParser(), "0.0.0.0")
+
+    // Handles dropped before Parser + stress loop
+    let i: i32 = 0
+    while i < 5000 {
+        let p: args.Parser = args.new("loop", "stress")
+        {
+            pi := p.int("n", 1, "Count")
+            ps := p.str("s", "init", "Text")
+            pf := p.flag("f", "Flag")
+            let argv: List<string> = []
+            argv.push("--n=5".copy())
+            argv.push("--s".copy())
+            argv.push("one".copy())
+            argv.push("--s=two".copy())
+            argv.push("--f".copy())
+            h := p.parseList(&argv)
+            if h == error { panic("stress parse failed") }
+            assertEq(pi.get(), i64(5))
+            assertEq(ps.get(), "two")
+            assert(pf.get(), "stress flag")
+        }
+        i = i + 1
+    }
+}
+
+@test
+func test_args_raw_and_os_args_removed() {
+    rawArgs := args.raw()
+    assert(rawArgs.len() >= usize(1), "args.raw must contain argv[0]")
+
+    // Confirm os.args() no longer exists via real driver check
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    src := "import { std/os }\nfunc main() { _ := os.args() }\n"
+    let tmpDir: string = os.tempDir()
+    srcPath := os.joinPath(tmpDir, "sibe_no_os_args.sib")
+    assert(io.writeFile(srcPath, src), "failed to write no_os_args probe")
+    cfg := driver.newBuildConfig(a)
+    cfg.inputFile = srcPath.copy()
+    cfg.quiet = true
+    res := driver.runCheck(a, cfg)
+    assert(!res.ok, "os.args() must fail to compile after removal")
+    _ := os.removeFile(srcPath)
+    unsafe a.destroy()
+}

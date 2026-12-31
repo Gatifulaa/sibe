@@ -333,10 +333,10 @@ func runStrCase(exePath: string, mode: string) os.ExecResult {
 }
 
 func runStrProbe(a: *mem.Arena, tag: string, optLevel: i32) {
-    src := "import { std/os }\n"
+    src := "import { std/args }\n"
     src = bytes.strConcat(src, "func main() {\n")
-    src = bytes.strConcat(src, "    args := os.args()\n")
-    src = bytes.strConcat(src, "    mode := args.get(1)\n")
+    src = bytes.strConcat(src, "    argv := args.raw()\n")
+    src = bytes.strConcat(src, "    mode := argv.get(1)\n")
     src = bytes.strConcat(src, "    if mode == \"neg_repeat\" { _ := \"x\".repeat(-1); return }\n")
     src = bytes.strConcat(src, "    let i: i32 = 0\n")
     src = bytes.strConcat(src, "    let base: string = \"  Alpha,Beta,Gamma  \".copy()\n")
