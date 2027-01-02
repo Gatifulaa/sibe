@@ -22,15 +22,18 @@ env:
   # Pinned intermediate and S3a commit SHAs live in tools/bootstrap.env (single source of truth).
 
 jobs:
-  macos-x86_64-stage1:
+  macos-stage1:
     # EXCEPTION (v0.1.1 bootstrap only):
-    # The published 0.1.1 sibe-macos-x86_64 binary prints an empty version ("sibe ")
-    # and crashes immediately with "Bus error: 10" (exit 138) when compiling stage1.
-    # Cross-compile ONLY stage1/sibe's Mach-O object on a Linux x86_64 host using the
-    # fixed compiler built from this branch; stage2, stage3 (stage2 == stage3),
-    # arch_probe, tests, and examples all execute natively on macos-15-intel.
+    # - The published 0.1.1 sibe-macos-x86_64 binary prints an empty version ("sibe ")
+    #   and crashes immediately with "Bus error: 10" (exit 138) when compiling stage1.
+    # - The published 0.1.1 sibe-macos-aarch64 binary dynamically links Homebrew's
+    #   /opt/homebrew/opt/llvm/lib/libLLVM.dylib.
+    # Cross-compile ONLY stage1/sibe's Mach-O objects on a Linux x86_64 host using the
+    # fixed compiler built from this branch so neither macOS runner needs Homebrew LLVM;
+    # stage2, stage3 (stage2 == stage3), static otool -L verification, arch_probe, tests,
+    # and examples all execute natively on macos-15-intel and macos-latest.
     # TODO(post-0.2.0): remove this job once bootstrap is bumped to >= 0.2.0.
-    name: macos-x86_64 (stage1 obj)
+    name: macos (stage1 objs)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -43,7 +46,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y llvm-dev lld clang g++ file
           echo "LD_LIBRARY_PATH=$(llvm-config --libdir):${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
-      - name: Cross-compile Stage 1 object for x86_64-apple-darwin
+      - name: Cross-compile Stage 1 objects for macOS (x86_64 and arm64)
         shell: bash
         run: |
           mkdir -p bootstrap
@@ -62,20 +65,28 @@ jobs:
           STAGE1_FLAGS="--target x86_64-apple-darwin --emit-obj" \
           SKIP_CHECK=1 \
             sh tools/bootstrap.sh ./bootstrap/sibe
+          (
+            cd compiler
+            SIBE_STD="${PWD}/../std" "../bootstrap/sibe-s6b" build . --target aarch64-apple-darwin --emit-obj --verify-ir --no-cache -o "${PWD}/../stage1-macos-arm64.o"
+          )
           file stage1-macos-x86_64.o
           file stage1-macos-x86_64.o | grep -E 'Mach-O 64-bit.*x86_64'
-      - name: Upload Stage 1 object for macos-x86_64
+          file stage1-macos-arm64.o
+          file stage1-macos-arm64.o | grep -E 'Mach-O 64-bit.*arm64'
+      - name: Upload Stage 1 objects for macOS
         uses: actions/upload-artifact@v4
         with:
-          name: stage1-macos-x86_64-obj
-          path: stage1-macos-x86_64.o
+          name: stage1-macos-objs
+          path: |
+            stage1-macos-x86_64.o
+            stage1-macos-arm64.o
           retention-days: 1
 
   test-and-bootstrap:
     name: ${{ matrix.label }}
-    needs: [macos-x86_64-stage1]
-    # Never let a cancelled/failed macos-x86_64-stage1 skip the other 7 targets.
-    # Only x86_64-apple-darwin depends on the uploaded stage1 object below.
+    needs: [macos-stage1]
+    # Never let a cancelled/failed macos-stage1 skip the Linux and Windows targets.
+    # Only macOS runners depend on the uploaded stage1 objects below.
     if: always()
     strategy:
       fail-fast: false
@@ -208,39 +219,32 @@ jobs:
           HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
         run: |
           if [ "${{ matrix.target }}" = "x86_64-apple-darwin" ]; then
-            LLVM_DIR="${RUNNER_TEMP}/llvm-macos"
-            curl -fSL -o "${RUNNER_TEMP}/llvm-macos.tar.xz" \
-              "https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-macOS-X64.tar.xz"
-            mkdir -p "${LLVM_DIR}"
-            tar -xf "${RUNNER_TEMP}/llvm-macos.tar.xz" -C "${LLVM_DIR}" --strip-components=1
-            rm -f "${LLVM_DIR}/lib/libc++"*.dylib "${LLVM_DIR}/lib/libunwind"*.dylib "${RUNNER_TEMP}/llvm-macos.tar.xz"
-            if [ ! -x "${LLVM_DIR}/bin/ld64.lld" ] && [ ! -x "${LLVM_DIR}/bin/lld" ]; then
-              brew install lld
-              echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
-            fi
-            if "${LLVM_DIR}/bin/llvm-config" --ldflags --system-libs | grep -q -- '-Wl,'; then
-              mv "${LLVM_DIR}/bin/llvm-config" "${LLVM_DIR}/bin/llvm-config.real"
-              cat > "${LLVM_DIR}/bin/llvm-config" << 'SHIM'
+            LLVM_URL="https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-macOS-X64.tar.xz"
+          else
+            LLVM_URL="https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-macOS-ARM64.tar.xz"
+          fi
+          LLVM_DIR="${RUNNER_TEMP}/llvm-macos"
+          curl -fSL -o "${RUNNER_TEMP}/llvm-macos.tar.xz" "${LLVM_URL}"
+          mkdir -p "${LLVM_DIR}"
+          tar -xf "${RUNNER_TEMP}/llvm-macos.tar.xz" -C "${LLVM_DIR}" --strip-components=1
+          rm -f "${LLVM_DIR}/lib/libc++"*.dylib "${LLVM_DIR}/lib/libunwind"*.dylib "${LLVM_DIR}/lib/libLLVM"*.dylib "${RUNNER_TEMP}/llvm-macos.tar.xz"
+          if [ ! -x "${LLVM_DIR}/bin/ld64.lld" ] && [ ! -x "${LLVM_DIR}/bin/lld" ]; then
+            brew install lld
+            echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
+          fi
+          if "${LLVM_DIR}/bin/llvm-config" --ldflags --system-libs | grep -q -- '-Wl,'; then
+            mv "${LLVM_DIR}/bin/llvm-config" "${LLVM_DIR}/bin/llvm-config.real"
+            cat > "${LLVM_DIR}/bin/llvm-config" << 'SHIM'
           #!/usr/bin/env bash
           "$(dirname "$0")/llvm-config.real" "$@" | sed 's/-Wl,//g'
           SHIM
-              chmod +x "${LLVM_DIR}/bin/llvm-config"
-            fi
-            "${LLVM_DIR}/bin/llvm-config" --version
-            "${LLVM_DIR}/bin/llvm-config" --ldflags --system-libs
-            echo "${LLVM_DIR}/bin" >> "$GITHUB_PATH"
-            echo "LLVM_PREFIX=${LLVM_DIR}" >> "$GITHUB_ENV"
-            echo "LLVM_HOME=${LLVM_DIR}" >> "$GITHUB_ENV"
-          else
-            brew install llvm lld
-            LLVM_PREFIX="$(brew --prefix llvm)"
-            LLD_PREFIX="$(brew --prefix lld)"
-            echo "${LLVM_PREFIX}/bin" >> "$GITHUB_PATH"
-            echo "${LLD_PREFIX}/bin" >> "$GITHUB_PATH"
-            echo "LLVM_PREFIX=${LLVM_PREFIX}" >> "$GITHUB_ENV"
-            echo "LLVM_HOME=${LLVM_PREFIX}" >> "$GITHUB_ENV"
-            echo "DYLD_LIBRARY_PATH=${LLVM_PREFIX}/lib:${DYLD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+            chmod +x "${LLVM_DIR}/bin/llvm-config"
           fi
+          "${LLVM_DIR}/bin/llvm-config" --version
+          "${LLVM_DIR}/bin/llvm-config" --ldflags --system-libs
+          echo "${LLVM_DIR}/bin" >> "$GITHUB_PATH"
+          echo "LLVM_PREFIX=${LLVM_DIR}" >> "$GITHUB_ENV"
+          echo "LLVM_HOME=${LLVM_DIR}" >> "$GITHUB_ENV"
           echo "SDKROOT=$(xcrun --show-sdk-path)" >> "$GITHUB_ENV"
 
       - name: Install LLVM and LLD (Windows)
@@ -313,21 +317,25 @@ jobs:
           uname -s -m
           file "bootstrap/sibe${{ matrix.ext }}"
           file "bootstrap/sibe${{ matrix.ext }}" | grep -E '${{ matrix.file_re }}'
-          "./bootstrap/sibe${{ matrix.ext }}" version
+          if [ "${{ matrix.target }}" != "aarch64-apple-darwin" ]; then
+            "./bootstrap/sibe${{ matrix.ext }}" version
+          else
+            echo "Skipping v0.1.1 sibe-macos-aarch64 execution (dynamically links Homebrew libLLVM.dylib, intentionally not installed)"
+          fi
           EOF
 
-      - name: Require Stage 1 object for macos-x86_64
-        if: matrix.target == 'x86_64-apple-darwin' && needs.macos-x86_64-stage1.result != 'success'
+      - name: Require Stage 1 objects for macOS
+        if: runner.os == 'macOS' && needs.macos-stage1.result != 'success'
         shell: bash
         run: |
-          echo "::error::macos-x86_64-stage1 finished with result '${{ needs.macos-x86_64-stage1.result }}'; cannot run macos-x86_64."
+          echo "::error::macos-stage1 finished with result '${{ needs.macos-stage1.result }}'; cannot run ${{ matrix.target }}."
           exit 1
 
-      - name: Download Stage 1 object (macos-x86_64 exception)
-        if: matrix.target == 'x86_64-apple-darwin' && needs.macos-x86_64-stage1.result == 'success'
+      - name: Download Stage 1 objects (macOS)
+        if: runner.os == 'macOS' && needs.macos-stage1.result == 'success'
         uses: actions/download-artifact@v4
         with:
-          name: stage1-macos-x86_64-obj
+          name: stage1-macos-objs
           path: stage1-obj
 
       - name: Build Stage 1 compiler (bootstrap -> stage1/sibe)
@@ -375,19 +383,24 @@ jobs:
             rm -rf bootstrap-x64
             file "stage1/sibe.exe"
             file "stage1/sibe.exe" | grep -E '${{ matrix.file_re }}'
-          elif [ "${{ matrix.target }}" = "x86_64-apple-darwin" ]; then
+          elif [ "${{ runner.os }}" = "macOS" ]; then
             # EXCEPTION (v0.1.1 bootstrap only):
-            # The published 0.1.1 sibe-macos-x86_64 prints an empty version ("sibe ")
-            # and crashes with "Bus error: 10" (exit 138) on `sibe build .`.
-            # Link ONLY stage1/sibe from the Mach-O object cross-compiled by the fixed
-            # host compiler in macos-x86_64-stage1; stage2, stage3 (stage2 == stage3),
-            # arch_probe, tests, and examples all execute natively on macos-15-intel.
+            # - x86_64-apple-darwin v0.1.1 crashes with "Bus error: 10" (exit 138).
+            # - aarch64-apple-darwin v0.1.1 dynamically links Homebrew libLLVM.dylib.
+            # Link stage1/sibe statically from the Mach-O object cross-compiled in
+            # macos-stage1; stage2, stage3 (stage2 == stage3), otool -L check,
+            # arch_probe, tests, and examples all execute natively without Homebrew LLVM.
             # TODO(post-0.2.0): remove this branch once bootstrap is bumped to >= 0.2.0.
+            if [ "${{ matrix.target }}" = "x86_64-apple-darwin" ]; then
+              STAGE1_OBJ="stage1-obj/stage1-macos-x86_64.o"
+            else
+              STAGE1_OBJ="stage1-obj/stage1-macos-arm64.o"
+            fi
             LLVM_CFG="${LLVM_PREFIX}/bin/llvm-config.real"
             if [ ! -x "${LLVM_CFG}" ]; then
               LLVM_CFG="${LLVM_PREFIX}/bin/llvm-config"
             fi
-            /usr/bin/clang++ -fuse-ld=lld -isysroot "$(xcrun --show-sdk-path)" "stage1-obj/stage1-macos-x86_64.o" \
+            /usr/bin/clang++ -fuse-ld=lld -isysroot "$(xcrun --show-sdk-path)" "${STAGE1_OBJ}" \
               $(${LLVM_CFG} --ldflags --libs core irreader passes target linker x86 aarch64 --system-libs) \
               -lc++ -lc++abi -o "stage1/sibe"
             chmod +x "stage1/sibe"
@@ -577,15 +590,21 @@ jobs:
           EOF
           rm -f bootstrap/arch_probe.sib
 
-      - name: Inspect dynamic library dependencies (macos-arm64)
-        if: matrix.target == 'aarch64-apple-darwin'
+      - name: Inspect and verify static LLVM linkage (macOS)
+        if: runner.os == 'macOS'
         shell: bash
         run: |
           echo "=== sw_vers / uname -m ==="
           sw_vers
           uname -m
           echo "=== otool -L stage3/sibe ==="
-          otool -L stage3/sibe
+          OTOOL_OUT="$(otool -L stage3/sibe)"
+          echo "${OTOOL_OUT}"
+          if echo "${OTOOL_OUT}" | grep -iE 'homebrew|libLLVM|libc\+\+.*llvm'; then
+            echo "::error::stage3/sibe must not link dynamically against Homebrew or libLLVM"
+            exit 1
+          fi
+          echo "Static LLVM linkage verified for ${{ matrix.target }}."
 
       - name: Run compiler and stdlib test suite (Stage 3)
         shell: bash
