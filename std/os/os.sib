@@ -515,6 +515,19 @@ pub {
         }
     }
 
+    func chmod(path: string, mode: u32) !void {
+        if path.len() == 0 {
+            return error(22, "empty chmod path")
+        }
+        if path.indexOf("\0") != null {
+            return error(22, "chmod path contains NUL byte")
+        }
+        unsafe rc := __sys_chmod(path, i32(mode))
+        if rc != 0 {
+            return error(if rc < 0 : i32(0 - rc) ? rc, "failed to change file permissions")
+        }
+    }
+
     func copyFile(src: string, dst: string) !void {
         io.copyFile(src, dst)
     }

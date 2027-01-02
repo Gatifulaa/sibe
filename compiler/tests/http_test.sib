@@ -1,8 +1,11 @@
 import std/http
+import std/io
 import std/net
 import std/bytes
 import std/map
+import std/os
 import std/thread
+import std/time
 
 func testStatusHandler(req: http.Request) http.Response {
     let sb: bytes.Bytes = bytes.withCap(32)
@@ -365,4 +368,428 @@ func test_std_http_binary_nul_bodies_and_header_rejection() {
     assertEq(cr.body.at(3), u8(0))
     assertEq(cr.body.at(4), u8('Z'))
     assert(cr.bodyText() == null, "chunked binary response bodyText() must return null")
+}
+
+@test
+func test_std_http_redirects_and_security() {
+    // Scheme validation
+    let ftpErr: i32 = 0
+    ftpRes := http.get("ftp://127.0.0.1/file", timeoutMs: 300)
+    if ftpRes == error {
+        ftpErr = ftpRes.code
+        ftpRes = http.response(0, "")
+    }
+    assertEq(ftpErr, i32(22))
+
+    let tlsErr: i32 = 0
+    tlsRes := http.get("https://127.0.0.1/secure", timeoutMs: 300)
+    if tlsRes == error {
+        tlsErr = tlsRes.code
+        tlsRes = http.response(0, "")
+    }
+    assertEq(tlsErr, i32(93))
+
+    srvARes := http.listen("127.0.0.1:0")
+    if srvARes == error { panic("server A listen failed") }
+    let srvA: http.Server = srvARes
+    portA := srvA.port()
+
+    srvBRes := http.listen("127.0.0.1:0")
+    if srvBRes == error {
+        srvA.close()
+        panic("server B listen failed")
+    }
+    let srvB: http.Server = srvBRes
+    portB := srvB.port()
+
+    bTarget := format("http://127.0.0.1:{}/cross-dest", portB)
+
+    srvA.handle("GET", "/dest", func(req: http.Request) http.Response {
+        _ :== req.path
+        http.text(200, "arrived-dest")
+    })
+    srvA.handle("GET", "/redir-301", func(req: http.Request) http.Response {
+        _ :== req.path
+        let r: http.Response = http.text(301, "moved")
+        r.setHeader("Location", "/dest")
+        r
+    })
+    srvA.handle("GET", "/redir-302", func(req: http.Request) http.Response {
+        _ :== req.path
+        let r: http.Response = http.text(302, "found")
+        r.setHeader("Location", "/dest")
+        r
+    })
+    srvA.handle("POST", "/post-302", func(req: http.Request) http.Response {
+        _ :== req.path
+        let r: http.Response = http.text(302, "")
+        r.setHeader("Location", "/method-echo")
+        r
+    })
+    srvA.handle("POST", "/post-303", func(req: http.Request) http.Response {
+        _ :== req.path
+        let r: http.Response = http.text(303, "")
+        r.setHeader("Location", "/method-echo")
+        r
+    })
+    srvA.handle("POST", "/post-307", func(req: http.Request) http.Response {
+        _ :== req.path
+        let r: http.Response = http.text(307, "")
+        r.setHeader("Location", "/method-echo")
+        r
+    })
+    srvA.handle("POST", "/post-308", func(req: http.Request) http.Response {
+        _ :== req.path
+        let r: http.Response = http.text(308, "")
+        r.setHeader("Location", "/method-echo")
+        r
+    })
+    srvA.handle("GET", "/method-echo", func(req: http.Request) http.Response {
+        bOpt := req.bodyText()
+        bt := if bOpt != null : bOpt ? ""
+        http.text(200, format("{}|{}", req.method, bt))
+    })
+    srvA.handle("POST", "/method-echo", func(req: http.Request) http.Response {
+        bOpt := req.bodyText()
+        bt := if bOpt != null : bOpt ? ""
+        http.text(200, format("{}|{}", req.method, bt))
+    })
+    srvA.handle("GET", "/dir/start", func(req: http.Request) http.Response {
+        _ :== req.path
+        let r: http.Response = http.text(302, "")
+        r.setHeader("Location", "sub/final")
+        r
+    })
+    srvA.handle("GET", "/dir/sub/final", func(req: http.Request) http.Response {
+        _ :== req.path
+        http.text(200, "relative-ok")
+    })
+    srvA.handle("GET", "/loop", func(req: http.Request) http.Response {
+        _ :== req.path
+        let r: http.Response = http.text(302, "")
+        r.setHeader("Location", "/loop")
+        r
+    })
+    srvA.handle("GET", "/no-loc", func(req: http.Request) http.Response {
+        _ :== req.path
+        http.text(302, "missing")
+    })
+    srvA.handle("GET", "/cross", func(req: http.Request) http.Response {
+        _ :== req.path
+        let r: http.Response = http.text(302, "")
+        r.setHeader("Location", bTarget.copy())
+        r
+    })
+
+    srvB.handle("GET", "/cross-dest", func(req: http.Request) http.Response {
+        authOpt := req.header("Authorization")
+        ckOpt := req.header("Cookie")
+        cusOpt := req.header("X-Custom")
+        auth := if authOpt != null : "HAS_AUTH" ? "NO_AUTH"
+        ck := if ckOpt != null : "HAS_COOKIE" ? "NO_COOKIE"
+        cus := if cusOpt != null : cusOpt ? "MISSING"
+        http.text(200, format("{}|{}|{}", auth, ck, cus))
+    })
+
+    // Exact count of acceptOnce calls on server A:
+    // 301(2) + post302(2) + post303(2) + post307(2) + post308(2) + rel(2) + max0(1) + loop(4) + noloc(1) + cross(1) = 19
+    workerA := thread.spawn(func() i64 {
+        let i: i32 = 0
+        while i < 19 {
+            _ :== srvA.acceptOnce()
+            i = i + 1
+        }
+        srvA.close()
+        0
+    })
+    workerB := thread.spawn(func() i64 {
+        _ :== srvB.acceptOnce()
+        srvB.close()
+        0
+    })
+
+    baseA := format("http://127.0.0.1:{}", portA)
+
+    r301 := http.get(format("{}/redir-301", baseA), timeoutMs: 2000)
+    if r301 == error { panic("301 redirect failed: {}", r301.msg) }
+    assertEq(r301.status, i32(200))
+    t301 := r301.bodyText()
+    assert(t301 != null && t301 == "arrived-dest", "301 body mismatch")
+
+    r302p := http.post(format("{}/post-302", baseA), "drop-302", "text/plain", timeoutMs: 2000)
+    if r302p == error { panic("302 POST redirect failed: {}", r302p.msg) }
+    t302p := r302p.bodyText()
+    assert(t302p != null && t302p == "GET|", "302 POST must switch to GET without body")
+
+    r303p := http.post(format("{}/post-303", baseA), "drop-303", "text/plain", timeoutMs: 2000)
+    if r303p == error { panic("303 POST redirect failed: {}", r303p.msg) }
+    t303p := r303p.bodyText()
+    assert(t303p != null && t303p == "GET|", "303 POST must switch to GET without body")
+
+    r307p := http.post(format("{}/post-307", baseA), "keep-307", "text/plain", timeoutMs: 2000)
+    if r307p == error { panic("307 POST redirect failed: {}", r307p.msg) }
+    t307p := r307p.bodyText()
+    assert(t307p != null && t307p == "POST|keep-307", "307 POST must preserve method and body")
+
+    r308p := http.post(format("{}/post-308", baseA), "keep-308", "text/plain", timeoutMs: 2000)
+    if r308p == error { panic("308 POST redirect failed: {}", r308p.msg) }
+    t308p := r308p.bodyText()
+    assert(t308p != null && t308p == "POST|keep-308", "308 POST must preserve method and body")
+
+    rRel := http.get(format("{}/dir/start", baseA), timeoutMs: 2000)
+    if rRel == error { panic("relative redirect failed: {}", rRel.msg) }
+    tRel := rRel.bodyText()
+    assert(tRel != null && tRel == "relative-ok", "relative redirect body mismatch")
+
+    rMax0 := http.get(format("{}/redir-302", baseA), timeoutMs: 2000, maxRedirects: 0)
+    if rMax0 == error { panic("maxRedirects=0 should return 302: {}", rMax0.msg) }
+    assertEq(rMax0.status, i32(302))
+
+    let loopCode: i32 = 0
+    rLoop := http.get(format("{}/loop", baseA), timeoutMs: 2000, maxRedirects: 3)
+    if rLoop == error {
+        loopCode = rLoop.code
+        rLoop = http.response(0, "")
+    }
+    assertEq(loopCode, i32(31))
+
+    let noLocCode: i32 = 0
+    rNoLoc := http.get(format("{}/no-loc", baseA), timeoutMs: 2000)
+    if rNoLoc == error {
+        noLocCode = rNoLoc.code
+        rNoLoc = http.response(0, "")
+    }
+    assertEq(noLocCode, i32(22))
+
+    let hdrs: map.StrMap = map.newStrMap()
+    hdrs.setStr("Authorization", "Bearer secret-token")
+    hdrs.setStr("Cookie", "sid=abc123")
+    hdrs.setStr("X-Custom", "kept")
+    rCross := http.request("GET", format("{}/cross", baseA), headers: &hdrs, timeoutMs: 2000)
+    if rCross == error { panic("cross-origin redirect failed: {}", rCross.msg) }
+    tCross := rCross.bodyText()
+    assert(tCross != null && tCross == "NO_AUTH|NO_COOKIE|kept", "cross-origin redirect must strip Authorization and Cookie")
+
+    _ :== workerA.join()
+    _ :== workerB.join()
+}
+
+@test
+func test_std_http_download_and_timeout() {
+    td := os.tempDir()
+    uniq := format("{}_{}", os.getPid(), time.nowNs())
+    pCl := os.joinPath(td, format("sibe_dl_cl_{}.bin", uniq)).copy()
+    pCh := os.joinPath(td, format("sibe_dl_ch_{}.bin", uniq)).copy()
+    pRd := os.joinPath(td, format("sibe_dl_rd_{}.bin", uniq)).copy()
+    pOv := os.joinPath(td, format("sibe_dl_ov_{}.bin", uniq)).copy()
+    p404 := os.joinPath(td, format("sibe_dl_404_{}.bin", uniq)).copy()
+    pTmo := os.joinPath(td, format("sibe_dl_tmo_{}.bin", uniq)).copy()
+
+    rmA := os.removeFile(pCl)
+    if rmA == error { }
+    rmB := os.removeFile(pCh)
+    if rmB == error { }
+    rmC := os.removeFile(pRd)
+    if rmC == error { }
+    rmD := os.removeFile(p404)
+    if rmD == error { }
+    rmE := os.removeFile(pTmo)
+    if rmE == error { }
+
+    wOld := io.writeFile(pOv, "old-content-to-replace")
+    if wOld == error { panic("failed creating overwrite target: {}", wOld.msg) }
+
+    srvRes := http.listen("127.0.0.1:0")
+    if srvRes == error { panic("download server listen failed") }
+    let srv: http.Server = srvRes
+    port := srv.port()
+
+    srv.handle("GET", "/bin", func(req: http.Request) http.Response {
+        _ :== req.path
+        let out: bytes.Bytes = bytes.newBytes()
+        out.push(0)
+        out.push('A')
+        out.push('B')
+        out.push(0)
+        out.push('C')
+        out.push(0)
+        http.responseBytes(200, out)
+    })
+    srv.handle("GET", "/redir-bin", func(req: http.Request) http.Response {
+        _ :== req.path
+        let r: http.Response = http.text(302, "")
+        r.setHeader("Location", "/bin")
+        r
+    })
+    srv.handle("GET", "/missing", func(req: http.Request) http.Response {
+        _ :== req.path
+        http.text(404, "not found")
+    })
+
+    // 1. /bin (CL), 2. /redir-bin -> /bin (2 reqs), 3. /bin (overwrite), 4. /missing (404) = 5 acceptOnce calls
+    srvWorker := thread.spawn(func() i64 {
+        let i: i32 = 0
+        while i < 5 {
+            _ :== srv.acceptOnce()
+            i = i + 1
+        }
+        srv.close()
+        0
+    })
+
+    base := format("http://127.0.0.1:{}", port)
+
+    nCl := http.download(format("{}/bin", base), pCl, timeoutMs: 2000)
+    if nCl == error { panic("download /bin failed: {}", nCl.msg) }
+    assertEq(nCl, usize(6))
+    bCl := io.readBytes(pCl)
+    if bCl == error { panic("readBytes pCl failed: {}", bCl.msg) }
+    assertEq(bCl.len(), usize(6))
+    assertEq(bCl.at(0), u8(0))
+    assertEq(bCl.at(1), u8('A'))
+    assertEq(bCl.at(2), u8('B'))
+    assertEq(bCl.at(3), u8(0))
+    assertEq(bCl.at(4), u8('C'))
+    assertEq(bCl.at(5), u8(0))
+
+    nRd := http.download(format("{}/redir-bin", base), pRd, timeoutMs: 2000)
+    if nRd == error { panic("download /redir-bin failed: {}", nRd.msg) }
+    assertEq(nRd, usize(6))
+    bRd := io.readBytes(pRd)
+    if bRd == error { panic("readBytes pRd failed: {}", bRd.msg) }
+    assertEq(bRd.len(), usize(6))
+    assertEq(bRd.at(0), u8(0))
+    assertEq(bRd.at(4), u8('C'))
+
+    nOv := http.download(format("{}/bin", base), pOv, timeoutMs: 2000)
+    if nOv == error { panic("atomic overwrite download failed: {}", nOv.msg) }
+    assertEq(nOv, usize(6))
+    bOv := io.readBytes(pOv)
+    if bOv == error { panic("readBytes pOv failed: {}", bOv.msg) }
+    assertEq(bOv.len(), usize(6))
+    assertEq(bOv.at(1), u8('A'))
+
+    let err404: i32 = 0
+    r404 := http.download(format("{}/missing", base), p404, timeoutMs: 2000)
+    if r404 == error {
+        err404 = r404.code
+        r404 = usize(0)
+    }
+    assertEq(err404, i32(404))
+    assert(!io.fileExists(p404), "404 download must not create destination file")
+
+    _ :== srvWorker.join()
+
+    // Chunked download with interior NUL bytes
+    lnChRes := net.listen("127.0.0.1", 0, 4)
+    if lnChRes == error { panic("chunked dl listener failed") }
+    let lnCh: net.TcpListener = lnChRes
+    chPort := lnCh.localPort()
+    chWorker := thread.spawn(func() i64 {
+        cliRes := lnCh.accept()
+        if cliRes == error {
+            lnCh.close()
+            return 0
+        }
+        let cli: net.TcpStream = cliRes
+        st := cli.setTimeout(1500)
+        if st == error {
+            cli.close()
+            lnCh.close()
+            return 0
+        }
+        rb := cli.readBytes(1024)
+        if rb == error {
+            cli.close()
+            lnCh.close()
+            return 0
+        }
+        let cw: bytes.Bytes = bytes.fromString("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nX")
+        cw.push(0)
+        cw.appendStr("Y\r\n2\r\n")
+        cw.push(0)
+        cw.appendStr("Q\r\n0\r\n\r\n")
+        wc := cli.writeBytes(&cw)
+        if wc == error {
+            cli.close()
+            lnCh.close()
+            return 0
+        }
+        cli.close()
+        lnCh.close()
+        0
+    })
+
+    nCh := http.download(format("http://127.0.0.1:{}/chunked", chPort), pCh, timeoutMs: 2000)
+    if nCh == error {
+        _ :== chWorker.join()
+        panic("chunked download failed: {}", nCh.msg)
+    }
+    _ :== chWorker.join()
+    assertEq(nCh, usize(5))
+    bCh := io.readBytes(pCh)
+    if bCh == error { panic("readBytes pCh failed: {}", bCh.msg) }
+    assertEq(bCh.len(), usize(5))
+    assertEq(bCh.at(0), u8('X'))
+    assertEq(bCh.at(1), u8(0))
+    assertEq(bCh.at(2), u8('Y'))
+    assertEq(bCh.at(3), u8(0))
+    assertEq(bCh.at(4), u8('Q'))
+
+    // Slow-server timeout for both http.get and http.download
+    lnSlowRes := net.listen("127.0.0.1", 0, 4)
+    if lnSlowRes == error { panic("slow listener failed") }
+    let lnSlow: net.TcpListener = lnSlowRes
+    slowPort := lnSlow.localPort()
+    slowWorker := thread.spawn(func() i64 {
+        let i: i32 = 0
+        while i < 2 {
+            cliRes := lnSlow.accept()
+            if cliRes == error { break }
+            let cli: net.TcpStream = cliRes
+            time.sleepMs(600)
+            cli.close()
+            i = i + 1
+        }
+        lnSlow.close()
+        0
+    })
+
+    t0 := time.nowMs()
+    let getTmoErr: bool = false
+    rSlowGet := http.get(format("http://127.0.0.1:{}/slow", slowPort), timeoutMs: 150)
+    if rSlowGet == error {
+        getTmoErr = true
+        rSlowGet = http.response(0, "")
+    }
+    elGet := time.nowMs() - t0
+    assert(getTmoErr, "slow server http.get must time out")
+    assert(elGet < 2000, "http.get timeout must return promptly")
+
+    t1 := time.nowMs()
+    let dlTmoErr: bool = false
+    rSlowDl := http.download(format("http://127.0.0.1:{}/slow", slowPort), pTmo, timeoutMs: 150)
+    if rSlowDl == error {
+        dlTmoErr = true
+        rSlowDl = usize(0)
+    }
+    elDl := time.nowMs() - t1
+    assert(dlTmoErr, "slow server http.download must time out")
+    assert(elDl < 2000, "http.download timeout must return promptly")
+    assert(!io.fileExists(pTmo), "timed out download must not leave destination file")
+
+    _ :== slowWorker.join()
+
+    rm1 := os.removeFile(pCl)
+    if rm1 == error { }
+    rm2 := os.removeFile(pCh)
+    if rm2 == error { }
+    rm3 := os.removeFile(pRd)
+    if rm3 == error { }
+    rm4 := os.removeFile(pOv)
+    if rm4 == error { }
+    rm5 := os.removeFile(p404)
+    if rm5 == error { }
+    rm6 := os.removeFile(pTmo)
+    if rm6 == error { }
 }

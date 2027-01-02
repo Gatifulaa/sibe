@@ -841,3 +841,135 @@ func test_std_net_dns_resolve() {
     c.close()
     ln.close()
 }
+
+@test
+func test_std_os_chmod() {
+    td := os.tempDir()
+    f := os.joinPath(td, format("sibe_chmod_test_{}_{}.txt", os.getPid(), time.nowNs())).copy()
+    rm0 := os.chmod(f, 0o644)
+    if rm0 == error { }
+    rm1 := os.removeFile(f)
+    if rm1 == error { }
+
+    w0 := io.writeFile(f, "initial")
+    if w0 == error { panic("chmod test initial write failed: {}", w0.msg) }
+
+    c444 := os.chmod(f, 0o444)
+    if c444 == error {
+        rmE := os.removeFile(f)
+        if rmE == error { }
+        panic("os.chmod(0o444) failed: {}", c444.msg)
+    }
+
+    if os.isWindows() {
+        let roErr: bool = false
+        wBlocked := io.writeFile(f, "blocked")
+        if wBlocked == error {
+            roErr = true
+        }
+        assert(roErr, "writing to read-only file on Windows must fail")
+
+        c644 := os.chmod(f, 0o644)
+        if c644 == error { panic("os.chmod(0o644) failed: {}", c644.msg) }
+
+        w1 := io.writeFile(f, "writable")
+        if w1 == error { panic("writing after chmod(0o644) failed: {}", w1.msg) }
+        rd := io.readFile(f)
+        if rd == error { panic("reading after chmod(0o644) failed: {}", rd.msg) }
+        assertEq(rd, "writable")
+    } else {
+        let stArgs444: list.StrList = list.newStrList()
+        if os.isMacOS() {
+            stArgs444.push("-f")
+            stArgs444.push("%Lp")
+        } else {
+            stArgs444.push("-c")
+            stArgs444.push("%a")
+        }
+        stArgs444.push(f.copy())
+        r444 := os.exec("stat", stArgs444)
+        if r444 == error { panic("stat after chmod(0o444) failed: {}", r444.msg) }
+        assertEq(r444.exitCode, i32(0))
+        assertEq(r444.stdout.trim(), "444")
+
+        c644 := os.chmod(f, 0o644)
+        if c644 == error { panic("os.chmod(0o644) failed: {}", c644.msg) }
+        let stArgs644: list.StrList = list.newStrList()
+        if os.isMacOS() {
+            stArgs644.push("-f")
+            stArgs644.push("%Lp")
+        } else {
+            stArgs644.push("-c")
+            stArgs644.push("%a")
+        }
+        stArgs644.push(f.copy())
+        r644 := os.exec("stat", stArgs644)
+        if r644 == error { panic("stat after chmod(0o644) failed: {}", r644.msg) }
+        assertEq(r644.exitCode, i32(0))
+        assertEq(r644.stdout.trim(), "644")
+
+        c755 := os.chmod(f, 0o755)
+        if c755 == error { panic("os.chmod(0o755) failed: {}", c755.msg) }
+        let stArgs755: list.StrList = list.newStrList()
+        if os.isMacOS() {
+            stArgs755.push("-f")
+            stArgs755.push("%Lp")
+        } else {
+            stArgs755.push("-c")
+            stArgs755.push("%a")
+        }
+        stArgs755.push(f.copy())
+        r755 := os.exec("stat", stArgs755)
+        if r755 == error { panic("stat after chmod(0o755) failed: {}", r755.msg) }
+        assertEq(r755.exitCode, i32(0))
+        assertEq(r755.stdout.trim(), "755")
+    }
+
+    let missingErr: bool = false
+    missingRes := os.chmod(os.joinPath(td, format("sibe_chmod_missing_{}", time.nowNs())), 0o644)
+    if missingRes == error { missingErr = true }
+    assert(missingErr, "os.chmod on nonexistent path must fail")
+
+    let emptyErr: bool = false
+    emptyRes := os.chmod("", 0o644)
+    if emptyRes == error { emptyErr = true }
+    assert(emptyErr, "os.chmod on empty path must fail")
+
+    let nulErr: bool = false
+    nulRes := os.chmod("a\0b", 0o644)
+    if nulRes == error { nulErr = true }
+    assert(nulErr, "os.chmod on path with NUL must fail")
+
+    cClean := os.chmod(f, 0o644)
+    if cClean == error { }
+    rmEnd := os.removeFile(f)
+    if rmEnd == error { }
+}
+
+@test
+func test_std_net_connect_timeout() {
+    lnRes := net.listen("127.0.0.1", 0, 8)
+    if lnRes == error { panic("timeout test listener failed: {}", lnRes.msg) }
+    let ln: net.TcpListener = lnRes
+    port := ln.localPort()
+
+    cOk := net.connect("127.0.0.1", port, timeoutMs: 2000)
+    if cOk == error {
+        ln.close()
+        panic("connect with timeoutMs=2000 to loopback listener failed: {}", cOk.msg)
+    }
+    let cs: net.TcpStream = cOk
+    cs.close()
+    ln.close()
+
+    t0 := time.nowMs()
+    let cFailErr: bool = false
+    cFail := net.connect("127.0.0.1", port, timeoutMs: 400)
+    if cFail == error {
+        cFailErr = true
+        cFail = net.TcpStream{fd: -1}
+    }
+    elapsed := time.nowMs() - t0
+    assert(cFailErr, "connect to closed port with timeout must fail")
+    assert(elapsed < 3000, "connect timeout should finish promptly")
+}

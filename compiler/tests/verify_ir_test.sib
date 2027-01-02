@@ -3,6 +3,7 @@ import {
     std/mem
     std/os
     backend/syscalls
+    backend/syscalls_net
     backend/target
     backend/toolchain
 }
@@ -55,6 +56,49 @@ func test_darwin_arm64_clock_and_syscall_ir() {
     assert(x64Clock.contains("(i64 33554548, ptr %tp, i64 0, i64 0)"), "darwin x86_64 gettimeofday must pass 3 args with NULL mach_absolute_time")
     assert(x64Clock.contains("~{memory}"), "darwin x86_64 gettimeofday must clobber memory")
     assert(x64Clock.contains("load i32, ptr %usec_p, align 4"), "darwin x86_64 tv_usec must be loaded as i32")
+
+    unsafe a.destroy()
+}
+
+@test
+func test_chmod_and_connect_timeout_ir_targets() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    let armTgt: target.Target = target.parseSpec(a, "aarch64-apple-darwin")
+    let armSg: *syscalls.SyscallGen = syscalls.newSyscallGen(a, armTgt, true)
+    armFs := armSg.emitFSOps()
+    assert(armFs.contains("define internal i32 @__sibe_sys_chmod(ptr %path, i32 %mode)"), "darwin arm64 chmod def")
+    assert(armFs.contains("(i64 15, ptr %path, i64 %m64)"), "darwin arm64 SYS_chmod=15")
+    armNet := syscalls_net.emitNetOps(a, armTgt, true, "ptr", "ptr", "ptr")
+    assert(armNet.contains("define internal i32 @__sibe_net_connect_timeout("), "darwin arm64 connect_timeout def")
+    assert(armNet.contains("icmp eq i64 %crc, -36"), "darwin arm64 EINPROGRESS=-36")
+
+    let d64Tgt: target.Target = target.parseSpec(a, "x86_64-apple-darwin")
+    let d64Sg: *syscalls.SyscallGen = syscalls.newSyscallGen(a, d64Tgt, true)
+    d64Fs := d64Sg.emitFSOps()
+    assert(d64Fs.contains("(i64 33554447, ptr %path, i64 %m64)"), "darwin x86_64 SYS_chmod=33554447")
+    d64Net := syscalls_net.emitNetOps(a, d64Tgt, true, "ptr", "ptr", "ptr")
+    assert(d64Net.contains("define internal i32 @__sibe_net_connect_timeout("), "darwin x86_64 connect_timeout def")
+    assert(d64Net.contains("i64 33554524,"), "darwin x86_64 SYS_fcntl=33554524")
+
+    let lx86Tgt: target.Target = target.parseSpec(a, "i686-unknown-linux-gnu")
+    let lx86Sg: *syscalls.SyscallGen = syscalls.newSyscallGen(a, lx86Tgt, true)
+    lx86Fs := lx86Sg.emitFSOps()
+    assert(lx86Fs.contains("(i32 15, ptr %path, i32 %mode)"), "linux x86 SYS_chmod=15")
+    lx86Net := syscalls_net.emitNetOps(a, lx86Tgt, true, "ptr", "ptr", "ptr")
+    assert(lx86Net.contains("define internal i32 @__sibe_net_connect_timeout("), "linux x86 connect_timeout def")
+    assert(lx86Net.contains("icmp eq i32 %crc, -115"), "linux x86 EINPROGRESS=-115")
+
+    let wx86Tgt: target.Target = target.parseSpec(a, "i686-pc-windows-msvc")
+    let wx86Sg: *syscalls.SyscallGen = syscalls.newSyscallGen(a, wx86Tgt, true)
+    wx86Fs := wx86Sg.emitFSOps()
+    assert(wx86Fs.contains("@GetFileAttributesA("), "windows x86 chmod checks existence")
+    assert(wx86Fs.contains("@SetFileAttributesA("), "windows x86 chmod sets attributes")
+    wx86Net := syscalls_net.emitNetOps(a, wx86Tgt, true, "ptr", "ptr", "ptr")
+    assert(wx86Net.contains("define internal i32 @__sibe_net_connect_timeout("), "windows x86 connect_timeout def")
+    assert(wx86Net.contains("@ioctlsocket("), "windows x86 connect_timeout toggles nonblocking")
+    assert(wx86Net.contains("call x86_stdcallcc i32 @connect("), "windows x86 connect_timeout stdcall connect")
 
     unsafe a.destroy()
 }
