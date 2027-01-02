@@ -2,6 +2,7 @@ import {
     std/bytes
     std/mem
     std/os
+    backend/syscalls
     backend/target
     backend/toolchain
 }
@@ -28,5 +29,30 @@ func test_verify_ir_rejects_malformed_phi_at_o1() {
     assert(bytes.strLen(err) > 0, "--verify-ir must reject malformed phi at -O1")
     assert(bytes.strContains(err, "LLVM-C IR verification failed"), "error must report IR verification failure")
     assert(bytes.strContains(err, "PHINode"), "error must mention PHINode")
+    unsafe a.destroy()
+}
+
+@test
+func test_darwin_arm64_clock_and_syscall_ir() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    let armTgt: target.Target = target.parseSpec(a, "aarch64-apple-darwin")
+    let armSg: *syscalls.SyscallGen = syscalls.newSyscallGen(a, armTgt, true)
+    armClock := armSg.emitClockMs()
+    assert(bytes.strContains(armClock, "(i64 116, ptr %tp, i64 0, i64 0)"), "darwin arm64 gettimeofday must pass 3 args with NULL mach_absolute_time")
+    assert(bytes.strContains(armClock, "~{cc},~{memory}"), "darwin arm64 svc #0x80 must clobber cc and memory")
+    assert(bytes.strContains(armClock, "load i32, ptr %usec_p, align 4"), "darwin tv_usec must be loaded as i32")
+    assert(bytes.strContains(armClock, "sext i32 %usec32 to i64"), "darwin tv_usec must be sign-extended to i64")
+    assert(bytes.strContains(armClock, "store i64 0, ptr %usec_p, align 8"), "darwin timeval must be zero-initialized before syscall")
+    assert(bytes.strContains(armClock, "(i64 93, i64 0, i64 0, i64 0, i64 0, ptr %tp0)"), "darwin arm64 sleep syscall args must match")
+
+    let x64Tgt: target.Target = target.parseSpec(a, "x86_64-apple-darwin")
+    let x64Sg: *syscalls.SyscallGen = syscalls.newSyscallGen(a, x64Tgt, true)
+    x64Clock := x64Sg.emitClockMs()
+    assert(bytes.strContains(x64Clock, "(i64 33554548, ptr %tp, i64 0, i64 0)"), "darwin x86_64 gettimeofday must pass 3 args with NULL mach_absolute_time")
+    assert(bytes.strContains(x64Clock, "~{memory}"), "darwin x86_64 gettimeofday must clobber memory")
+    assert(bytes.strContains(x64Clock, "load i32, ptr %usec_p, align 4"), "darwin x86_64 tv_usec must be loaded as i32")
+
     unsafe a.destroy()
 }

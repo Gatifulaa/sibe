@@ -13,6 +13,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   BOOTSTRAP_VERSION: "0.1.1"
   # Pinned intermediate and S3a commit SHAs live in tools/bootstrap.env (single source of truth).

@@ -55,6 +55,7 @@ pub {
                 b.appendStr(secondReg)
                 b.push('}')
             }
+            b.appendStr(",~{cc}")
         } else {
             b.appendStr(",~{rcx}")
             if !hasSecond {
@@ -299,7 +300,7 @@ pub {
         let waitAsm: string = ""
         if tgt.os == "darwin" {
             if tgt.arch == "arm64" {
-                forkAsm = "%pid = call i64 asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0Ab 2f\\0A1:\\0Acbz x1, 2f\\0Amov x0, #0\\0A2:\", \"={x0},{x16},~{x1},~{memory}\"(i64 2)"
+                forkAsm = "%pid = call i64 asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0Ab 2f\\0A1:\\0Acbz x1, 2f\\0Amov x0, #0\\0A2:\", \"={x0},{x16},~{x1},~{cc},~{memory}\"(i64 2)"
                 execAsm = emitDarwinSyscall(arena, true, "%ig_ex", "svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0A1:", "{x0},{x1},{x2}", "{P} %exe, {P64} %argv, {P} %use_env", "59", true)
                 waitAsm = emitDarwinSyscall(arena, true, "%wr", "svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0A1:", "{x0},{x1},{x2},{x3}", "i64 %pid, {P32} %status, i64 0, i64 0", "7", true)
             } else {
@@ -845,13 +846,13 @@ pub {
 
         if tgt.os == "darwin" {
             if tgt.arch == "arm64" {
-                pipeCode = "%pr_in = call { i64, i64 } asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Amov x0, #-1\\0Amov x1, #-1\\0A1:\", \"={x0},={x1},{x16},~{memory}\"(i64 42)\n  %in_r = extractvalue { i64, i64 } %pr_in, 0\n  %in_w = extractvalue { i64, i64 } %pr_in, 1\n  %pr_out = call { i64, i64 } asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Amov x0, #-1\\0Amov x1, #-1\\0A1:\", \"={x0},={x1},{x16},~{memory}\"(i64 42)\n  %out_r = extractvalue { i64, i64 } %pr_out, 0\n  %out_w = extractvalue { i64, i64 } %pr_out, 1\n  %pr_err = call { i64, i64 } asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Amov x0, #-1\\0Amov x1, #-1\\0A1:\", \"={x0},={x1},{x16},~{memory}\"(i64 42)\n  %err_r = extractvalue { i64, i64 } %pr_err, 0\n  %err_w = extractvalue { i64, i64 } %pr_err, 1"
+                pipeCode = "%pr_in = call { i64, i64 } asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Amov x0, #-1\\0Amov x1, #-1\\0A1:\", \"={x0},={x1},{x16},~{cc},~{memory}\"(i64 42)\n  %in_r = extractvalue { i64, i64 } %pr_in, 0\n  %in_w = extractvalue { i64, i64 } %pr_in, 1\n  %pr_out = call { i64, i64 } asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Amov x0, #-1\\0Amov x1, #-1\\0A1:\", \"={x0},={x1},{x16},~{cc},~{memory}\"(i64 42)\n  %out_r = extractvalue { i64, i64 } %pr_out, 0\n  %out_w = extractvalue { i64, i64 } %pr_out, 1\n  %pr_err = call { i64, i64 } asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Amov x0, #-1\\0Amov x1, #-1\\0A1:\", \"={x0},={x1},{x16},~{cc},~{memory}\"(i64 42)\n  %err_r = extractvalue { i64, i64 } %pr_err, 0\n  %err_w = extractvalue { i64, i64 } %pr_err, 1"
                 dupCall := emitDarwinSyscall(arena, true, "%ig", "svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0A1:", "{x0},{x1}", "i64 %oldfd, i64 %newfd", "90", true)
                 dupFn = arena_list.arenaConcat(arena, arena_list.arenaConcat(arena, "define internal void @__sibe_posix_dup2(i64 %oldfd, i64 %newfd) nounwind {\nentry:\n  %same = icmp eq i64 %oldfd, %newfd\n  br i1 %same, label %done, label %do_dup\ndo_dup:\n  ", dupCall), "\n  br label %done\ndone:\n  ret void\n}")
                 writeFdAsm = emitDarwinSyscall(arena, true, "%nw", "svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0A1:", "{x0},{x1},{x2}", "i64 %wfd, {P} %wsrc, i64 %wrem", "4", true)
                 readFdAsm = emitDarwinSyscall(arena, true, "%nr", "svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0A1:", "{x0},{x1},{x2}", "i64 %fd, {P} %dst, i64 %avail1", "3", true)
                 closeFdAsm = emitDarwinSyscall(arena, true, "%ig", "svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0A1:", "{x0}", "i64 %cfd", "6", true)
-                forkAsm = "%pid = call i64 asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0Ab 2f\\0A1:\\0Acbz x1, 2f\\0Amov x0, #0\\0A2:\", \"={x0},{x16},~{x1},~{memory}\"(i64 2)"
+                forkAsm = "%pid = call i64 asm sideeffect \"svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0Ab 2f\\0A1:\\0Acbz x1, 2f\\0Amov x0, #0\\0A2:\", \"={x0},{x16},~{x1},~{cc},~{memory}\"(i64 2)"
                 execAsm = emitDarwinSyscall(arena, true, "%ig_ex", "svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0A1:", "{x0},{x1},{x2}", "{P} %exe, {P64} %argv, {P} %use_env", "59", true)
                 waitAsm = emitDarwinSyscall(arena, true, "%wr", "svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0A1:", "{x0},{x1},{x2},{x3}", "i64 %pid, {P32} %status, i64 0, i64 0", "7", true)
             } else {

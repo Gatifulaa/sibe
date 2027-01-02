@@ -2895,20 +2895,29 @@ pub impl SyscallGen {
             return outW.toString()
         }
         if g.target.os == "darwin" {
+            p32 := g.ptrTo("i32")
             t.appendLine("define internal i64 @__sibe_clock_ms() nounwind {")
             t.appendLine("entry:")
             t.appendLine("  %ts = alloca [2 x i64], align 8")
             t.appendStr("  %tp = getelementptr inbounds [2 x i64], ")
             t.appendStr(pArr)
             t.appendLine(" %ts, i32 0, i32 0")
-            isArmC := g.target.arch == "arm64"
-            t.appendStr("  ")
-            t.appendLine(syscalls_exec.emitDarwinSyscall(g.arena, isArmC, "%ig", if isArmC : "svc #0x80" ? "syscall", if isArmC : "{x0},{x1}" ? "{rdi},{rsi}", "{P64} %tp, i64 0", if isArmC : "116" ? "33554548", false))
-            t.appendLine("  %sec = load i64, {P64} %tp, align 8")
             t.appendStr("  %usec_p = getelementptr inbounds [2 x i64], ")
             t.appendStr(pArr)
             t.appendLine(" %ts, i32 0, i32 1")
-            t.appendLine("  %usec = load i64, {P64} %usec_p, align 8")
+            t.appendLine("  store i64 0, {P64} %tp, align 8")
+            t.appendLine("  store i64 0, {P64} %usec_p, align 8")
+            isArmC := g.target.arch == "arm64"
+            t.appendStr("  ")
+            t.appendLine(syscalls_exec.emitDarwinSyscall(g.arena, isArmC, "%ig", if isArmC : "svc #0x80" ? "syscall", if isArmC : "{x0},{x1},{x2}" ? "{rdi},{rsi},{rdx}", "{P64} %tp, i64 0, i64 0", if isArmC : "116" ? "33554548", true))
+            t.appendLine("  %sec = load i64, {P64} %tp, align 8")
+            if g.opaquePtrs {
+                t.appendLine("  %usec32 = load i32, ptr %usec_p, align 4")
+            } else {
+                t.appendLine("  %usec_p32 = bitcast {P64} %usec_p to {P32}")
+                t.appendLine("  %usec32 = load i32, {P32} %usec_p32, align 4")
+            }
+            t.appendLine("  %usec = sext i32 %usec32 to i64")
             t.appendLine("  %s_ms = mul i64 %sec, 1000")
             t.appendLine("  %u_ms = sdiv i64 %usec, 1000")
             t.appendLine("  %tot = add i64 %s_ms, %u_ms")
@@ -2921,13 +2930,21 @@ pub impl SyscallGen {
             t.appendStr("  %tp = getelementptr inbounds [2 x i64], ")
             t.appendStr(pArr)
             t.appendLine(" %ts, i32 0, i32 0")
-            t.appendStr("  ")
-            t.appendLine(syscalls_exec.emitDarwinSyscall(g.arena, isArmC, "%ig", if isArmC : "svc #0x80" ? "syscall", if isArmC : "{x0},{x1}" ? "{rdi},{rsi}", "{P64} %tp, i64 0", if isArmC : "116" ? "33554548", false))
-            t.appendLine("  %sec = load i64, {P64} %tp, align 8")
             t.appendStr("  %usec_p = getelementptr inbounds [2 x i64], ")
             t.appendStr(pArr)
             t.appendLine(" %ts, i32 0, i32 1")
-            t.appendLine("  %usec = load i64, {P64} %usec_p, align 8")
+            t.appendLine("  store i64 0, {P64} %tp, align 8")
+            t.appendLine("  store i64 0, {P64} %usec_p, align 8")
+            t.appendStr("  ")
+            t.appendLine(syscalls_exec.emitDarwinSyscall(g.arena, isArmC, "%ig", if isArmC : "svc #0x80" ? "syscall", if isArmC : "{x0},{x1},{x2}" ? "{rdi},{rsi},{rdx}", "{P64} %tp, i64 0, i64 0", if isArmC : "116" ? "33554548", true))
+            t.appendLine("  %sec = load i64, {P64} %tp, align 8")
+            if g.opaquePtrs {
+                t.appendLine("  %usec32 = load i32, ptr %usec_p, align 4")
+            } else {
+                t.appendLine("  %usec_p32 = bitcast {P64} %usec_p to {P32}")
+                t.appendLine("  %usec32 = load i32, {P32} %usec_p32, align 4")
+            }
+            t.appendLine("  %usec = sext i32 %usec32 to i64")
             t.appendLine("  %s_ns = mul i64 %sec, 1000000000")
             t.appendLine("  %u_ns = mul i64 %usec, 1000")
             t.appendLine("  %tot = add i64 %s_ns, %u_ns")
@@ -2952,14 +2969,14 @@ pub impl SyscallGen {
             t.appendLine(" %tv, i32 0, i32 1")
             t.appendLine("  store i64 %usec, {P64} %tp1, align 8")
             t.appendStr("  ")
-            t.appendLine(syscalls_exec.emitDarwinSyscall(g.arena, isArmC, "%ig", if isArmC : "svc #0x80" ? "syscall", if isArmC : "{x0},{x1},{x2},{x3},{x4}" ? "{rdi},{rsi},{rdx},{r10},{r8}", "i64 0, i64 0, i64 0, i64 0, {P64} %tp0", if isArmC : "93" ? "33554525", false))
+            t.appendLine(syscalls_exec.emitDarwinSyscall(g.arena, isArmC, "%ig", if isArmC : "svc #0x80" ? "syscall", if isArmC : "{x0},{x1},{x2},{x3},{x4}" ? "{rdi},{rsi},{rdx},{r10},{r8}", "i64 0, i64 0, i64 0, i64 0, {P64} %tp0", if isArmC : "93" ? "33554525", true))
             t.appendLine("  ret void")
             t.appendLine("done:")
             t.appendLine("  ret void")
             t.appendLine("}")
             t.appendLine("")
             outD := arena_list.newArenaBuf(g.arena, 2048)
-            syscalls_exec.appendSubst(outD, t.toString(), "", "", p64, "", "", "")
+            syscalls_exec.appendSubst(outD, t.toString(), "", p32, p64, "", "", "")
             return outD.toString()
         }
         if g.target.arch == "x86" {
@@ -2971,7 +2988,7 @@ pub impl SyscallGen {
             t.appendStr("  %tp = getelementptr inbounds [2 x i32], ")
             t.appendStr(pArr32)
             t.appendLine(" %ts, i32 0, i32 0")
-            t.appendLine("  %ig = call i32 asm sideeffect \"int $$0x80\", \"={eax},{eax},{ebx},{ecx}\"(i32 265, i32 1, {P32} %tp)")
+            t.appendLine("  %ig = call i32 asm sideeffect \"int $$0x80\", \"={eax},{eax},{ebx},{ecx},~{memory}\"(i32 265, i32 1, {P32} %tp)")
             t.appendLine("  %sec32 = load i32, {P32} %tp, align 4")
             t.appendStr("  %nsec_p = getelementptr inbounds [2 x i32], ")
             t.appendStr(pArr32)
@@ -2991,7 +3008,7 @@ pub impl SyscallGen {
             t.appendStr("  %tp = getelementptr inbounds [2 x i32], ")
             t.appendStr(pArr32)
             t.appendLine(" %ts, i32 0, i32 0")
-            t.appendLine("  %ig = call i32 asm sideeffect \"int $$0x80\", \"={eax},{eax},{ebx},{ecx}\"(i32 265, i32 1, {P32} %tp)")
+            t.appendLine("  %ig = call i32 asm sideeffect \"int $$0x80\", \"={eax},{eax},{ebx},{ecx},~{memory}\"(i32 265, i32 1, {P32} %tp)")
             t.appendLine("  %sec32 = load i32, {P32} %tp, align 4")
             t.appendStr("  %nsec_p = getelementptr inbounds [2 x i32], ")
             t.appendStr(pArr32)
@@ -3023,7 +3040,7 @@ pub impl SyscallGen {
             t.appendStr(pArr32)
             t.appendLine(" %ts, i32 0, i32 1")
             t.appendLine("  store i32 %nsec32, {P32} %tp1, align 4")
-            t.appendLine("  %ig = call i32 asm sideeffect \"int $$0x80\", \"={eax},{eax},{ebx},{ecx}\"(i32 162, {P32} %tp0, {P32} null)")
+            t.appendLine("  %ig = call i32 asm sideeffect \"int $$0x80\", \"={eax},{eax},{ebx},{ecx},~{memory}\"(i32 162, {P32} %tp0, {P32} null)")
             t.appendLine("  ret void")
             t.appendLine("done:")
             t.appendLine("  ret void")
@@ -3040,9 +3057,9 @@ pub impl SyscallGen {
         t.appendStr(pArr)
         t.appendLine(" %ts, i32 0, i32 0")
         if g.target.arch == "arm64" {
-            t.appendLine("  %ig = call i64 asm sideeffect \"svc #0\", \"={x0},{x8},{x0},{x1}\"(i64 113, i64 1, {P64} %tp)")
+            t.appendLine("  %ig = call i64 asm sideeffect \"svc #0\", \"={x0},{x8},{x0},{x1},~{memory}\"(i64 113, i64 1, {P64} %tp)")
         } else {
-            t.appendLine("  %ig = call i64 asm sideeffect \"syscall\", \"={rax},{rax},{rdi},{rsi},~{rcx},~{r11}\"(i64 228, i64 1, {P64} %tp)")
+            t.appendLine("  %ig = call i64 asm sideeffect \"syscall\", \"={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{memory}\"(i64 228, i64 1, {P64} %tp)")
         }
         t.appendLine("  %sec = load i64, {P64} %tp, align 8")
         t.appendStr("  %nsec_p = getelementptr inbounds [2 x i64], ")
@@ -3062,9 +3079,9 @@ pub impl SyscallGen {
         t.appendStr(pArr)
         t.appendLine(" %ts, i32 0, i32 0")
         if g.target.arch == "arm64" {
-            t.appendLine("  %ig = call i64 asm sideeffect \"svc #0\", \"={x0},{x8},{x0},{x1}\"(i64 113, i64 1, {P64} %tp)")
+            t.appendLine("  %ig = call i64 asm sideeffect \"svc #0\", \"={x0},{x8},{x0},{x1},~{memory}\"(i64 113, i64 1, {P64} %tp)")
         } else {
-            t.appendLine("  %ig = call i64 asm sideeffect \"syscall\", \"={rax},{rax},{rdi},{rsi},~{rcx},~{r11}\"(i64 228, i64 1, {P64} %tp)")
+            t.appendLine("  %ig = call i64 asm sideeffect \"syscall\", \"={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{memory}\"(i64 228, i64 1, {P64} %tp)")
         }
         t.appendLine("  %sec = load i64, {P64} %tp, align 8")
         t.appendStr("  %nsec_p = getelementptr inbounds [2 x i64], ")
@@ -3094,9 +3111,9 @@ pub impl SyscallGen {
         t.appendLine(" %ts, i32 0, i32 1")
         t.appendLine("  store i64 %nsec, {P64} %tp1, align 8")
         if g.target.arch == "arm64" {
-            t.appendLine("  %ig = call i64 asm sideeffect \"svc #0\", \"={x0},{x8},{x0},{x1}\"(i64 101, {P64} %tp0, {P64} null)")
+            t.appendLine("  %ig = call i64 asm sideeffect \"svc #0\", \"={x0},{x8},{x0},{x1},~{memory}\"(i64 101, {P64} %tp0, {P64} null)")
         } else {
-            t.appendLine("  %ig = call i64 asm sideeffect \"syscall\", \"={rax},{rax},{rdi},{rsi},~{rcx},~{r11}\"(i64 35, {P64} %tp0, {P64} null)")
+            t.appendLine("  %ig = call i64 asm sideeffect \"syscall\", \"={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{memory}\"(i64 35, {P64} %tp0, {P64} null)")
         }
         t.appendLine("  ret void")
         t.appendLine("done:")
