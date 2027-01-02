@@ -9,14 +9,14 @@ func mightFail(fail: bool) !i32 {
     if fail {
         return error(42, "boom")
     }
-    return 123
+    123
 }
 
 func mightFailMsg(fail: bool) !string {
     if fail {
         return error("bad string")
     }
-    return "ok"
+    "ok"
 }
 
 func mightFailVoid(fail: bool) !void {
@@ -28,12 +28,12 @@ func mightFailVoid(fail: bool) !void {
 
 func propagateAuto(fail: bool) !i32 {
     v := mightFail(fail)
-    return v + 1
+    v + 1
 }
 
 func propagateDiscard(fail: bool) !i32 {
     _ := mightFailVoid(fail)
-    return 99
+    99
 }
 
 func checkCompileErr(src: string, expectCode: string) {
@@ -166,8 +166,10 @@ func tailFallibleVoid(fail: bool) !void {
     _ := 1
 }
 
-func explicitVoidErr() !void {
-    return error(13, "explicit void")
+func explicitVoidErr(fail: bool) !void {
+    if fail {
+        return error(13, "explicit void")
+    }
 }
 
 @test
@@ -231,7 +233,7 @@ func test_fallible_implicit_tail_returns() {
 
 @test
 func test_explicit_void_error() {
-    ve := explicitVoidErr()
+    ve := explicitVoidErr(true)
     if ve == error {
         assertEq(ve.code, 13)
         assertEq(ve.msg, "explicit void")
@@ -319,4 +321,28 @@ func test_tail_error_and_explicit_fallible_lets() {
         return
     }
     assert(sawVoidErr, "expected explicit void error")
+}
+
+@test
+func test_w0001_trailing_return_warning() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    src := "func f() i32 {\n    return 123\n}\n"
+    prog := parser.parseProgram(a, src, "warn_w0001.sib")
+    assertEq(prog.errors.len(), usize(0))
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assertEq(an.errors.len(), usize(0))
+    assert(an.warnings.len() >= usize(1), "expected W0001 warning")
+    let sawW0001: bool = false
+    let i: usize = 0
+    while i < an.warnings.len() {
+        unsafe msg := __ptr_to_str(an.warnings.get(i))
+        if bytes.strContains(msg, "W0001") {
+            sawW0001 = true
+        }
+        i = i + 1
+    }
+    assert(sawW0001, "expected W0001 code in warnings")
+    unsafe a.destroy()
 }

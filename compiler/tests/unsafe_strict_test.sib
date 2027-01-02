@@ -134,3 +134,20 @@ func test_unsafe_strict_arena_stmt_no_leak() {
 
     unsafe a.destroy()
 }
+
+@test
+func test_unsafe_method_call_uses_note_not_broken_try() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    src := "struct Handle { pub v: i32 }\nimpl Handle { unsafe func close(self: *Handle) { } }\nfunc main() {\n    h := Handle { v: 1 }\n    h.close()\n}\n"
+    prog := parser.parseProgram(a, src, "unsafe_method_diag.sib")
+    assertEq(prog.errors.len(), usize(0))
+    an := sema.newAnalyzer(a, "Main")
+    sema.analyzeProgram(an, prog)
+    assert(an.errors.len() >= usize(1), "expected E0625 for unsafe method call")
+    unsafe msg := __ptr_to_str(an.errors.get(0))
+    assert(bytes.strContains(msg, "E0625"), "expected E0625 code")
+    assert(bytes.strContains(msg, "note:"), "expected note: instead of broken try:")
+    assert(!bytes.strContains(msg, "try:"), "must not emit broken try: without receiver")
+    unsafe a.destroy()
+}

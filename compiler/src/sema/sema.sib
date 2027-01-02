@@ -4173,7 +4173,7 @@ impl Analyzer {
         }
 
         if fn.isUnsafe && a.unsafeDepth == 0 {
-            a.addDiag(call.line, call.col, "E0625", "unsafe", arena_list.arenaConcat(a.arena, "cannot call unsafe function '", arena_list.arenaConcat(a.arena, fn.name, "' outside an 'unsafe' block")), "unsafe calls require explicit opt-in", arena_list.arenaConcat(a.arena, "unsafe _ := ", arena_list.arenaConcat(a.arena, fn.name, "()")))
+            a.addDiag(call.line, call.col, "E0625", "unsafe", arena_list.arenaConcat(a.arena, "cannot call unsafe function '", arena_list.arenaConcat(a.arena, fn.name, "' outside an 'unsafe' block")), "unsafe calls require explicit opt-in", "note: wrap the call in an 'unsafe { ... }' block")
         } else if fn.isExtern && a.unsafeDepth == 0 {
             a.addDiag(call.line, call.col, "E0625", "unsafe", arena_list.arenaConcat(a.arena, "cannot call extern function '", arena_list.arenaConcat(a.arena, fn.name, "' outside an 'unsafe' block")), "foreign function calls cannot be verified by the compiler", "note: wrap the call in an 'unsafe { ... }' block")
         }

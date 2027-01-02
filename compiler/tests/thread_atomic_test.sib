@@ -51,6 +51,11 @@ func test_std_thread_spawn_join_and_contention() {
         count
     })
 
+    let waitSpins: i64 = 0
+    while total.load() == 0 && waitSpins < 2000 {
+        thread.sleepMs(1)
+        waitSpins = waitSpins + 1
+    }
     thread.sleepMs(5)
     _ :== stopping.swapIf(false, true)
     done :== worker.join()
