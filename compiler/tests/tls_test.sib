@@ -1,0 +1,509 @@
+import std/bytes
+import std/http
+import std/io
+import std/list
+import std/map
+import std/net
+import std/os
+import std/thread
+import std/time
+import std/tls
+
+func findOpenSsl() ?string {
+    pOpt := os.lookPath("openssl")
+    if pOpt != null {
+        return pOpt
+    }
+    if os.isWindows() {
+        gitOssl := "C:\\Program Files\\Git\\usr\\bin\\openssl.exe"
+        if io.fileExists(gitOssl) {
+            return gitOssl
+        }
+    }
+    null
+}
+
+func waitForPortFile(portFile: string, timeoutMs: i64) ?u16 {
+    deadline := time.nowMs() + timeoutMs
+    while time.nowMs() < deadline {
+        if io.fileExists(portFile) {
+            rd := io.readFile(portFile)
+            if rd == error {
+                time.sleepMs(25)
+                continue
+            }
+            trimmed := rd.trim()
+            pOpt := bytes.parseU64(trimmed)
+            if pOpt != null {
+                let pv: u64 = pOpt
+                if pv > 0 && pv <= 65535 {
+                    return u16(pv)
+                }
+            }
+        }
+        time.sleepMs(25)
+    }
+    null
+}
+
+func writeNodeTlsServerScript(jsPath: string) !void {
+    let sb: bytes.Bytes = bytes.withCap(2048)
+    sb.appendStr("const fs = require('fs');\n")
+    sb.appendStr("const https = require('https');\n")
+    sb.appendStr("const http = require('http');\n")
+    sb.appendStr("const tls = require('tls');\n")
+    sb.appendStr("const [certP, keyP, portP, httpPortP, rawPortP] = process.argv.slice(2);\n")
+    sb.appendStr("const opts = { cert: fs.readFileSync(certP), key: fs.readFileSync(keyP) };\n")
+    sb.appendStr("let httpsPort = 0;\n")
+    sb.appendStr("let rawSrv, httpSrv, httpsSrv;\n")
+    sb.appendStr("function closeAll() {\n")
+    sb.appendStr("  try { httpsSrv.close(); } catch {}\n")
+    sb.appendStr("  try { httpSrv.close(); } catch {}\n")
+    sb.appendStr("  try { rawSrv.close(); } catch {}\n")
+    sb.appendStr("  setTimeout(() => process.exit(0), 50);\n")
+    sb.appendStr("}\n")
+    sb.appendStr("httpsSrv = https.createServer(opts, (req, res) => {\n")
+    sb.appendStr("  if (req.url === '/hello') {\n")
+    sb.appendStr("    res.writeHead(200, {'Content-Type': 'text/plain', 'Connection': 'close'});\n")
+    sb.appendStr("    res.end('https-ok');\n")
+    sb.appendStr("  } else if (req.url === '/echo' && req.method === 'POST') {\n")
+    sb.appendStr("    const chunks = [];\n")
+    sb.appendStr("    req.on('data', c => chunks.push(c));\n")
+    sb.appendStr("    req.on('end', () => {\n")
+    sb.appendStr("      const body = Buffer.concat(chunks);\n")
+    sb.appendStr("      res.writeHead(200, {'Content-Type': 'text/plain', 'Content-Length': body.length, 'Connection': 'close'});\n")
+    sb.appendStr("      res.end(body);\n")
+    sb.appendStr("    });\n")
+    sb.appendStr("  } else if (req.url === '/bin') {\n")
+    sb.appendStr("    const b = Buffer.from([0, 65, 66, 0, 67, 0]);\n")
+    sb.appendStr("    res.writeHead(200, {'Content-Type': 'application/octet-stream', 'Content-Length': b.length, 'Connection': 'close'});\n")
+    sb.appendStr("    res.end(b);\n")
+    sb.appendStr("  } else if (req.url === '/downgrade') {\n")
+    sb.appendStr("    const hp = httpSrv.address().port;\n")
+    sb.appendStr("    res.writeHead(302, {'Location': `http://127.0.0.1:${hp}/hello`, 'Connection': 'close'});\n")
+    sb.appendStr("    res.end('');\n")
+    sb.appendStr("  } else if (req.url === '/check-auth') {\n")
+    sb.appendStr("    const a = req.headers['authorization'] ? 'HAS_AUTH' : 'NO_AUTH';\n")
+    sb.appendStr("    const c = req.headers['cookie'] ? 'HAS_COOKIE' : 'NO_COOKIE';\n")
+    sb.appendStr("    const x = req.headers['x-custom'] || 'MISSING';\n")
+    sb.appendStr("    const s = `${a}|${c}|${x}`;\n")
+    sb.appendStr("    res.writeHead(200, {'Content-Type': 'text/plain', 'Connection': 'close'});\n")
+    sb.appendStr("    res.end(s);\n")
+    sb.appendStr("  } else if (req.url === '/quit') {\n")
+    sb.appendStr("    res.writeHead(200, {'Content-Type': 'text/plain', 'Connection': 'close'});\n")
+    sb.appendStr("    res.end('bye');\n")
+    sb.appendStr("    closeAll();\n")
+    sb.appendStr("  } else {\n")
+    sb.appendStr("    res.writeHead(404, {'Connection': 'close'});\n")
+    sb.appendStr("    res.end('nf');\n")
+    sb.appendStr("  }\n")
+    sb.appendStr("});\n")
+    sb.appendStr("httpSrv = http.createServer((req, res) => {\n")
+    sb.appendStr("  if (req.url === '/to-https') {\n")
+    sb.appendStr("    res.writeHead(302, {'Location': `https://127.0.0.1:${httpsPort}/check-auth`, 'Connection': 'close'});\n")
+    sb.appendStr("    res.end('');\n")
+    sb.appendStr("  } else {\n")
+    sb.appendStr("    res.writeHead(200, {'Connection': 'close'});\n")
+    sb.appendStr("    res.end('http-ok');\n")
+    sb.appendStr("  }\n")
+    sb.appendStr("});\n")
+    sb.appendStr("rawSrv = tls.createServer(opts, sock => {\n")
+    sb.appendStr("  sock.once('data', buf => {\n")
+    sb.appendStr("    if (buf.length === 1 && buf[0] === 0x4E) {\n")
+    sb.appendStr("      sock.end(Buffer.from([0x41, 0x00, 0x42, 0x00, 0x43]));\n")
+    sb.appendStr("    } else {\n")
+    sb.appendStr("      sock.end(Buffer.concat([Buffer.from('echo:'), buf]));\n")
+    sb.appendStr("    }\n")
+    sb.appendStr("  });\n")
+    sb.appendStr("});\n")
+    sb.appendStr("httpsSrv.listen(0, '127.0.0.1', () => {\n")
+    sb.appendStr("  httpsPort = httpsSrv.address().port;\n")
+    sb.appendStr("  httpSrv.listen(0, '127.0.0.1', () => {\n")
+    sb.appendStr("    rawSrv.listen(0, '127.0.0.1', () => {\n")
+    sb.appendStr("      fs.writeFileSync(httpPortP, String(httpSrv.address().port));\n")
+    sb.appendStr("      fs.writeFileSync(rawPortP, String(rawSrv.address().port));\n")
+    sb.appendStr("      fs.writeFileSync(portP, String(httpsPort));\n")
+    sb.appendStr("    });\n")
+    sb.appendStr("  });\n")
+    sb.appendStr("});\n")
+    io.writeFile(jsPath, sb.toString())
+}
+
+@test
+func test_std_tls_validation_and_plain_tcp_error() {
+    let eEmpty: i32 = 0
+    rEmpty := tls.connect("", 443, timeoutMs: 300)
+    if rEmpty == error {
+        eEmpty = rEmpty.code
+        rEmpty = tls.TlsStream{kind: -1, fd: -1, handle: null}
+    }
+    assertEq(eEmpty, i32(22))
+
+    let eNul: i32 = 0
+    rNul := tls.connect("a\0b", 443, timeoutMs: 300)
+    if rNul == error {
+        eNul = rNul.code
+        rNul = tls.TlsStream{kind: -1, fd: -1, handle: null}
+    }
+    assertEq(eNul, i32(22))
+
+    // Refused port
+    tmpLn := net.listen("127.0.0.1", 0, 4)
+    if tmpLn == error { panic("tmp listen failed") }
+    let tln: net.TcpListener = tmpLn
+    closedPort := tln.localPort()
+    tln.close()
+    let eRef: bool = false
+    rRef := tls.connect("127.0.0.1", closedPort, timeoutMs: 500)
+    if rRef == error {
+        eRef = true
+        rRef = tls.TlsStream{kind: -1, fd: -1, handle: null}
+    }
+    assert(eRef, "tls.connect to refused port must fail")
+
+    // Slow non-responding listener triggers timeout promptly
+    slowLnRes := net.listen("127.0.0.1", 0, 4)
+    if slowLnRes == error { panic("slow tls listener failed") }
+    let slowLn: net.TcpListener = slowLnRes
+    slowPort := slowLn.localPort()
+    slowWorker := thread.spawn(func() i64 {
+        cRes := slowLn.accept()
+        if cRes == error {
+            slowLn.close()
+            return 0
+        }
+        let c: net.TcpStream = cRes
+        time.sleepMs(600)
+        c.close()
+        slowLn.close()
+        0
+    })
+    t0 := time.nowMs()
+    let eSlow: bool = false
+    rSlow := tls.connect("127.0.0.1", slowPort, timeoutMs: 150, insecureSkipVerify: true)
+    if rSlow == error {
+        eSlow = true
+        rSlow = tls.TlsStream{kind: -1, fd: -1, handle: null}
+    }
+    elapsed := time.nowMs() - t0
+    _ :== slowWorker.join()
+    assert(eSlow, "tls.connect to slow listener must time out")
+    assert(elapsed < 2500, "tls.connect timeout must return promptly")
+
+    // Plain non-TLS TCP listener fails handshake cleanly
+    plainLnRes := net.listen("127.0.0.1", 0, 4)
+    if plainLnRes == error { panic("plain listener failed") }
+    let plainLn: net.TcpListener = plainLnRes
+    plainPort := plainLn.localPort()
+    plainWorker := thread.spawn(func() i64 {
+        cRes := plainLn.accept()
+        if cRes == error {
+            plainLn.close()
+            return 0
+        }
+        let c: net.TcpStream = cRes
+        w := c.write("NOT_TLS\r\n\r\n")
+        if w == error {
+            c.close()
+            plainLn.close()
+            return 0
+        }
+        c.close()
+        plainLn.close()
+        0
+    })
+    let ePlain: bool = false
+    rPlain := tls.connect("127.0.0.1", plainPort, timeoutMs: 1500, insecureSkipVerify: true)
+    if rPlain == error {
+        ePlain = true
+        rPlain = tls.TlsStream{kind: -1, fd: -1, handle: null}
+    }
+    _ :== plainWorker.join()
+    assert(ePlain, "tls.connect to plain TCP listener must fail handshake")
+
+    // Closed stream operations return error 22
+    let closed: tls.TlsStream = tls.TlsStream{kind: -1, fd: -1, handle: null}
+    assert(!closed.isValid(), "closed TlsStream must be invalid")
+    let cRd: i32 = 0
+    rr := closed.read(16)
+    if rr == error {
+        cRd = rr.code
+        rr = null
+    }
+    assertEq(cRd, i32(22))
+    let cWr: i32 = 0
+    rw := closed.write("hi")
+    if rw == error {
+        cWr = rw.code
+        rw = usize(0)
+    }
+    assertEq(cWr, i32(22))
+    let cTo: i32 = 0
+    rt := closed.setTimeout(100)
+    if rt == error {
+        cTo = rt.code
+    }
+    assertEq(cTo, i32(22))
+    closed.close()
+}
+
+@test
+func test_std_tls_and_https_loopback_self_signed() {
+    osslOpt := findOpenSsl()
+    if osslOpt == null {
+        panic("openssl binary required for loopback TLS test")
+    }
+    let osslPath: string = osslOpt.copy()
+
+    td := os.tempDir()
+    uniq := format("{}_{}", os.getPid(), time.nowNs())
+    certPath := os.joinPath(td, format("sibe_tls_cert_{}.pem", uniq)).copy()
+    keyPath := os.joinPath(td, format("sibe_tls_key_{}.pem", uniq)).copy()
+    jsPath := os.joinPath(td, format("sibe_tls_srv_{}.js", uniq)).copy()
+    portFile := os.joinPath(td, format("sibe_tls_port_{}.txt", uniq)).copy()
+    httpPortFile := os.joinPath(td, format("sibe_tls_hport_{}.txt", uniq)).copy()
+    rawPortFile := os.joinPath(td, format("sibe_tls_rport_{}.txt", uniq)).copy()
+    dlPath := os.joinPath(td, format("sibe_tls_dl_{}.bin", uniq)).copy()
+
+    let kArgs: list.StrList = list.newStrList()
+    kArgs.push("req")
+    kArgs.push("-x509")
+    kArgs.push("-newkey")
+    kArgs.push("rsa:2048")
+    kArgs.push("-nodes")
+    kArgs.push("-keyout")
+    kArgs.push(keyPath.copy())
+    kArgs.push("-out")
+    kArgs.push(certPath.copy())
+    kArgs.push("-days")
+    kArgs.push("30")
+    kArgs.push("-subj")
+    kArgs.push("/CN=127.0.0.1")
+    kArgs.push("-addext")
+    kArgs.push("subjectAltName=IP:127.0.0.1,DNS:localhost")
+    gen := os.exec(osslPath, kArgs)
+    if gen == error { panic("openssl cert generation failed: {}", gen.msg) }
+    assertEq(gen.exitCode, i32(0))
+
+    nodeOpt := os.lookPath("node")
+    if nodeOpt != null {
+        let nodePath: string = nodeOpt.copy()
+        wj := writeNodeTlsServerScript(jsPath)
+        if wj == error { panic("write node tls server script failed: {}", wj.msg) }
+
+        let nArgs: list.StrList = list.newStrList()
+        nArgs.push(jsPath.copy())
+        nArgs.push(certPath.copy())
+        nArgs.push(keyPath.copy())
+        nArgs.push(portFile.copy())
+        nArgs.push(httpPortFile.copy())
+        nArgs.push(rawPortFile.copy())
+        srvWorker := thread.spawn(func() i64 {
+            er := os.exec(nodePath, nArgs)
+            if er == error { return -1 }
+            i64(er.exitCode)
+        })
+
+        hpOpt := waitForPortFile(portFile, 5000)
+        if hpOpt == null { panic("node HTTPS server failed to report port") }
+        let httpsPort: u16 = hpOpt
+        httpPOpt := waitForPortFile(httpPortFile, 2000)
+        if httpPOpt == null { panic("node HTTP server failed to report port") }
+        let httpPort: u16 = httpPOpt
+        rawPOpt := waitForPortFile(rawPortFile, 2000)
+        if rawPOpt == null { panic("node raw TLS server failed to report port") }
+        let rawPort: u16 = rawPOpt
+
+        // 1. Default CA verification MUST reject self-signed cert
+        let verifyFailed: bool = false
+        tDef := tls.connect("127.0.0.1", rawPort, timeoutMs: 3000)
+        if tDef == error {
+            verifyFailed = true
+            tDef = tls.TlsStream{kind: -1, fd: -1, handle: null}
+        }
+        assert(verifyFailed, "tls.connect with default CA verification must reject self-signed cert")
+
+        // 2. Raw TLS echo with insecureSkipVerify=true
+        tEchoRes := tls.connect("127.0.0.1", rawPort, timeoutMs: 3000, insecureSkipVerify: true)
+        if tEchoRes == error { panic("raw tls echo connect failed: {}", tEchoRes.msg) }
+        let tEcho: tls.TlsStream = tEchoRes
+        w1 := tEcho.write("sibe-tls")
+        if w1 == error { panic("raw tls write failed: {}", w1.msg) }
+        r1 := tEcho.read(128)
+        if r1 == error { panic("raw tls read failed: {}", r1.msg) }
+        assert(r1 != null && r1 == "echo:sibe-tls", "raw TLS echo mismatch")
+        rEof := tEcho.read(128)
+        if rEof == error { panic("raw tls EOF read errored: {}", rEof.msg) }
+        assert(rEof == null, "raw TLS EOF must return null")
+        tEcho.close()
+
+        // 3. Raw TLS binary interior NUL preservation in readBytes and rejection in read()
+        tBinRes := tls.connect("127.0.0.1", rawPort, timeoutMs: 3000, insecureSkipVerify: true)
+        if tBinRes == error { panic("raw tls bin connect failed: {}", tBinRes.msg) }
+        let tBin: tls.TlsStream = tBinRes
+        let oneN: bytes.Bytes = bytes.newBytes()
+        oneN.push(0x4E)
+        wb := tBin.writeBytes(&oneN)
+        if wb == error { panic("raw tls writeBytes failed: {}", wb.msg) }
+        rb := tBin.readBytes(64)
+        if rb == error { panic("raw tls readBytes failed: {}", rb.msg) }
+        assert(rb != null, "raw tls readBytes expected payload")
+        if rb != null {
+            let b: bytes.Bytes = rb
+            assertEq(b.len(), usize(5))
+            assertEq(b.at(0), u8(0x41))
+            assertEq(b.at(1), u8(0x00))
+            assertEq(b.at(2), u8(0x42))
+            assertEq(b.at(3), u8(0x00))
+            assertEq(b.at(4), u8(0x43))
+        }
+        tBin.close()
+
+        tNulTxtRes := tls.connect("127.0.0.1", rawPort, timeoutMs: 3000, insecureSkipVerify: true)
+        if tNulTxtRes == error { panic("raw tls nul-text connect failed: {}", tNulTxtRes.msg) }
+        let tNulTxt: tls.TlsStream = tNulTxtRes
+        let oneN2: bytes.Bytes = bytes.newBytes()
+        oneN2.push(0x4E)
+        wbt := tNulTxt.writeBytes(&oneN2)
+        if wbt == error { panic("raw tls nul-text write failed: {}", wbt.msg) }
+        let ntCode: i32 = 0
+        rnt := tNulTxt.read(64)
+        if rnt == error {
+            ntCode = rnt.code
+            rnt = null
+        }
+        assertEq(ntCode, i32(22))
+        tNulTxt.close()
+
+        // 4. HTTPS default CA verification MUST reject self-signed cert
+        baseHttps := format("https://127.0.0.1:{}", httpsPort)
+        let hDefErr: bool = false
+        hDef := http.get(format("{}/hello", baseHttps), timeoutMs: 3000)
+        if hDef == error {
+            hDefErr = true
+            hDef = http.response(0, "")
+        }
+        assert(hDefErr, "http.get https with default CA verification must reject self-signed cert")
+
+        // 5. HTTPS GET / POST / binary download with insecureSkipVerify=true
+        hGet := http.get(format("{}/hello", baseHttps), timeoutMs: 3000, insecureSkipVerify: true)
+        if hGet == error { panic("https GET /hello failed: {}", hGet.msg) }
+        assertEq(hGet.status, i32(200))
+        gt := hGet.bodyText()
+        assert(gt != null && gt == "https-ok", "https GET body mismatch")
+
+        hPost := http.post(format("{}/echo", baseHttps), "tls-post-body", "text/plain", timeoutMs: 3000, insecureSkipVerify: true)
+        if hPost == error { panic("https POST /echo failed: {}", hPost.msg) }
+        assertEq(hPost.status, i32(200))
+        pt := hPost.bodyText()
+        assert(pt != null && pt == "tls-post-body", "https POST body mismatch")
+
+        dlN := http.download(format("{}/bin", baseHttps), dlPath, timeoutMs: 3000, insecureSkipVerify: true)
+        if dlN == error { panic("https download /bin failed: {}", dlN.msg) }
+        assertEq(dlN, usize(6))
+        dlB := io.readBytes(dlPath)
+        if dlB == error { panic("readBytes dlPath failed: {}", dlB.msg) }
+        assertEq(dlB.len(), usize(6))
+        assertEq(dlB.at(0), u8(0))
+        assertEq(dlB.at(1), u8('A'))
+        assertEq(dlB.at(3), u8(0))
+        assertEq(dlB.at(5), u8(0))
+
+        // 6. https:// -> http:// redirect downgrade MUST be refused with error 22
+        let dgCode: i32 = 0
+        hDg := http.get(format("{}/downgrade", baseHttps), timeoutMs: 3000, insecureSkipVerify: true)
+        if hDg == error {
+            dgCode = hDg.code
+            hDg = http.response(0, "")
+        }
+        assertEq(dgCode, i32(22))
+
+        // 7. http:// -> https:// cross-origin redirect MUST strip Authorization and Cookie
+        let hdrs: map.StrMap = map.newStrMap()
+        hdrs.setStr("Authorization", "Bearer top-secret")
+        hdrs.setStr("Cookie", "sid=xyz")
+        hdrs.setStr("X-Custom", "kept")
+        hUp := http.request("GET", format("http://127.0.0.1:{}/to-https", httpPort), headers: &hdrs, timeoutMs: 3000, insecureSkipVerify: true)
+        if hUp == error { panic("http->https redirect failed: {}", hUp.msg) }
+        ut := hUp.bodyText()
+        assert(ut != null && ut == "NO_AUTH|NO_COOKIE|kept", "http->https redirect must strip Authorization and Cookie")
+
+        // Clean shutdown of node server
+        hQuit := http.get(format("{}/quit", baseHttps), timeoutMs: 3000, insecureSkipVerify: true)
+        if hQuit == error {
+            hQuit = http.response(0, "")
+        }
+        _ :== srvWorker.join()
+    } else {
+        // Fallback when node is absent (e.g., debian:trixie linux-x86 / windows-arm64):
+        // Use openssl s_server -www for real loopback TLS handshake + CA check + HTTPS GET.
+        tmpLn := net.listen("127.0.0.1", 0, 1)
+        if tmpLn == error { panic("fallback port pick failed") }
+        let fln: net.TcpListener = tmpLn
+        fbPort := fln.localPort()
+        fln.close()
+
+        let oArgs: list.StrList = list.newStrList()
+        oArgs.push("s_server")
+        oArgs.push("-accept")
+        oArgs.push(format("127.0.0.1:{}", fbPort))
+        oArgs.push("-cert")
+        oArgs.push(certPath.copy())
+        oArgs.push("-key")
+        oArgs.push(keyPath.copy())
+        oArgs.push("-www")
+        oArgs.push("-naccept")
+        oArgs.push("2")
+        fbWorker := thread.spawn(func() i64 {
+            er := os.exec(osslPath, oArgs)
+            if er == error { return -1 }
+            i64(er.exitCode)
+        })
+        time.sleepMs(250)
+
+        fbUrl := format("https://127.0.0.1:{}/", fbPort)
+        let fbDefErr: bool = false
+        rFbDef := http.get(fbUrl, timeoutMs: 3000)
+        if rFbDef == error {
+            fbDefErr = true
+            rFbDef = http.response(0, "")
+        }
+        assert(fbDefErr, "openssl s_server default CA verification must reject self-signed cert")
+
+        rFbOk := http.get(fbUrl, timeoutMs: 3000, insecureSkipVerify: true)
+        if rFbOk == error {
+            _ :== fbWorker.join()
+            panic("openssl s_server HTTPS GET failed: {}", rFbOk.msg)
+        }
+        assertEq(rFbOk.status, i32(200))
+        _ :== fbWorker.join()
+    }
+
+    rm1 := os.removeFile(certPath)
+    if rm1 == error { }
+    rm2 := os.removeFile(keyPath)
+    if rm2 == error { }
+    rm3 := os.removeFile(jsPath)
+    if rm3 == error { }
+    rm4 := os.removeFile(portFile)
+    if rm4 == error { }
+    rm5 := os.removeFile(httpPortFile)
+    if rm5 == error { }
+    rm6 := os.removeFile(rawPortFile)
+    if rm6 == error { }
+    rm7 := os.removeFile(dlPath)
+    if rm7 == error { }
+}
+
+@test
+func test_std_tls_online_ca_and_sni() {
+    onOpt := os.getenv("SIBE_TEST_ONLINE_TLS")
+    if onOpt == null || onOpt != "1" {
+        return
+    }
+    r := http.get("https://example.com", timeoutMs: 8000)
+    if r == error { panic("live HTTPS GET https://example.com failed: {}", r.msg) }
+    assertEq(r.status, i32(200))
+    bt := r.bodyText()
+    assert(bt != null && bt.contains("Example Domain"), "expected Example Domain in https://example.com body")
+}

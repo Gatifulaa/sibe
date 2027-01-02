@@ -5,6 +5,7 @@ import std/map
 import std/net
 import std/os
 import std/time
+import std/tls
 
 const MAX_HTTP_HEADER_BYTES: usize = 65536
 const MAX_HTTP_BODY_BYTES: usize = 16777216
@@ -134,14 +135,51 @@ func hasControlOrNewline(s: string) bool {
     false
 }
 
-func trySetStreamTimeout(s: *net.TcpStream, timeoutMs: i64) {
+struct HttpConn {
+    isTls: bool,
+    tcp: net.TcpStream,
+    tlsStream: tls.TlsStream
+}
+
+impl HttpConn {
+    func readInto(self: *HttpConn, dst: *bytes.Bytes, maxBytes: usize) !?usize {
+        if self.isTls {
+            return self.tlsStream.readInto(dst, maxBytes)
+        }
+        self.tcp.readInto(dst, maxBytes)
+    }
+
+    func writeBytes(self: *HttpConn, buf: *bytes.Bytes) !usize {
+        if self.isTls {
+            return self.tlsStream.writeBytes(buf)
+        }
+        self.tcp.writeBytes(buf)
+    }
+
+    func setTimeout(self: *HttpConn, timeoutMs: i64) !void {
+        if self.isTls {
+            return self.tlsStream.setTimeout(timeoutMs)
+        }
+        self.tcp.setTimeout(timeoutMs)
+    }
+
+    func close(self: *HttpConn) {
+        if self.isTls {
+            self.tlsStream.close()
+        } else {
+            self.tcp.close()
+        }
+    }
+}
+
+func trySetStreamTimeout(s: *HttpConn, timeoutMs: i64) {
     r := s.setTimeout(timeoutMs)
     if r == error {
         return
     }
 }
 
-func tryWriteStreamBytes(s: *net.TcpStream, buf: *bytes.Bytes) {
+func tryWriteStreamBytes(s: *HttpConn, buf: *bytes.Bytes) {
     r := s.writeBytes(buf)
     if r == error {
         return
@@ -357,14 +395,32 @@ func remainingTimeoutMs(deadlineMs: i64) !i64 {
     rem
 }
 
-func connectHttpTransport(scheme: string, host: string, port: u16, remMs: i64) !net.TcpStream {
+func connectHttpTransport(scheme: string, host: string, port: u16, remMs: i64, insecureSkipVerify: bool) !HttpConn {
     if scheme == "https" {
-        return error(93, "https:// requires std/tls (not enabled yet)")
+        ts := tls.connect(host, port, remMs, insecureSkipVerify)
+        if ts == error {
+            return error(ts.code, ts.msg.copy())
+        }
+        let t: tls.TlsStream = ts
+        return HttpConn{
+            isTls: true,
+            tcp: net.TcpStream{fd: -1},
+            tlsStream: t
+        }
     }
     if scheme != "http" {
         return error(22, "unsupported URL scheme")
     }
-    net.connect(host, port, remMs)
+    ns := net.connect(host, port, remMs)
+    if ns == error {
+        return error(ns.code, ns.msg.copy())
+    }
+    let n: net.TcpStream = ns
+    HttpConn{
+        isTls: false,
+        tcp: n,
+        tlsStream: tls.TlsStream{kind: -1, fd: -1, handle: null}
+    }
 }
 
 func writeAllFd(fd: isize, data: *u8, total: usize) !void {
@@ -383,7 +439,7 @@ func isTimeoutErrCode(code: i32) bool {
     code == 10060 || code == 11 || code == 110 || code == 60
 }
 
-func streamExactToFd(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize, contentLen: usize, fd: isize, deadlineMs: i64) !usize {
+func streamExactToFd(stream: *HttpConn, buf: *bytes.Bytes, bodyStart: usize, contentLen: usize, fd: isize, deadlineMs: i64) !usize {
     let written: usize = 0
     if buf.len() > bodyStart {
         let avail: usize = buf.len() - bodyStart
@@ -421,7 +477,7 @@ func streamExactToFd(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize
     written
 }
 
-func streamUntilEofToFd(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize, fd: isize, deadlineMs: i64) !usize {
+func streamUntilEofToFd(stream: *HttpConn, buf: *bytes.Bytes, bodyStart: usize, fd: isize, deadlineMs: i64) !usize {
     let written: usize = 0
     if buf.len() > bodyStart {
         let avail: usize = buf.len() - bodyStart
@@ -454,7 +510,7 @@ func streamUntilEofToFd(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: us
     written
 }
 
-func streamChunkedToFd(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize, fd: isize, deadlineMs: i64) !usize {
+func streamChunkedToFd(stream: *HttpConn, buf: *bytes.Bytes, bodyStart: usize, fd: isize, deadlineMs: i64) !usize {
     let written: usize = 0
     let cursor: usize = bodyStart
     while true {
@@ -599,7 +655,7 @@ func streamChunkedToFd(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usi
     written
 }
 
-func streamBodyByHeadersToFd(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize, hdrs: *map.StrMap, fd: isize, deadlineMs: i64) !usize {
+func streamBodyByHeadersToFd(stream: *HttpConn, buf: *bytes.Bytes, bodyStart: usize, hdrs: *map.StrMap, fd: isize, deadlineMs: i64) !usize {
     teOpt := hdrs.getStr("transfer-encoding")
     clOpt := hdrs.getStr("content-length")
     if teOpt != null && teOpt.toLower().contains("chunked") {
@@ -640,7 +696,7 @@ func findHeaderBoundary(raw: *u8, len: usize, bodyStartOut: *usize) isize {
     -1
 }
 
-func readUntilHeaders(stream: *net.TcpStream, buf: *bytes.Bytes) ParsedHead {
+func readUntilHeaders(stream: *HttpConn, buf: *bytes.Bytes) ParsedHead {
     let bodyStart: usize = 0
     while buf.len() <= MAX_HTTP_HEADER_BYTES {
         if buf.len() >= 2 {
@@ -695,7 +751,7 @@ func parseHeaderLines(lines: *List<string>, startIdx: usize, headers: *map.StrMa
     true
 }
 
-func readExactBody(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize, contentLen: usize) ?bytes.Bytes {
+func readExactBody(stream: *HttpConn, buf: *bytes.Bytes, bodyStart: usize, contentLen: usize) ?bytes.Bytes {
     if contentLen > MAX_HTTP_BODY_BYTES {
         return null
     }
@@ -740,7 +796,7 @@ func parseHexSize(s: string) ?usize {
     val
 }
 
-func readChunkedBody(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize) ?bytes.Bytes {
+func readChunkedBody(stream: *HttpConn, buf: *bytes.Bytes, bodyStart: usize) ?bytes.Bytes {
     let out: bytes.Bytes = bytes.withCap(256)
     let cursor: usize = bodyStart
     while true {
@@ -814,7 +870,7 @@ func readChunkedBody(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize
     out
 }
 
-func readUntilEofBody(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize) ?bytes.Bytes {
+func readUntilEofBody(stream: *HttpConn, buf: *bytes.Bytes, bodyStart: usize) ?bytes.Bytes {
     while buf.len() - bodyStart <= MAX_HTTP_BODY_BYTES {
         chunk := stream.readInto(buf, 8192)
         if chunk == error {
@@ -833,7 +889,7 @@ func readUntilEofBody(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usiz
     null
 }
 
-func readBodyByHeaders(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize, hdrs: *map.StrMap, allowEof: bool, errOut: *string) ?bytes.Bytes {
+func readBodyByHeaders(stream: *HttpConn, buf: *bytes.Bytes, bodyStart: usize, hdrs: *map.StrMap, allowEof: bool, errOut: *string) ?bytes.Bytes {
     teOpt := hdrs.getStr("transfer-encoding")
     clOpt := hdrs.getStr("content-length")
     if teOpt != null && teOpt.toLower().contains("chunked") {
@@ -922,7 +978,7 @@ pub {
         response(status, body, "application/json; charset=utf-8")
     }
 
-    func requestBytes(method: string, url: string, body: *bytes.Bytes, contentType: string = "", headers: ?*map.StrMap = null, timeoutMs: i64 = 5000, maxRedirects: i32 = 10) !Response {
+    func requestBytes(method: string, url: string, body: *bytes.Bytes, contentType: string = "", headers: ?*map.StrMap = null, timeoutMs: i64 = 5000, maxRedirects: i32 = 10, insecureSkipVerify: bool = false) !Response {
         let curMethod: string = method.trim().toUpper()
         if curMethod.len() == 0 || hasControlOrNewline(curMethod) {
             return error(22, "invalid HTTP method")
@@ -946,14 +1002,14 @@ pub {
             }
 
             remConn := remainingTimeoutMs(deadlineMs)
-            sRes := connectHttpTransport(u.scheme, u.host, u.port, remConn)
+            sRes := connectHttpTransport(u.scheme, u.host, u.port, remConn, insecureSkipVerify)
             if sRes == error {
-                if sRes.code == 93 {
+                if u.scheme == "https" {
                     return error(sRes.code, sRes.msg.copy())
                 }
                 return error(sRes.code, format("failed to connect to {}", u.host))
             }
-            let stream: net.TcpStream = sRes
+            let stream: HttpConn = sRes
             remIo := remainingTimeoutMs(deadlineMs)
             if true {
                 trySetStreamTimeout(&stream, remIo)
@@ -1155,24 +1211,24 @@ pub {
         error(5, "HTTP request loop terminated unexpectedly")
     }
 
-    func request(method: string, url: string, body: string = "", contentType: string = "", headers: ?*map.StrMap = null, timeoutMs: i64 = 5000, maxRedirects: i32 = 10) !Response {
+    func request(method: string, url: string, body: string = "", contentType: string = "", headers: ?*map.StrMap = null, timeoutMs: i64 = 5000, maxRedirects: i32 = 10, insecureSkipVerify: bool = false) !Response {
         let rawBody: bytes.Bytes = bytes.fromString(body)
-        requestBytes(method, url, &rawBody, contentType, headers, timeoutMs, maxRedirects)
+        requestBytes(method, url, &rawBody, contentType, headers, timeoutMs, maxRedirects, insecureSkipVerify)
     }
 
-    func get(url: string, timeoutMs: i64 = 5000, maxRedirects: i32 = 10) !Response {
-        request("GET", url, "", "", null, timeoutMs, maxRedirects)
+    func get(url: string, timeoutMs: i64 = 5000, maxRedirects: i32 = 10, insecureSkipVerify: bool = false) !Response {
+        request("GET", url, "", "", null, timeoutMs, maxRedirects, insecureSkipVerify)
     }
 
-    func postBytes(url: string, body: *bytes.Bytes, contentType: string = "application/octet-stream", timeoutMs: i64 = 5000, maxRedirects: i32 = 10) !Response {
-        requestBytes("POST", url, body, contentType, null, timeoutMs, maxRedirects)
+    func postBytes(url: string, body: *bytes.Bytes, contentType: string = "application/octet-stream", timeoutMs: i64 = 5000, maxRedirects: i32 = 10, insecureSkipVerify: bool = false) !Response {
+        requestBytes("POST", url, body, contentType, null, timeoutMs, maxRedirects, insecureSkipVerify)
     }
 
-    func post(url: string, body: string, contentType: string = "application/json", timeoutMs: i64 = 5000, maxRedirects: i32 = 10) !Response {
-        request("POST", url, body, contentType, null, timeoutMs, maxRedirects)
+    func post(url: string, body: string, contentType: string = "application/json", timeoutMs: i64 = 5000, maxRedirects: i32 = 10, insecureSkipVerify: bool = false) !Response {
+        request("POST", url, body, contentType, null, timeoutMs, maxRedirects, insecureSkipVerify)
     }
 
-    func download(url: string, destPath: string, headers: ?*map.StrMap = null, timeoutMs: i64 = 30000, maxRedirects: i32 = 10) !usize {
+    func download(url: string, destPath: string, headers: ?*map.StrMap = null, timeoutMs: i64 = 30000, maxRedirects: i32 = 10, insecureSkipVerify: bool = false) !usize {
         if destPath.len() == 0 {
             return error(22, "empty download destination path")
         }
@@ -1195,14 +1251,14 @@ pub {
             }
 
             remConn := remainingTimeoutMs(deadlineMs)
-            sRes := connectHttpTransport(u.scheme, u.host, u.port, remConn)
+            sRes := connectHttpTransport(u.scheme, u.host, u.port, remConn, insecureSkipVerify)
             if sRes == error {
-                if sRes.code == 93 {
+                if u.scheme == "https" {
                     return error(sRes.code, sRes.msg.copy())
                 }
                 return error(sRes.code, format("failed to connect to {}", u.host))
             }
-            let stream: net.TcpStream = sRes
+            let stream: HttpConn = sRes
             remIo := remainingTimeoutMs(deadlineMs)
             if true {
                 trySetStreamTimeout(&stream, remIo)
@@ -1481,7 +1537,7 @@ func formatHttpResponse(resp: *Response) bytes.Bytes {
     out
 }
 
-func readServerRequest(stream: *net.TcpStream) ?Request {
+func readServerRequest(stream: *HttpConn) ?Request {
     let recvBuf: bytes.Bytes = bytes.withCap(4096)
     let head: ParsedHead = ParsedHead{ok: false, errMsg: "", headerEnd: 0, bodyStart: 0, rawHead: ""}
     {
@@ -1598,7 +1654,12 @@ pub impl Server {
         if cRes == error {
             return false
         }
-        let client: net.TcpStream = cRes
+        let rawCli: net.TcpStream = cRes
+        let client: HttpConn = HttpConn{
+            isTls: false,
+            tcp: rawCli,
+            tlsStream: tls.TlsStream{kind: -1, fd: -1, handle: null}
+        }
         if true {
             trySetStreamTimeout(&client, inn.readTimeoutMs)
         }

@@ -71,7 +71,8 @@ pub {
         pub autoPropStmts: *arena_map.ArenaPtrMap,
         pub errCheckIfs: *arena_map.ArenaPtrMap,
         pub errNarrowSym: ?*null_own.Symbol,
-        pub usesMath: bool
+        pub usesMath: bool,
+        pub usesTls: bool
     }
 
     func mangleName(arena: *mem.Arena, pkg: string, name: string) string {
@@ -233,6 +234,11 @@ func isUnsafeIntrinsic(name: string) bool {
     name == "__net_socket" || name == "__net_connect" || name == "__net_connect_timeout" || name == "__net_bind_listen" || name == "__net_accept" ||
     name == "__net_read" || name == "__net_write" || name == "__net_close" || name == "__net_set_timeout" ||
     name == "__net_resolve_ipv4" || name == "__net_local_port" ||
+    name == "__win_sch_acquire" || name == "__win_sch_init_ctx" || name == "__win_sch_query_sizes" ||
+    name == "__win_sch_encrypt" || name == "__win_sch_decrypt" || name == "__win_sch_shutdown_token" ||
+    name == "__win_sch_free_buf" || name == "__win_sch_close" ||
+    name == "__tls_ossl_connect" || name == "__tls_ossl_read" || name == "__tls_ossl_write" || name == "__tls_ossl_close" ||
+    name == "__tls_nw_connect" || name == "__tls_nw_read" || name == "__tls_nw_write" || name == "__tls_nw_set_timeout" || name == "__tls_nw_close" ||
     name == "__log_write" ||
     name == "__atomic_load_i64" || name == "__atomic_store_i64" || name == "__atomic_add_i64" ||
     name == "__atomic_sub_i64" || name == "__atomic_swap_i64" || name == "__atomic_cas_i64" ||
@@ -3992,6 +3998,24 @@ impl Analyzer {
            name == "__sys_getpid" || name == "__stdin_poll" || name == "__net_connect" || name == "__net_connect_timeout" || name == "__net_bind_listen" ||
            name == "__net_close" || name == "__net_set_timeout" || name == "__net_resolve_ipv4" || name == "__log_get_level" {
             ret = a.i32Type()
+        }
+        else if name == "__win_sch_acquire" || name == "__win_sch_init_ctx" || name == "__win_sch_query_sizes" ||
+                name == "__win_sch_encrypt" || name == "__win_sch_decrypt" || name == "__win_sch_shutdown_token" ||
+                name == "__tls_ossl_close" || name == "__tls_nw_set_timeout" || name == "__tls_nw_close" {
+            a.usesTls = true
+            ret = a.i32Type()
+        }
+        else if name == "__win_sch_free_buf" || name == "__win_sch_close" {
+            a.usesTls = true
+            ret = a.voidType()
+        }
+        else if name == "__tls_ossl_connect" || name == "__tls_nw_connect" {
+            a.usesTls = true
+            ret = a.ptrU8Type()
+        }
+        else if name == "__tls_ossl_read" || name == "__tls_ossl_write" || name == "__tls_nw_read" || name == "__tls_nw_write" {
+            a.usesTls = true
+            ret = a.isizeType()
         }
         else if name == "__log_set_level" || name == "__log_write" {
             ret = a.voidType()

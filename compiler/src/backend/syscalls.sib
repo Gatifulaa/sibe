@@ -6,6 +6,7 @@ import {
     backend/target
     backend/syscalls_exec
     backend/syscalls_net
+    backend/syscalls_tls
     backend/syscalls_thread
     backend/syscalls_str
 }
@@ -48,6 +49,7 @@ pub {
         pub needTest: bool,
         pub needStdinPoll: bool,
         pub needNet: bool,
+        pub needTls: bool,
         pub needThread: bool,
         pub needStrMethods: bool
     }
@@ -162,6 +164,11 @@ pub impl SyscallGen {
         }
         if g.needThread {
             g.needAlloc = true
+        }
+        if g.needTls {
+            g.needNet = true
+            g.needAlloc = true
+            g.needMemcpy = true
         }
         if g.needStrMethods {
             g.needAlloc = true
@@ -325,6 +332,24 @@ pub impl SyscallGen {
                     pi = pi + 1
                 }
             }
+            if g.needTls {
+                tlsRaw := arena_list.newArenaStrList(g.arena, 16)
+                syscalls_tls.pushTlsExternalDecls(tlsRaw, g.target)
+                let ti: usize = 0
+                while ti < tlsRaw.len() {
+                    pat := tlsRaw.get(ti)
+                    sb := arena_list.newArenaBuf(g.arena, 128)
+                    syscalls_exec.appendSubstEx(sb, pat, p, p32, p64, pp, "", "", "")
+                    line := sb.toString()
+                    if !seen.has(line) {
+                        unsafe {
+                            seen.set(line, __str_to_ptr(line))
+                            decls.push(__str_to_ptr(line))
+                        }
+                    }
+                    ti = ti + 1
+                }
+            }
             return decls
         }
         isWinX86 := g.target.arch == "x86"
@@ -396,6 +421,9 @@ pub impl SyscallGen {
         if g.needNet {
             syscalls_net.pushNetExternalDecls(raw, g.target)
         }
+        if g.needTls {
+            syscalls_tls.pushTlsExternalDecls(raw, g.target)
+        }
         raw.push("declare {WCC}i32 @BCryptGenRandom({P}, {P}, i32, i32)")
         if g.needThread {
             syscalls_thread.pushThreadExternalDecls(raw, g.target)
@@ -464,6 +492,10 @@ pub impl SyscallGen {
         }
         if g.needNet {
             syscalls_net.appendNetGlobals(b, g.target)
+        }
+        if g.needTls {
+            tlsWcc := if g.target.os == "windows" && g.target.arch == "x86" : "x86_stdcallcc " ? ""
+            syscalls_tls.appendTlsGlobals(g.arena, b, g.target, p, tlsWcc)
         }
         b.appendLine("@__sibe_log_level = internal global i32 1, align 4")
         b.appendLine("@__sibe_log_lock = internal global i64 0, align 8")
@@ -572,6 +604,10 @@ pub impl SyscallGen {
         }
         if g.needNet {
             syscalls_net.appendNetProtos(t, p)
+        }
+        if g.needTls {
+            tlsU := if g.target.arch == "x86" : "i32" ? "i64"
+            syscalls_tls.appendTlsProtos(g.arena, t, p, g.ptrTo("i32"), tlsU)
         }
         t.appendLine("declare void @__sibe_log_set_level(i32)")
         t.appendLine("declare i32 @__sibe_log_get_level()")
@@ -3352,6 +3388,11 @@ pub impl SyscallGen {
         if g.needClock { b.appendStr(g.emitClockMs()) }
         if g.needStdinPoll { b.appendStr(g.emitStdinPoll()) }
         if g.needNet { b.appendStr(syscalls_net.emitNetOps(g.arena, g.target, g.opaquePtrs, p, p32, p64)) }
+        if g.needTls {
+            tlsU := if g.target.arch == "x86" : "i32" ? "i64"
+            tlsWcc := if g.target.os == "windows" && g.target.arch == "x86" : "x86_stdcallcc " ? ""
+            b.appendStr(syscalls_tls.emitTlsOps(g.arena, g.target, g.opaquePtrs, p, p32, p64, pp, tlsU, tlsWcc))
+        }
         if g.needThread { b.appendStr(syscalls_thread.emitThreadOps(g.arena, g.target, g.opaquePtrs, p, p32, p64, pp)) }
         if g.needStrMethods { b.appendStr(syscalls_str.emitStrMethodFunctions(g.arena, p, p32, p64, pp)) }
         if g.needWrite && g.needStrLen && g.needMemcpy && g.needAlloc {
