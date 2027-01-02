@@ -94,8 +94,10 @@ func test_drop_json_nested_overwrite_and_clone() {
     let iter: i64 = 0
     while iter < 200 {
         res := json.parse("{\"a\":[1,2,{\"b\":\"hi\"}],\"c\":{\"d\":true}}")
-        assert(res.ok, "json parse ok")
-        let root: json.JsonValue = res.value.clone()
+        if res == error {
+            panic("json parse ok")
+        }
+        let root: json.JsonValue = res.clone()
         _ := root.objSet("extra", json.intVal(42))
         _ := root.objSet("extra", json.strVal("replaced"))
         let arr: json.JsonValue = json.arrayVal()
@@ -113,10 +115,11 @@ func test_drop_json_nested_overwrite_and_clone() {
 func test_drop_http_server_releases_route_closure_once() {
     drops := atomic.atomicI64(0)
     if true {
-        let srv: http.Server = http.listen("127.0.0.1:0")
-        if !srv.isOk() {
+        srvRes := http.listen("127.0.0.1:0")
+        if srvRes == error {
             panic("http.listen failed")
         }
+        let srv: http.Server = srvRes
         port := srv.port()
         dc := RouteDropCounter { count: drops, tag: 7 }
         srv.handle("GET", "/ping", func(req: http.Request) http.Response {
@@ -131,9 +134,11 @@ func test_drop_http_server_releases_route_closure_once() {
 
         url := format("http://127.0.0.1:{}/ping", port)
         resp := http.get(url)
-        assert(resp.ok, "http loopback ok")
-        assertEq(resp.value.status, 200)
-        assertEq(resp.value.body.toString(), "ok-7")
+        if resp == error {
+            panic("http loopback failed")
+        }
+        assertEq(resp.status, 200)
+        assertEq(resp.body.toString(), "ok-7")
         assertEq(worker.join(), i64(1))
     }
     assertEq(drops.load(), i64(1))

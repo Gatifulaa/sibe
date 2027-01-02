@@ -14,6 +14,7 @@ func makeSparseFile(path: string, sizeStr: string) bool {
         args.push(path.copy())
         args.push(sizeStr.copy())
         res := os.exec("fsutil", args)
+        if res == error { return false }
         return res.exitCode == 0 && io.fileExists(path)
     }
     args := list.newStrList()
@@ -21,6 +22,7 @@ func makeSparseFile(path: string, sizeStr: string) bool {
     args.push(sizeStr.copy())
     args.push(path.copy())
     res := os.exec("truncate", args)
+    if res == error { return false }
     res.exitCode == 0 && io.fileExists(path)
 }
 
@@ -28,24 +30,26 @@ func makeSparseFile(path: string, sizeStr: string) bool {
 func test_io_empty_file_and_linux_proc() {
     td := os.tempDir()
     p := os.joinPath(td, "sibe_io_empty_test.tmp")
-    assert(io.writeFile(p, ""), "failed to write empty file")
+    wr := io.writeFile(p, "")
+    if wr == error { panic("failed to write empty file: {}", wr.msg) }
 
     rb := io.readBytes(p)
-    assert(rb.ok, "readBytes empty file must succeed")
-    assertEq(rb.data.len(), usize(0))
+    if rb == error { panic("readBytes empty file must succeed: {}", rb.msg) }
+    assertEq(rb.len(), usize(0))
 
     rf := io.readFile(p)
-    assert(rf.ok, "readFile empty file must succeed")
-    assertEq(rf.text, "")
-    _ := os.removeFile(p)
+    if rf == error { panic("readFile empty file must succeed: {}", rf.msg) }
+    assertEq(rf, "")
+    rm := os.removeFile(p)
+    if rm == error { }
 
     // Linux /proc files report st_size/lseek == 0 while containing data.
     if __target_os() == "linux" {
         procPath := "/proc/self/stat"
         assert(io.fileExists(procPath), "/proc/self/stat must exist on linux")
         prb := io.readBytes(procPath)
-        assert(prb.ok, "readBytes /proc/self/stat must succeed")
-        assert(prb.data.len() > usize(0), "/proc/self/stat must have non-zero bytes")
+        if prb == error { panic("readBytes /proc/self/stat must succeed: {}", prb.msg) }
+        assert(prb.len() > usize(0), "/proc/self/stat must have non-zero bytes")
     }
 }
 
@@ -59,22 +63,44 @@ func test_io_sparse_over_limit_32bit_returns_error() {
     p1 := os.joinPath(td, "sibe_io_sparse_1200m.bin")
     created1 := makeSparseFile(p1, "1258291200")
     assert(created1, "failed to create 1200 MiB sparse file")
+    let rb1Err: bool = false
     rb1 := io.readBytes(p1)
-    assert(!rb1.ok, "readBytes on 1200 MiB sparse file must return error on 32-bit")
+    if rb1 == error {
+        rb1Err = true
+        rb1 = bytes.newBytes()
+    }
+    assert(rb1Err, "readBytes on 1200 MiB sparse file must return error on 32-bit")
+    let rf1Err: bool = false
     rf1 := io.readFile(p1)
-    assert(!rf1.ok, "readFile on 1200 MiB sparse file must return error on 32-bit")
-    _ := os.removeFile(p1)
+    if rf1 == error {
+        rf1Err = true
+        rf1 = ""
+    }
+    assert(rf1Err, "readFile on 1200 MiB sparse file must return error on 32-bit")
+    rm1 := os.removeFile(p1)
+    if rm1 == error { }
 
     // 2. Over 2 GiB (2.5 GiB = 2684354560 bytes) — tests _llseek/O_LARGEFILE on linux-x86
     // and GetFileSizeEx on windows-x86.
     p2 := os.joinPath(td, "sibe_io_sparse_2500m.bin")
     created2 := makeSparseFile(p2, "2684354560")
     assert(created2, "failed to create 2.5 GiB sparse file")
+    let rb2Err: bool = false
     rb2 := io.readBytes(p2)
-    assert(!rb2.ok, "readBytes on 2.5 GiB sparse file must return error on 32-bit")
+    if rb2 == error {
+        rb2Err = true
+        rb2 = bytes.newBytes()
+    }
+    assert(rb2Err, "readBytes on 2.5 GiB sparse file must return error on 32-bit")
+    let rf2Err: bool = false
     rf2 := io.readFile(p2)
-    assert(!rf2.ok, "readFile on 2.5 GiB sparse file must return error on 32-bit")
-    _ := os.removeFile(p2)
+    if rf2 == error {
+        rf2Err = true
+        rf2 = ""
+    }
+    assert(rf2Err, "readFile on 2.5 GiB sparse file must return error on 32-bit")
+    rm2 := os.removeFile(p2)
+    if rm2 == error { }
 }
 
 @test
@@ -88,7 +114,8 @@ func test_io_file_grow_and_shrink_during_read() {
         i = i + 1
     }
     data := chunk.toString()
-    assert(io.writeFile(p, data), "failed to write initial resize file")
+    wr := io.writeFile(p, data)
+    if wr == error { panic("failed to write initial resize file: {}", wr.msg) }
 
     // Grow concurrently while reading
     let growPath: string = p.copy()
@@ -96,24 +123,37 @@ func test_io_file_grow_and_shrink_during_read() {
     hGrow := thread.spawn(func() i64 {
         let k: i32 = 0
         while k < 4 {
-            _ := io.appendFile(growPath, growData)
+            ap := io.appendFile(growPath, growData)
+            if ap == error {
+                // Concurrent open on Windows may transiently fail with sharing violation.
+            }
             k = k + 1
         }
         0
     })
     rbGrow := io.readBytes(p)
+    if rbGrow == error {
+        assertEq(hGrow.join(), i64(0))
+        panic("readBytes during concurrent grow must succeed: {}", rbGrow.msg)
+    }
     assertEq(hGrow.join(), i64(0))
-    assert(rbGrow.ok, "readBytes during concurrent grow must succeed")
-    assert(rbGrow.data.len() >= usize(65536), "readBytes during grow must read at least initial size")
+    assert(rbGrow.len() >= usize(65536), "readBytes during grow must read at least initial size")
 
     // Shrink concurrently while reading
     let shrinkPath: string = p.copy()
     hShrink := thread.spawn(func() i64 {
-        _ := io.writeFile(shrinkPath, "short")
+        sw := io.writeFile(shrinkPath, "short")
+        if sw == error {
+            // Concurrent open on Windows may transiently fail with sharing violation.
+        }
         0
     })
     rbShrink := io.readBytes(p)
+    if rbShrink == error {
+        assertEq(hShrink.join(), i64(0))
+        panic("readBytes during concurrent shrink must succeed: {}", rbShrink.msg)
+    }
     assertEq(hShrink.join(), i64(0))
-    assert(rbShrink.ok, "readBytes during concurrent shrink must succeed")
-    _ := os.removeFile(p)
+    rm := os.removeFile(p)
+    if rm == error { }
 }

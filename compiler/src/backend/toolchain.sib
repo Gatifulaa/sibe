@@ -119,12 +119,25 @@ func sortStrListDesc(items: *arena_list.ArenaList) {
     }
 }
 
+func bestEffortMkdirAll(p: string) {
+    r := os.makeDirAll(p)
+    if r == error { return }
+}
+
+func bestEffortRemoveFile(p: string) {
+    r := os.removeFile(p)
+    if r == error { return }
+}
+
 func joinDirEntries(a: *mem.Arena, dir: string, desc: bool) *arena_list.ArenaList {
     out := arena_list.newArenaList(a, 8)
     if !os.isDir(dir) {
         return out
     }
     raw := os.readDir(dir)
+    if raw == error {
+        return out
+    }
     n := raw.len()
     let i: usize = 0
     while i < n {
@@ -236,6 +249,9 @@ func parseLlvmMajor(a: *mem.Arena, toolPath: string) i32 {
     let args: list.StrList = list.newStrList()
     args.push("--version")
     res := os.exec(toolPath, args)
+    if res == error {
+        return 16
+    }
     out := res.stdout
     idx := bytes.strIndexOfFrom(out, "LLVM version ", 0)
     if idx < 0 {
@@ -333,6 +349,9 @@ func emitObjectExternal(a: *mem.Arena, tc: *Toolchain, irText: string, objPath: 
     if bytes.strLen(tc.optPath) > 0 && tc.llvmMajorVersion >= 16 {
         optArgs := buildOptPassArgs(a, tc, tgt, opts)
         res := os.execInput(tc.optPath, optArgs, irText)
+        if res == error {
+            return arena_list.arenaConcat(a, "LLVM IR optimization (opt) failed: ", res.msg)
+        }
         if res.exitCode != 0 {
             return arena_list.arenaConcat(a, "LLVM IR optimization (opt) failed: ", res.stderr)
         }
@@ -365,6 +384,9 @@ func emitObjectExternal(a: *mem.Arena, tc: *Toolchain, irText: string, objPath: 
     llcArgs.push("-")
 
     llcRes := os.execInput(tc.llcPath, llcArgs, loweredIR)
+    if llcRes == error {
+        return arena_list.arenaConcat(a, "LLVM object generation (llc) failed: ", llcRes.msg)
+    }
     if llcRes.exitCode != 0 {
         return arena_list.arenaConcat(a, "LLVM object generation (llc) failed: ", llcRes.stderr)
     }
@@ -638,6 +660,9 @@ func runExternalLinker(a: *mem.Arena, cmd: string, args: *arena_list.ArenaList, 
         i = i + 1
     }
     res := os.exec(cmd, cliArgs)
+    if res == error {
+        return arena_list.arenaConcat(a, arena_list.arenaConcat(a, label, " failed: "), res.msg)
+    }
     if res.exitCode != 0 {
         errTxt := if bytes.strLen(res.stderr) > 0 : res.stderr ? res.stdout
         return arena_list.arenaConcat(a, arena_list.arenaConcat(a, label, " failed: "), errTxt)
@@ -997,7 +1022,7 @@ pub {
         tmpBase := os.tempDir()
         sibeDir := os.joinPath(tmpBase, "sibe")
         cacheDir := os.joinPath(sibeDir, "objs")
-        _ := os.makeDirAll(cacheDir)
+        bestEffortMkdirAll(cacheDir)
         name := arena_list.arenaConcat(a, arena_list.arenaConcat(a, "sibe_llvm_zshim_", tgt.os), arena_list.arenaConcat(a, "_", arena_list.arenaConcat(a, tgt.arch, ".obj")))
         shimObj := os.joinPath(cacheDir, name)
         if io.fileExists(shimObj) && !os.isDir(shimObj) {
@@ -1032,7 +1057,7 @@ pub {
         irStr := irBuf.toString()
         err := optimizeAndEmitObject(a, tc, irStr, shimObj, tgt, shimOpts)
         if bytes.strLen(err) > 0 {
-            _ := os.removeFile(shimObj)
+            bestEffortRemoveFile(shimObj)
             return ""
         }
         shimObj.copy()
@@ -1105,6 +1130,9 @@ pub {
                 cargs.push("x86")
                 cargs.push("aarch64")
                 cres := os.exec(llvmCfg, cargs)
+                if cres == error {
+                    cres = os.ExecResult{exitCode: -1, stdout: "", stderr: ""}
+                }
                 if cres.exitCode == 0 {
                     names := arena_list.newArenaList(a, 68)
                     appendWordsSplit(a, cres.stdout, ".lib", names)
@@ -1204,6 +1232,9 @@ pub {
                 cargs.push("aarch64")
                 cargs.push("--system-libs")
                 cres := os.exec(arena_list.arenaDupStr(a, lcFound), cargs)
+                if cres == error {
+                    cres = os.ExecResult{exitCode: -1, stdout: "", stderr: ""}
+                }
                 if cres.exitCode == 0 {
                     appendRawLinkerFlagsSplit(a, cres.stdout, out)
                     if out.len() > 0 {

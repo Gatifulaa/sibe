@@ -106,7 +106,11 @@ func test_nul_os_exec_stdout_and_stderr() {
         args.push("-c")
         args.push("printf 'a\\0b'; printf 'c\\0d' >&2")
     }
-    let er: os.ExecResult = os.exec(cmd, args)
+    erRes := os.exec(cmd, args)
+    if erRes == error {
+        panic("os.exec failed: {}", erRes.msg)
+    }
+    let er: os.ExecResult = erRes
     assert(er.exitCode == 0, "os.exec failed")
     assert(er.stdout.len() == 3 && er.stdout.byteAt(0) == 'a' && er.stdout.byteAt(1) == 0 && er.stdout.byteAt(2) == 'b', "os.exec stdout lost NUL")
     assert(er.stderr.len() == 3 && er.stderr.byteAt(0) == 'c' && er.stderr.byteAt(1) == 0 && er.stderr.byteAt(2) == 'd', "os.exec stderr lost NUL")

@@ -174,8 +174,10 @@ func test_string_borrow_valid_cases() {
 
     // 6. Real std/json getStr borrow propagation
     jp := json.parse("{\"k\":\"v\"}")
-    assert(jp.ok, "json parse ok")
-    vOpt := jp.value.getStr("k")
+    if jp == error {
+        panic("json parse failed")
+    }
+    vOpt := jp.getStr("k")
     assert(vOpt != null && vOpt == "v", "json getStr ok")
 
     unsafe a.destroy()
@@ -274,13 +276,15 @@ func checkViaDriver(a: *mem.Arena, tag: string, src: string) *driver.GraphResult
     td := os.tempDir()
     srcName := bytes.strConcat("sibe_borrow_drv_", bytes.strConcat(tag, ".sib"))
     srcPath := os.joinPath(td, srcName)
-    assert(io.writeFile(srcPath, src), "failed to write temp source file")
+    wr := io.writeFile(srcPath, src)
+    if wr == error { panic("failed to write temp source file") }
 
     cfg := driver.newBuildConfig(a)
     cfg.inputFile = srcPath.copy()
     cfg.quiet = true
     res := driver.loadPackageGraph(a, cfg)
-    _ := os.removeFile(srcPath)
+    rm := os.removeFile(srcPath)
+    if rm == error { }
     res
 }
 
@@ -346,7 +350,7 @@ func test_borrowed_param_return_edge_cases() {
     rList2 := checkViaDriver(a, "xpkg_list_helper", "import std/list\nfunc first(xs: *list.StrList) string { return xs.get(0) }\nfunc bad() string {\n    let xs: list.StrList = list.newStrList()\n    xs.push(format(\"hi\"))\n    return first(&xs)\n}\nfunc main() { _ := bad() }\n")
     assert(!rList2.ok && bytes.strContains(rList2.err, "semantic analysis failed"), "expected std/list helper return of local to fail")
 
-    rJson := checkViaDriver(a, "xpkg_json_local", "import std/json\nfunc bad() ?string {\n    jp := json.parse(\"{\\\"k\\\":\\\"v\\\"}\")\n    if !jp.ok { return null }\n    return jp.value.getStr(\"k\")\n}\nfunc main() { _ := bad() }\n")
+    rJson := checkViaDriver(a, "xpkg_json_local", "import std/json\nfunc bad() ?string {\n    jp := json.parse(\"{\\\"k\\\":\\\"v\\\"}\")\n    if jp == error { return null }\n    return jp.getStr(\"k\")\n}\nfunc main() { _ := bad() }\n")
     assert(!rJson.ok && bytes.strContains(rJson.err, "semantic analysis failed"), "expected std/json local getStr return to fail")
 
     // 5. Generics (List<string>, Map<string>)

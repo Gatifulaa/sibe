@@ -142,7 +142,8 @@ func runCombinedSafetyProbe(a: *mem.Arena, tag: string, optLevel: i32) {
     exeName := bytes.strConcat("sibe_safety_", bytes.strConcat(tag, os.exeExt()))
     srcPath := os.joinPath(td, srcName)
     exePath := os.joinPath(td, exeName)
-    assert(io.writeFile(srcPath, src), "failed to write combined safety probe")
+    wr := io.writeFile(srcPath, src)
+    if wr == error { panic("failed to write combined safety probe") }
 
     cfg := driver.newBuildConfig(a)
     cfg.inputFile = srcPath.copy()
@@ -221,8 +222,10 @@ func runCombinedSafetyProbe(a: *mem.Arena, tag: string, optLevel: i32) {
     assertEq(r.exitCode, i32(1))
     assert(bytes.strContains(r.stderr, "invalid enum tag in match"), "bad_tag")
 
-    _ := os.removeFile(exePath)
-    _ := os.removeFile(srcPath)
+    rmExe := os.removeFile(exePath)
+    if rmExe == error { }
+    rmSrc := os.removeFile(srcPath)
+    if rmSrc == error { }
 }
 
 func runCase(exePath: string, mode: string, v1: string, v2: string) os.ExecResult {
@@ -230,7 +233,11 @@ func runCase(exePath: string, mode: string, v1: string, v2: string) os.ExecResul
     args.push(mode.copy())
     args.push(v1.copy())
     args.push(v2.copy())
-    os.exec(exePath, args)
+    res := os.exec(exePath, args)
+    if res == error {
+        panic("os.exec failed for safety probe: {}", res.msg)
+    }
+    res
 }
 
 @test

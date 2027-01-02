@@ -35,28 +35,29 @@ func main() {
     tmpDir := os.makeTempDir("sibe-demo-")
     filePath := os.joinPath(tmpDir, "sample.txt")
 
-    if !io.writeBytes(filePath, &doc) : panic("failed to write sample file")
-    rawRes := io.readBytes(filePath)
-    if !rawRes.ok : panic("failed to read sample bytes: err={}", rawRes.errCode)
-    println("Read {} raw bytes via io.readBytes", rawRes.data.len())
+    wb := io.writeBytes(filePath, &doc)
+    if wb == error : panic("failed to write sample file: {}", wb.msg)
+    rawData := io.readBytes(filePath)
+    if rawData == error : panic("failed to read sample bytes: err={}", rawData.code)
+    println("Read {} raw bytes via io.readBytes", rawData.len())
 
-    res := io.readFile(filePath)
-    if !res.ok : panic("failed to read sample file: err={}", res.errCode)
-    println("Read {} text bytes: {}", bytes.strLen(res.text), res.text)
+    txt := io.readFile(filePath)
+    if txt == error : panic("failed to read sample file: err={}", txt.code)
+    println("Read {} text bytes: {}", bytes.strLen(txt), txt)
 
     // 3. Tokenize words with std/bytes -> std/list + std/map
     let words: list.StrList = list.newStrList()
     let counts: map.StrMap = map.newStrMap()
 
-    textLen := bytes.strLen(res.text)
+    textLen := bytes.strLen(txt)
     let start: usize = usize(0)
     let idx: usize = usize(0)
     while idx <= textLen {
         atEnd := idx == textLen
-        isSpace := if !atEnd : bytes.isWhitespace(bytes.strByteAt(res.text, idx)) ? false
+        isSpace := if !atEnd : bytes.isWhitespace(bytes.strByteAt(txt, idx)) ? false
         if atEnd || isSpace {
             if idx > start {
-                w := bytes.strSlice(res.text, start, idx)
+                w := bytes.strSlice(txt, start, idx)
                 countWord(&counts, w)
                 words.push(w)
             }
@@ -71,7 +72,9 @@ func main() {
         println("Occurrences of 'sibe': {}", sibeCount)
     }
 
-    if !os.removeFile(filePath) : println("warning: failed to remove temp file")
-    if !os.removeDir(tmpDir) : println("warning: failed to remove temp dir")
+    rmf := os.removeFile(filePath)
+    if rmf == error : println("warning: failed to remove temp file")
+    rmd := os.removeDir(tmpDir)
+    if rmd == error : println("warning: failed to remove temp dir")
     println("Done.")
 }

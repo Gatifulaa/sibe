@@ -70,7 +70,7 @@ func percentDecode(s: string) string {
     out.toString()
 }
 
-func walkDirInto(dir: string, out: *list.StrList, depth: usize) {
+func walkDirInto(dir: string, out: *list.StrList, depth: usize) !void {
     if depth > MAX_WALK_DEPTH {
         return
     }
@@ -98,24 +98,28 @@ pub {
         __sys_getenv(name)
     }
 
-    func setenv(name: string, val: string) bool {
+    func setenv(name: string, val: string) !void {
         if bytes.strLen(name) == 0 || bytes.strContains(name, "=") {
-            return false
+            return error(22, "invalid environment variable name")
         }
         unsafe rc := __sys_setenv(name, val)
-        rc == 0
+        if rc != 0 {
+            return error(if rc < 0 : i32(0 - rc) ? rc, "failed to set environment variable")
+        }
     }
 
     func workDir() ?string {
         __sys_getcwd()
     }
 
-    func setDir(path: string) bool {
+    func setDir(path: string) !void {
         if bytes.strLen(path) == 0 {
-            return false
+            return error(22, "empty directory path")
         }
         unsafe rc := __sys_chdir(path)
-        rc == 0
+        if rc != 0 {
+            return error(if rc < 0 : i32(0 - rc) ? rc, "failed to change directory")
+        }
     }
 
     func exit(code: i32) {
@@ -467,98 +471,123 @@ pub {
         v
     }
 
-    func makeDir(path: string) bool {
+    func makeDir(path: string) !void {
         unsafe rc := __sys_mkdir(path, 0o755)
-        rc == 0
+        if rc != 0 {
+            return error(if rc < 0 : i32(0 - rc) ? rc, "failed to create directory")
+        }
     }
 
-    func removeFile(path: string) bool {
+    func removeFile(path: string) !void {
         unsafe rc := __sys_unlink(path)
-        rc == 0
+        if rc != 0 {
+            return error(if rc < 0 : i32(0 - rc) ? rc, "failed to remove file")
+        }
     }
 
-    func removeDir(path: string) bool {
+    func removeDir(path: string) !void {
         unsafe rc := __sys_rmdir(path)
-        rc == 0
+        if rc != 0 {
+            return error(if rc < 0 : i32(0 - rc) ? rc, "failed to remove directory")
+        }
     }
 
-    func rename(oldPath: string, newPath: string) bool {
+    func rename(oldPath: string, newPath: string) !void {
         if bytes.strLen(oldPath) == 0 || bytes.strLen(newPath) == 0 {
-            return false
+            return error(22, "empty rename path")
         }
         unsafe rc := __sys_rename(oldPath, newPath)
-        rc == 0
+        if rc != 0 {
+            return error(if rc < 0 : i32(0 - rc) ? rc, "failed to rename path")
+        }
     }
 
-    func copyFile(src: string, dst: string) bool {
+    func copyFile(src: string, dst: string) !void {
         io.copyFile(src, dst)
     }
 
-    func moveFile(src: string, dst: string) bool {
+    func moveFile(src: string, dst: string) !void {
         if bytes.strLen(src) == 0 || bytes.strLen(dst) == 0 {
-            return false
+            return error(22, "empty moveFile path")
         }
-        if rename(src, dst) {
-            return true
+        rn := rename(src, dst)
+        if rn == error {
+            if !isDir(src) {
+                io.copyFile(src, dst)
+                removeFile(src)
+                return
+            }
+            return error(rn.code, rn.msg.copy())
         }
-        if !isDir(src) && io.copyFile(src, dst) {
-            return removeFile(src)
-        }
-        false
+        return
     }
 
-    func makeDirAll(path: string) bool {
+    func makeDirAll(path: string) !void {
         if bytes.strLen(path) == 0 {
-            return false
+            return error(22, "empty directory path")
         }
         clean := cleanPath(path)
         if isDir(clean) {
-            return true
+            return
         }
         if clean == "." || clean == "/" || (hasDrivePrefix(clean) && bytes.strLen(clean) <= 3) {
-            return isDir(clean)
+            if isDir(clean) {
+                return
+            }
+            return error(5, "failed to create root directory")
         }
         parent := dirName(clean)
         if parent != clean && bytes.strLen(parent) > 0 && parent != "." {
-            if !makeDirAll(parent) {
-                return false
+            makeDirAll(parent)
+        }
+        mk := makeDir(clean)
+        if mk == error {
+            if !isDir(clean) {
+                return error(mk.code, mk.msg.copy())
             }
+            return
         }
-        if makeDir(clean) {
-            return true
-        }
-        isDir(clean)
+        return
     }
 
-    func removeDirAll(path: string) bool {
+    func removeDirAll(path: string) !void {
         if bytes.strLen(path) == 0 {
-            return false
+            return error(22, "empty directory path")
         }
         if !isDir(path) {
             if io.fileExists(path) {
-                return removeFile(path)
+                removeFile(path)
             }
-            return true
+            return
         }
         let entries: list.StrList = readDir(path)
         let n: usize = entries.len()
-        let ok: bool = true
+        let errCode: i32 = 0
+        let errMsg: string = ""
         let i: usize = 0
         while i < n {
             child := joinPath(path, entries.get(i))
             if isDir(child) {
-                if !removeDirAll(child) {
-                    ok = false
+                rm := removeDirAll(child)
+                if rm == error {
+                    errCode = rm.code
+                    errMsg = rm.msg.copy()
+                    i = i + 1
+                    continue
                 }
             } else {
-                if !removeFile(child) {
-                    ok = false
+                rm := removeFile(child)
+                if rm == error {
+                    errCode = rm.code
+                    errMsg = rm.msg.copy()
+                    i = i + 1
+                    continue
                 }
             }
             i = i + 1
         }
-        if !ok {
-            return false
+        if errCode != 0 {
+            return error(errCode, errMsg)
         }
         removeDir(path)
     }
@@ -575,11 +604,14 @@ pub {
         null
     }
 
-    func readDir(path: string) list.StrList {
+    func readDir(path: string) !list.StrList {
+        if bytes.strLen(path) == 0 {
+            return error(22, "empty directory path")
+        }
         let out: list.StrList = list.newStrList()
         unsafe h := __sys_dir_open(path)
         if h == 0 {
-            return out
+            return error(2, "failed to open directory")
         }
         while true {
             unsafe name := __sys_dir_next(h)
@@ -594,10 +626,10 @@ pub {
         out
     }
 
-    func walkDir(root: string) list.StrList {
+    func walkDir(root: string) !list.StrList {
         let out: list.StrList = list.newStrList()
         if bytes.strLen(root) == 0 || !isDir(root) {
-            return out
+            return error(2, "directory does not exist")
         }
         if true {
             walkDirInto(root, &out, 0)
@@ -701,19 +733,19 @@ pub {
         null
     }
 
-    func execInput(cmd: string, args: list.StrList, input: string) ExecResult {
+    func execInput(cmd: string, args: list.StrList, input: string) !ExecResult {
         resolved := lookPath(cmd)
         if resolved == null {
-            return ExecResult{exitCode: -1, stdout: "", stderr: "command not found"}
+            return error(2, "command not found")
         }
         n := args.len()
         if n > MAX_EXEC_ARGS {
-            return ExecResult{exitCode: -1, stdout: "", stderr: "too many arguments"}
+            return error(7, "too many arguments")
         }
         unsafe raw := __alloc((n + 2) * sizeof(u64))
         unsafe rawAddr := __ptr_to_usize(raw)
         if rawAddr == 0 {
-            return ExecResult{exitCode: -1, stdout: "", stderr: "out of memory"}
+            return error(12, "out of memory")
         }
         unsafe ptrs := raw as *u64
         unsafe ptrs[0] = u64(__ptr_to_usize(__str_to_ptr(resolved)))
@@ -741,10 +773,13 @@ pub {
             unsafe errStr = __ptr_len_to_str(errRaw, usize(errLen)).copy()
             unsafe __free(errRaw)
         }
+        if rc < 0 {
+            return error(5, if bytes.strLen(errStr) > 0 : errStr ? "failed to execute command")
+        }
         ExecResult{exitCode: rc, stdout: outStr, stderr: errStr}
     }
 
-    func exec(cmd: string, args: list.StrList) ExecResult {
+    func exec(cmd: string, args: list.StrList) !ExecResult {
         execInput(cmd, args, "")
     }
 }

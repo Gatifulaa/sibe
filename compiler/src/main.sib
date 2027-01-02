@@ -49,29 +49,59 @@ func printHelp() {
     println("  help                       Show this help")
 }
 
+func bestEffortWriteErr(s: string) {
+    r := io.writeStderr(s)
+    if r == error { return }
+}
+
+func bestEffortRmFile(p: string) {
+    r := os.removeFile(p)
+    if r == error { return }
+}
+
+func bestEffortRmDir(p: string) {
+    r := os.removeDirAll(p)
+    if r == error { return }
+}
+
+func bestEffortMkdir(p: string) {
+    r := os.makeDirAll(p)
+    if r == error { return }
+}
+
+func bestEffortWriteFile(p: string, s: string) {
+    r := io.writeFile(p, s)
+    if r == error { return }
+}
+
+func bestEffortExec(cmd: string, args: list.StrList) {
+    r := os.exec(cmd, args)
+    if r == error { return }
+}
+
 func checkGttFile(scratch: *mem.Arena, path: string, stats: *CheckStats) {
     m := gtt.loadManifest(scratch, path)
     stats.gttChecked = stats.gttChecked + 1
     if !m.ok {
-        io.writeStderr(m.err)
-        io.writeStderr("\n")
+        bestEffortWriteErr(m.err)
+        bestEffortWriteErr("\n")
         stats.totalErrors = stats.totalErrors + 1
     }
     unsafe scratch.reset()
 }
 
 func checkSibFile(scratch: *mem.Arena, path: string, stats: *CheckStats) {
-    res := io.readFile(path)
     stats.filesChecked = stats.filesChecked + 1
-    if !res.ok {
-        io.writeStderr("error: cannot read file: ")
-        io.writeStderr(path)
-        io.writeStderr("\n")
+    res := io.readFile(path)
+    if res == error {
+        bestEffortWriteErr("error: cannot read file: ")
+        bestEffortWriteErr(path)
+        bestEffortWriteErr("\n")
         stats.totalErrors = stats.totalErrors + 1
         unsafe scratch.reset()
         return
     }
-    prog := parser.parseProgram(scratch, res.text, path)
+    prog := parser.parseProgram(scratch, res, path)
     stats.totalFuncs = stats.totalFuncs + prog.funcs.len()
     stats.totalStructs = stats.totalStructs + prog.structs.len()
     stats.totalEnums = stats.totalEnums + prog.enums.len()
@@ -88,7 +118,7 @@ func checkSibFile(scratch: *mem.Arena, path: string, stats: *CheckStats) {
             eb.appendU64(u64(pe.col))
             eb.appendStr(": error: ")
             eb.appendLine(pe.msg)
-            io.writeStderr(eb.toString())
+            bestEffortWriteErr(eb.toString())
             stats.totalErrors = stats.totalErrors + 1
             i = i + 1
         }
@@ -104,6 +134,9 @@ func checkDirRecursive(scratch: *mem.Arena, dirPath: string, stats: *CheckStats)
     }
 
     entries := os.readDir(dirPath)
+    if entries == error {
+        return
+    }
     let i: usize = 0
     while i < entries.len() {
         name := entries.get(i)
@@ -158,13 +191,15 @@ func cmdInit(ws: *mem.Arena, args: *list.StrList) i32 {
     }
 
     srcDir := os.joinPath(projDir, "src")
-    if !os.makeDirAll(srcDir) {
+    mk := os.makeDirAll(srcDir)
+    if mk == error {
         println("error: failed to create {}", srcDir)
         return 1
     }
 
     m := gtt.newDefaultManifest(ws, kind, projName, "A Sibe project", "Developer")
-    if !io.writeFile(mPath, gtt.formatManifest(ws, m)) {
+    wm := io.writeFile(mPath, gtt.formatManifest(ws, m))
+    if wm == error {
         println("error: failed to write {}", mPath)
         return 1
     }
@@ -172,7 +207,8 @@ func cmdInit(ws: *mem.Arena, args: *list.StrList) i32 {
     entryPath := if kind == "lib" : os.joinPath(srcDir, "lib.sib") ? os.joinPath(srcDir, "main.sib")
     entrySrc := if kind == "lib" : "pub func greet(name: string) string {\n    name\n}\n" ? "func main() {\n    println(\"Hello, Sibe!\")\n}\n"
     if !io.fileExists(entryPath) {
-        if !io.writeFile(entryPath, entrySrc) {
+        we := io.writeFile(entryPath, entrySrc)
+        if we == error {
             println("error: failed to write {}", entryPath)
             return 1
         }
@@ -208,7 +244,8 @@ func cmdAdd(ws: *mem.Arena, args: *list.StrList) i32 {
         println("error: {}", errMsg)
         return 1
     }
-    if !io.writeFile(mPath, gtt.formatManifest(ws, m)) {
+    wm := io.writeFile(mPath, gtt.formatManifest(ws, m))
+    if wm == error {
         println("error: failed to update {}", mPath)
         return 1
     }
@@ -351,8 +388,11 @@ func applyResolvedToConfig(a: *mem.Arena, cfg: *driver.BuildConfig, rt: *resolve
 
     if bytes.strLen(rt.manifestPath) > 0 && io.fileExists(rt.manifestPath) {
         mrr := io.readFile(rt.manifestPath)
-        if mrr.ok {
-            cfg.manifestHash = arena_list.arenaDupStr(a, hash.sha256(mrr.text))
+        if mrr == error {
+            mrr = ""
+        }
+        if bytes.strLen(mrr) > 0 {
+            cfg.manifestHash = arena_list.arenaDupStr(a, hash.sha256(mrr))
         }
     }
     if bytes.strLen(cfg.manifestHash) == 0 {
@@ -581,7 +621,7 @@ func cmdBuildOrRun(ws: *mem.Arena, cmd: string, args: *list.StrList) i32 {
                 pidBuf.appendStr("sibe-run-")
                 pidBuf.appendI64(i64(os.getPid()))
                 tmpDir = arena_list.arenaDupStr(sa, os.joinPath(os.tempDir(), pidBuf.toString()))
-                _ := os.makeDirAll(tmpDir)
+                bestEffortMkdir(tmpDir)
                 cfg.outputFile = arena_list.arenaDupStr(sa, os.joinPath(tmpDir, arena_list.arenaConcat(sa, "sibe-app", tgt.exeExt)))
             }
         }
@@ -595,7 +635,7 @@ func cmdBuildOrRun(ws: *mem.Arena, cmd: string, args: *list.StrList) i32 {
                 rc = driver.execChildDirect(sa, exeToRun, args, extraStart)
             }
             if bytes.strLen(tmpDir) > 0 {
-                _ := os.removeDirAll(tmpDir)
+                bestEffortRmDir(tmpDir)
             }
         }
     }
@@ -624,7 +664,8 @@ func cmdFmt(ws: *mem.Arena, args: *list.StrList) i32 {
         return 1
     }
     formatted := gtt.formatManifest(ws, m)
-    if !io.writeFile(targetArg, formatted) {
+    wf := io.writeFile(targetArg, formatted)
+    if wf == error {
         println("error: failed to write {}", targetArg)
         return 1
     }
@@ -647,6 +688,9 @@ func walkTestFilesRec(a: *mem.Arena, dir: string, inTestsFolder: bool, out: *are
         return
     }
     entries := os.readDir(dir)
+    if entries == error {
+        return
+    }
     let i: usize = 0
     while i < entries.len() {
         name := entries.get(i)
@@ -909,7 +953,7 @@ func cleanupOldExe(argv0: string) {
     dir := os.dirName(exePath)
     oldPath := os.joinPath(dir, "sibe.old.exe")
     if io.fileExists(oldPath) {
-        _ := os.removeFile(oldPath)
+        bestEffortRmFile(oldPath)
     }
     unsafe sc.destroy()
 }
@@ -942,17 +986,21 @@ func cmdUpdate(ws: *mem.Arena, argv0: string) i32 {
     apiArgs.push("User-Agent: sibe-cli")
     apiArgs.push("https://api.github.com/repos/sibe-lang/sibe/releases/latest")
     apiRes := os.exec(curlCmd, apiArgs)
+    if apiRes == error {
+        println("error: failed to query GitHub Releases (check internet connection or curl availability)")
+        return 1
+    }
     if apiRes.exitCode != 0 || bytes.strLen(apiRes.stdout) == 0 {
         println("error: failed to query GitHub Releases (check internet connection or curl availability)")
         return 1
     }
 
     jp := json.parse(apiRes.stdout.copy())
-    if !jp.ok {
+    if jp == error {
         println("error: failed to parse release metadata from GitHub")
         return 1
     }
-    tagOpt := jp.value.getStr("tag_name")
+    tagOpt := jp.getStr("tag_name")
     if tagOpt == null {
         println("error: no published release found at sibe-lang/sibe")
         return 1
@@ -986,15 +1034,25 @@ func cmdUpdate(ws: *mem.Arena, argv0: string) i32 {
     dlArgs.push(newBin.copy())
     dlArgs.push(dlUrl.copy())
     dlRes := os.exec(curlCmd, dlArgs)
+    if dlRes == error {
+        println("error: failed to download {}", dlUrl)
+        bestEffortRmDir(tmpDir)
+        return 1
+    }
     if dlRes.exitCode != 0 || !io.fileExists(newBin) {
         println("error: failed to download {}", dlUrl)
-        _ := os.removeDirAll(tmpDir)
+        bestEffortRmDir(tmpDir)
         return 1
     }
     chk := io.readFile(newBin)
-    if !chk.ok || bytes.strLen(chk.text) == 0 {
+    if chk == error {
         println("error: downloaded binary is empty or unreadable")
-        _ := os.removeDirAll(tmpDir)
+        bestEffortRmDir(tmpDir)
+        return 1
+    }
+    if bytes.strLen(chk) == 0 {
+        println("error: downloaded binary is empty or unreadable")
+        bestEffortRmDir(tmpDir)
         return 1
     }
 
@@ -1003,28 +1061,30 @@ func cmdUpdate(ws: *mem.Arena, argv0: string) i32 {
     selfDir := os.dirName(selfPath)
     if os.isWindows() {
         oldPath := os.joinPath(selfDir, "sibe.old.exe")
-        if io.fileExists(oldPath) { _ := os.removeFile(oldPath) }
+        if io.fileExists(oldPath) { bestEffortRmFile(oldPath) }
         if io.fileExists(selfPath) {
-            if !os.moveFile(selfPath, oldPath) {
+            mv := os.moveFile(selfPath, oldPath)
+            if mv == error {
                 println("error: could not stage running binary for replacement")
-                _ := os.removeDirAll(tmpDir)
+                bestEffortRmDir(tmpDir)
                 return 1
             }
         }
     }
-    if !io.copyFile(newBin, selfPath) {
+    cp := io.copyFile(newBin, selfPath)
+    if cp == error {
         println("error: failed to install new {}", binName)
-        _ := os.removeDirAll(tmpDir)
+        bestEffortRmDir(tmpDir)
         return 1
     }
     if !os.isWindows() {
         chmodArgs := list.newStrList()
         chmodArgs.push("+x")
         chmodArgs.push(selfPath.copy())
-        _ := os.exec("chmod", chmodArgs)
+        bestEffortExec("chmod", chmodArgs)
     }
 
-    _ := os.removeDirAll(tmpDir)
+    bestEffortRmDir(tmpDir)
     println("Updated Sibe to {}.", remoteVer)
     0
 }
@@ -1032,9 +1092,9 @@ func cmdUpdate(ws: *mem.Arena, argv0: string) i32 {
 func stripSibePathLines(ws: *mem.Arena, path: string) {
     if !io.fileExists(path) { return }
     r := io.readFile(path)
-    if !r.ok { return }
-    lines := bytes.strSplit(r.text, "\n")
-    buf := arena_list.newArenaBuf(ws, bytes.strLen(r.text) + 16)
+    if r == error { return }
+    lines := bytes.strSplit(r, "\n")
+    buf := arena_list.newArenaBuf(ws, bytes.strLen(r) + 16)
     let changed: bool = false
     let i: usize = 0
     while i < lines.len() {
@@ -1051,7 +1111,7 @@ func stripSibePathLines(ws: *mem.Arena, path: string) {
     }
     if changed {
         buf.push('\n')
-        _ := io.writeFile(path, buf.toString())
+        bestEffortWriteFile(path, buf.toString())
     }
 }
 
@@ -1088,11 +1148,15 @@ func cmdUninstall(ws: *mem.Arena, args: *list.StrList) i32 {
         println("")
         print("Proceed with uninstall? [y/N]: ")
         ansRes := io.readStdinLine()
-        if !ansRes.ok {
+        if ansRes == error {
             println("Aborted.")
             return 1
         }
-        ans := target.toLowerAscii(ws, target.trimAscii(ws, ansRes.text))
+        if ansRes == null {
+            println("Aborted.")
+            return 1
+        }
+        ans := target.toLowerAscii(ws, target.trimAscii(ws, ansRes))
         if ans != "y" && ans != "yes" {
             println("Aborted.")
             return 0
@@ -1110,7 +1174,7 @@ func cmdUninstall(ws: *mem.Arena, args: *list.StrList) i32 {
         script = bytes.strConcat(script, "Add-Type -Namespace Win32 -Name NativeMethods -MemberDefinition '[DllImport(\"user32.dll\", SetLastError=true, CharSet=CharSet.Auto)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);'; ")
         script = bytes.strConcat(script, "$r = [UIntPtr]::Zero; [Win32.NativeMethods]::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$r) | Out-Null")
         psArgs.push(script)
-        _ := os.exec("powershell.exe", psArgs)
+        bestEffortExec("powershell.exe", psArgs)
 
         println("Sibe has been uninstalled.")
         bgArgs := list.newStrList()
@@ -1118,7 +1182,7 @@ func cmdUninstall(ws: *mem.Arena, args: *list.StrList) i32 {
         bgArgs.push("-Command")
         bgCmd := bytes.strConcat("Start-Process cmd.exe -WindowStyle Hidden -ArgumentList '/c timeout /t 1 /nobreak > nul & rmdir /s /q \"", bytes.strConcat(sibeRoot, "\"'"))
         bgArgs.push(bgCmd)
-        _ := os.exec("powershell.exe", bgArgs)
+        bestEffortExec("powershell.exe", bgArgs)
         return 0
     }
 
@@ -1126,7 +1190,7 @@ func cmdUninstall(ws: *mem.Arena, args: *list.StrList) i32 {
     stripSibePathLines(ws, os.joinPath(homeDir, ".zshrc"))
     stripSibePathLines(ws, os.joinPath(homeDir, ".profile"))
     if os.isDir(sibeRoot) {
-        _ := os.removeDirAll(sibeRoot)
+        bestEffortRmDir(sibeRoot)
     }
     println("Sibe has been uninstalled.")
     0

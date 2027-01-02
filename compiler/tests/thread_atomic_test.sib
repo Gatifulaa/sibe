@@ -114,8 +114,11 @@ func test_std_thread_spawn_join_and_contention() {
     assert(detachedFlag.load(), "detached thread should have run")
 
     // Live multithreaded HTTP server + http.get loopback!
-    srv :== http.listen("127.0.0.1:0")
-    assert(srv.isOk(), "multithreaded http server failed to bind")
+    srvRes :== http.listen("127.0.0.1:0")
+    if srvRes == error {
+        panic("multithreaded http server failed to bind: {}", srvRes.msg)
+    }
+    let srv: http.Server = srvRes
     port := srv.port()
     srv.handle("GET", "/mt", func(req: http.Request) http.Response {
         http.text(200, "mt-pong")
@@ -129,8 +132,10 @@ func test_std_thread_spawn_join_and_contention() {
     ub.appendU64(u64(port))
     ub.appendStr("/mt")
     res :== http.get(ub.toString(), timeoutMs: 2000)
-    assert(res.isOk(), "multithreaded http.get failed")
-    let resp: http.Response = res.unwrap()
+    if res == error {
+        panic("multithreaded http.get failed: {}", res.msg)
+    }
+    let resp: http.Response = res
     assertEq(resp.status, i32(200))
     bt := resp.bodyText()
     assert(bt != null, "expected non-null mt-pong bodyText")

@@ -68,16 +68,18 @@ func fillStdinBuf() i32 {
     i32(n)
 }
 
-func writeAll(fd: isize, data: *u8, total: usize) bool {
+func writeAll(fd: isize, data: *u8, total: usize) !void {
     let off: usize = 0
     while off < total {
         unsafe n := __sys_write_fd(fd, __ptr_add(data, off), total - off)
-        if n <= 0 {
-            return false
+        if n < 0 {
+            return error(i32(0 - n), "write failed")
+        }
+        if n == 0 {
+            return error(5, "write returned 0 bytes")
         }
         off = off + usize(n)
     }
-    true
 }
 
 func hasNulByte(p: *u8, n: usize) bool {
@@ -90,10 +92,6 @@ func hasNulByte(p: *u8, n: usize) bool {
         i = i + 1
     }
     false
-}
-
-func emptyIoBytes() bytes.Bytes {
-    bytes.withCap(16)
 }
 
 func parseContentLengthLine(line: string) ?usize {
@@ -119,50 +117,38 @@ pub {
     const ERR_NOMEM: i32 = 12
     const ERR_INVALID: i32 = 22
 
-    struct IoResult {
-        pub ok: bool,
-        pub errCode: i32,
-        pub text: string
-    }
-
-    struct IoBytesResult {
-        pub ok: bool,
-        pub errCode: i32,
-        pub data: bytes.Bytes
-    }
-
-    func writeStdout(s: string) bool {
+    func writeStdout(s: string) !void {
         slen := bytes.strLen(s)
         if slen == 0 {
-            return true
+            return
         }
         unsafe p := __str_to_ptr(s)
         writeAll(1, p, slen)
     }
 
-    func writeStderr(s: string) bool {
+    func writeStderr(s: string) !void {
         slen := bytes.strLen(s)
         if slen == 0 {
-            return true
+            return
         }
         unsafe p := __str_to_ptr(s)
         writeAll(2, p, slen)
     }
 
-    func writeStdoutBytes(buf: *bytes.Bytes) bool {
+    func writeStdoutBytes(buf: *bytes.Bytes) !void {
         n := buf.len()
         if n == 0 {
-            return true
+            return
         }
         writeAll(1, buf.dataPtr(), n)
     }
 
-    func readStdinBytes(maxBytes: usize) IoBytesResult {
+    func readStdinBytes(maxBytes: usize) !?bytes.Bytes {
         if maxBytes == 0 {
-            return IoBytesResult{ok: true, errCode: ERR_NONE, data: emptyIoBytes()}
+            return bytes.withCap(16)
         }
         if maxBytes > MAX_STREAM_READ {
-            return IoBytesResult{ok: false, errCode: ERR_INVALID, data: emptyIoBytes()}
+            return error(ERR_INVALID, "read size exceeds maximum stream limit")
         }
         if gStdinPtr != null && gStdinOff < gStdinLen {
             let bp: *u8 = gStdinPtr
@@ -175,51 +161,52 @@ pub {
                 gStdinOff = 0
                 gStdinLen = 0
             }
-            return IoBytesResult{ok: true, errCode: ERR_NONE, data: out}
+            return out
         }
         unsafe scratch := __alloc(maxBytes)
         unsafe scratchAddr := __ptr_to_usize(scratch)
         if scratchAddr == 0 {
-            return IoBytesResult{ok: false, errCode: ERR_NOMEM, data: emptyIoBytes()}
+            return error(ERR_NOMEM, "out of memory")
         }
         unsafe n := __sys_read(0, scratch, maxBytes)
         if n < 0 {
             unsafe __free(scratch)
-            return IoBytesResult{ok: false, errCode: i32(0 - n), data: emptyIoBytes()}
+            return error(i32(0 - n), "stdin read failed")
         }
         if n == 0 {
             unsafe __free(scratch)
-            return IoBytesResult{ok: true, errCode: ERR_NONE, data: emptyIoBytes()}
+            return null
         }
         un := usize(n)
         let out: bytes.Bytes = bytes.withCap(un + 1)
         out.appendRaw(scratch, un)
         unsafe __free(scratch)
-        IoBytesResult{ok: true, errCode: ERR_NONE, data: out}
+        out
     }
 
-    func readStdin(maxBytes: usize) IoResult {
-        rb := readStdinBytes(maxBytes)
-        if !rb.ok {
-            return IoResult{ok: false, errCode: rb.errCode, text: ""}
+    func readStdin(maxBytes: usize) !?string {
+        rbOpt := readStdinBytes(maxBytes)
+        if rbOpt == null {
+            return null
         }
-        if hasNulByte(rb.data.dataPtr(), rb.data.len()) {
-            return IoResult{ok: false, errCode: ERR_INVALID, text: ""}
+        let rb: bytes.Bytes = rbOpt
+        if hasNulByte(rb.dataPtr(), rb.len()) {
+            return error(ERR_INVALID, "NUL byte in text stream")
         }
-        IoResult{ok: true, errCode: ERR_NONE, text: rb.data.toString()}
+        rb.toString()
     }
 
-    func readExactBytes(fd: isize, count: usize) IoBytesResult {
+    func readExactBytes(fd: isize, count: usize) !bytes.Bytes {
         if count == 0 {
-            return IoBytesResult{ok: true, errCode: ERR_NONE, data: emptyIoBytes()}
+            return bytes.withCap(16)
         }
         if count > MAX_STREAM_READ {
-            return IoBytesResult{ok: false, errCode: ERR_INVALID, data: emptyIoBytes()}
+            return error(ERR_INVALID, "read size exceeds maximum stream limit")
         }
         unsafe scratch := __alloc(count)
         unsafe scratchAddr := __ptr_to_usize(scratch)
         if scratchAddr == 0 {
-            return IoBytesResult{ok: false, errCode: ERR_NOMEM, data: emptyIoBytes()}
+            return error(ERR_NOMEM, "out of memory")
         }
         let total: usize = 0
         if fd == 0 && gStdinPtr != null && gStdinOff < gStdinLen {
@@ -238,32 +225,29 @@ pub {
             unsafe n := __sys_read(fd, __ptr_add(scratch, total), count - total)
             if n < 0 {
                 unsafe __free(scratch)
-                return IoBytesResult{ok: false, errCode: i32(0 - n), data: emptyIoBytes()}
+                return error(i32(0 - n), "read failed")
             }
             if n == 0 {
                 unsafe __free(scratch)
-                return IoBytesResult{ok: false, errCode: ERR_IO, data: emptyIoBytes()}
+                return error(ERR_IO, "unexpected EOF")
             }
             total = total + usize(n)
         }
         let out: bytes.Bytes = bytes.withCap(count + 1)
         out.appendRaw(scratch, count)
         unsafe __free(scratch)
-        IoBytesResult{ok: true, errCode: ERR_NONE, data: out}
+        out
     }
 
-    func readExact(fd: isize, count: usize) IoResult {
+    func readExact(fd: isize, count: usize) !string {
         rb := readExactBytes(fd, count)
-        if !rb.ok {
-            return IoResult{ok: false, errCode: rb.errCode, text: ""}
+        if hasNulByte(rb.dataPtr(), rb.len()) {
+            return error(ERR_INVALID, "NUL byte in text stream")
         }
-        if hasNulByte(rb.data.dataPtr(), rb.data.len()) {
-            return IoResult{ok: false, errCode: ERR_INVALID, text: ""}
-        }
-        IoResult{ok: true, errCode: ERR_NONE, text: rb.data.toString()}
+        rb.toString()
     }
 
-    func readLine(fd: isize) IoResult {
+    func readLine(fd: isize) !?string {
         let lineBuf: bytes.Bytes = bytes.withCap(128)
         let ch: [u8; 1] = [0]
         while true {
@@ -272,18 +256,18 @@ pub {
                 if gStdinOff >= gStdinLen {
                     rc := fillStdinBuf()
                     if rc < 0 {
-                        return IoResult{ok: false, errCode: i32(0 - rc), text: ""}
+                        return error(i32(0 - rc), "stdin read failed")
                     }
                     if rc == 0 {
                         if lineBuf.len() == 0 {
-                            return IoResult{ok: false, errCode: ERR_NONE, text: ""}
+                            return null
                         }
                         break
                     }
                 }
                 bpOpt := ensureStdinBuf()
                 if bpOpt == null {
-                    return IoResult{ok: false, errCode: ERR_NOMEM, text: ""}
+                    return error(ERR_NOMEM, "out of memory")
                 }
                 let bp: *u8 = bpOpt
                 unsafe b = bp[gStdinOff]
@@ -295,11 +279,11 @@ pub {
             } else {
                 unsafe n := __sys_read(fd, &ch[0], 1)
                 if n < 0 {
-                    return IoResult{ok: false, errCode: i32(0 - n), text: ""}
+                    return error(i32(0 - n), "read failed")
                 }
                 if n == 0 {
                     if lineBuf.len() == 0 {
-                        return IoResult{ok: false, errCode: ERR_NONE, text: ""}
+                        return null
                     }
                     break
                 }
@@ -311,24 +295,24 @@ pub {
             lineBuf.push(b)
         }
         if hasNulByte(lineBuf.dataPtr(), lineBuf.len()) {
-            return IoResult{ok: false, errCode: ERR_INVALID, text: ""}
+            return error(ERR_INVALID, "NUL byte in text line")
         }
         raw := lineBuf.toString()
         rlen := bytes.strLen(raw)
         if rlen > 0 && bytes.strByteAt(raw, rlen - 1) == '\r' {
-            return IoResult{ok: true, errCode: ERR_NONE, text: bytes.strSlice(raw, 0, rlen - 1)}
+            return bytes.strSlice(raw, 0, rlen - 1)
         }
-        IoResult{ok: true, errCode: ERR_NONE, text: raw}
+        raw
     }
 
-    func readStdinLine() IoResult {
+    func readStdinLine() !?string {
         readLine(0)
     }
 
-    func readLspFrame(maxFrameBytes: usize) IoResult {
+    func readLspFrame(maxFrameBytes: usize) !?string {
         limit := if maxFrameBytes == 0 || maxFrameBytes > MAX_STREAM_READ : MAX_STREAM_READ ? maxFrameBytes
         if ensureStdinBuf() == null {
-            return IoResult{ok: false, errCode: ERR_NOMEM, text: ""}
+            return error(ERR_NOMEM, "out of memory")
         }
 
         let lineBuf: bytes.Bytes = bytes.withCap(128)
@@ -341,19 +325,19 @@ pub {
             if gStdinOff >= gStdinLen {
                 rc := fillStdinBuf()
                 if rc < 0 {
-                    return IoResult{ok: false, errCode: i32(0 - rc), text: ""}
+                    return error(i32(0 - rc), "stdin read failed")
                 }
                 if rc == 0 {
                     if headerBytes == 0 && lineBuf.len() == 0 {
-                        return IoResult{ok: false, errCode: ERR_NONE, text: ""}
+                        return null
                     }
-                    return IoResult{ok: false, errCode: ERR_IO, text: ""}
+                    return error(ERR_IO, "unexpected EOF while reading LSP frame header")
                 }
             }
 
             bpOpt := ensureStdinBuf()
             if bpOpt == null {
-                return IoResult{ok: false, errCode: ERR_NOMEM, text: ""}
+                return error(ERR_NOMEM, "out of memory")
             }
             let bp: *u8 = bpOpt
             let foundNl: bool = false
@@ -362,7 +346,7 @@ pub {
                 unsafe ch := bp[gStdinOff]
                 headerBytes = headerBytes + 1
                 if headerBytes > MAX_LSP_HEADER_BYTES {
-                    return IoResult{ok: false, errCode: ERR_INVALID, text: ""}
+                    return error(ERR_INVALID, "LSP header exceeds maximum size")
                 }
                 gStdinOff = gStdinOff + 1
                 if ch == '\n' {
@@ -385,7 +369,7 @@ pub {
             }
 
             if hasNulByte(lineBuf.dataPtr(), lineBuf.len()) {
-                return IoResult{ok: false, errCode: ERR_INVALID, text: ""}
+                return error(ERR_INVALID, "NUL byte in LSP header")
             }
 
             let rawLine: string = lineBuf.toString()
@@ -424,12 +408,13 @@ pub {
         }
 
         if badHeader || !hasContentLen || contentLen > limit {
-            return IoResult{ok: false, errCode: ERR_INVALID, text: ""}
+            return error(ERR_INVALID, "invalid LSP Content-Length header")
         }
-        readExact(0, contentLen)
+        body := readExact(0, contentLen)
+        body
     }
 
-    func writeLspFrame(body: string) bool {
+    func writeLspFrame(body: string) !void {
         blen := bytes.strLen(body)
         let frame: bytes.Bytes = bytes.withCap(blen + 48)
         frame.appendStr("Content-Length: ")
@@ -443,24 +428,24 @@ pub {
         if sizeof(usize) <= 4 : usize(1073741824) ? usize(4611686018427387904)
     }
 
-    func readBytes(path: string) IoBytesResult {
+    func readBytes(path: string) !bytes.Bytes {
         unsafe fd := __sys_open(path, O_RDONLY, 0)
         if fd < 0 {
-            return IoBytesResult{ok: false, errCode: i32(0 - fd), data: emptyIoBytes()}
+            return error(i32(0 - fd), "failed to open file")
         }
 
         limit := maxFileReadBytes()
         unsafe fsize := __sys_fsize(fd)
         if fsize > 0 && u64(fsize) >= u64(limit) {
             unsafe __sys_close(fd)
-            return IoBytesResult{ok: false, errCode: ERR_NOMEM, data: emptyIoBytes()}
+            return error(ERR_NOMEM, "file size exceeds memory limit")
         }
         let initCap: usize = if fsize > 0 : usize(fsize) + 1 ? usize(4096)
         unsafe rawBuf := __alloc(initCap)
         unsafe rawBufAddr := __ptr_to_usize(rawBuf)
         if rawBufAddr == 0 {
             unsafe __sys_close(fd)
-            return IoBytesResult{ok: false, errCode: ERR_NOMEM, data: emptyIoBytes()}
+            return error(ERR_NOMEM, "out of memory")
         }
         let buf: bytes.Bytes = bytes.Bytes{data: rawBuf, len: 0, cap: initCap}
 
@@ -468,7 +453,7 @@ pub {
         unsafe scratchAddr := __ptr_to_usize(scratch)
         if scratchAddr == 0 {
             unsafe __sys_close(fd)
-            return IoBytesResult{ok: false, errCode: ERR_NOMEM, data: emptyIoBytes()}
+            return error(ERR_NOMEM, "out of memory")
         }
         while true {
             unsafe n := __sys_read(fd, scratch, 4096)
@@ -477,7 +462,7 @@ pub {
                     __free(scratch)
                     __sys_close(fd)
                 }
-                return IoBytesResult{ok: false, errCode: i32(0 - n), data: emptyIoBytes()}
+                return error(i32(0 - n), "failed to read file")
             }
             if n == 0 {
                 break
@@ -487,7 +472,7 @@ pub {
                     __free(scratch)
                     __sys_close(fd)
                 }
-                return IoBytesResult{ok: false, errCode: ERR_NOMEM, data: emptyIoBytes()}
+                return error(ERR_NOMEM, "file size exceeds memory limit")
             }
             buf.appendRaw(scratch, usize(n))
         }
@@ -496,26 +481,20 @@ pub {
             __free(scratch)
             __sys_close(fd)
         }
-        IoBytesResult{ok: true, errCode: ERR_NONE, data: buf}
+        buf
     }
 
-    func readFile(path: string) IoResult {
+    func readFile(path: string) !string {
         rb := readBytes(path)
-        if !rb.ok {
-            return IoResult{ok: false, errCode: rb.errCode, text: ""}
+        if hasNulByte(rb.dataPtr(), rb.len()) {
+            return error(ERR_INVALID, "NUL byte in text file")
         }
-        if hasNulByte(rb.data.dataPtr(), rb.data.len()) {
-            return IoResult{ok: false, errCode: ERR_INVALID, text: ""}
-        }
-        IoResult{ok: true, errCode: ERR_NONE, text: rb.data.toString()}
+        rb.toString()
     }
 
-    func readLines(path: string) list.StrList {
-        res := readFile(path)
-        if !res.ok {
-            return list.newStrList()
-        }
-        let lines: list.StrList = bytes.strSplit(res.text, "\n")
+    func readLines(path: string) !list.StrList {
+        text := readFile(path)
+        let lines: list.StrList = bytes.strSplit(text, "\n")
         let n: usize = lines.len()
         if n == 0 {
             return lines
@@ -535,40 +514,46 @@ pub {
         lines
     }
 
-    func writeFile(path: string, content: string) bool {
+    func writeFile(path: string, content: string) !void {
         unsafe fd := __sys_open(path, O_WRONLY_CREATE_TRUNC, 0o644)
         if fd < 0 {
-            return false
+            return error(i32(0 - fd), "failed to open file for writing")
         }
         unsafe cp := __str_to_ptr(content)
-        ok := writeAll(fd, cp, bytes.strLen(content))
-        unsafe __sys_close(fd)
-        ok
+        w := writeAll(fd, cp, bytes.strLen(content))
+        if w == error {
+            unsafe __sys_close(fd)
+            return error(w.code, w.msg.copy())
+        }
+        unsafe _ := __sys_close(fd)
     }
 
-    func appendFile(path: string, content: string) bool {
+    func appendFile(path: string, content: string) !void {
         unsafe fd := __sys_open(path, O_WRONLY_CREATE_APPEND, 0o644)
         if fd < 0 {
-            return false
+            return error(i32(0 - fd), "failed to open file for appending")
         }
         unsafe cp := __str_to_ptr(content)
-        ok := writeAll(fd, cp, bytes.strLen(content))
-        unsafe __sys_close(fd)
-        ok
+        w := writeAll(fd, cp, bytes.strLen(content))
+        if w == error {
+            unsafe __sys_close(fd)
+            return error(w.code, w.msg.copy())
+        }
+        unsafe _ := __sys_close(fd)
     }
 
-    func copyFile(src: string, dst: string) bool {
+    func copyFile(src: string, dst: string) !void {
         if bytes.strLen(src) == 0 || bytes.strLen(dst) == 0 || isDir(src) {
-            return false
+            return error(ERR_INVALID, "invalid copyFile path")
         }
         unsafe inFd := __sys_open(src, O_RDONLY, 0)
         if inFd < 0 {
-            return false
+            return error(i32(0 - inFd), "failed to open source file")
         }
         unsafe outFd := __sys_open(dst, O_WRONLY_CREATE_TRUNC, 0o644)
         if outFd < 0 {
             unsafe __sys_close(inFd)
-            return false
+            return error(i32(0 - outFd), "failed to open destination file")
         }
         unsafe chunk := __alloc(COPY_CHUNK_BYTES)
         unsafe chunkAddr := __ptr_to_usize(chunk)
@@ -577,20 +562,24 @@ pub {
                 __sys_close(outFd)
                 __sys_close(inFd)
             }
-            return false
+            return error(ERR_NOMEM, "out of memory")
         }
-        let ok: bool = true
+        let errCode: i32 = 0
+        let errMsg: string = ""
         while true {
             unsafe n := __sys_read(inFd, chunk, COPY_CHUNK_BYTES)
             if n < 0 {
-                ok = false
+                errCode = i32(0 - n)
+                errMsg = "failed to read source file"
                 break
             }
             if n == 0 {
                 break
             }
-            if !writeAll(outFd, chunk, usize(n)) {
-                ok = false
+            w := writeAll(outFd, chunk, usize(n))
+            if w == error {
+                errCode = w.code
+                errMsg = w.msg.copy()
                 break
             }
         }
@@ -599,27 +588,35 @@ pub {
             __sys_close(outFd)
             __sys_close(inFd)
         }
-        ok
+        if errCode != 0 {
+            return error(errCode, errMsg)
+        }
     }
 
-    func writeBytes(path: string, buf: *bytes.Bytes) bool {
+    func writeBytes(path: string, buf: *bytes.Bytes) !void {
         unsafe fd := __sys_open(path, O_WRONLY_CREATE_TRUNC, 0o644)
         if fd < 0 {
-            return false
+            return error(i32(0 - fd), "failed to open file for writing")
         }
-        ok := writeAll(fd, buf.dataPtr(), buf.len())
-        unsafe __sys_close(fd)
-        ok
+        w := writeAll(fd, buf.dataPtr(), buf.len())
+        if w == error {
+            unsafe __sys_close(fd)
+            return error(w.code, w.msg.copy())
+        }
+        unsafe _ := __sys_close(fd)
     }
 
-    func appendBytes(path: string, buf: *bytes.Bytes) bool {
+    func appendBytes(path: string, buf: *bytes.Bytes) !void {
         unsafe fd := __sys_open(path, O_WRONLY_CREATE_APPEND, 0o644)
         if fd < 0 {
-            return false
+            return error(i32(0 - fd), "failed to open file for appending")
         }
-        ok := writeAll(fd, buf.dataPtr(), buf.len())
-        unsafe __sys_close(fd)
-        ok
+        w := writeAll(fd, buf.dataPtr(), buf.len())
+        if w == error {
+            unsafe __sys_close(fd)
+            return error(w.code, w.msg.copy())
+        }
+        unsafe _ := __sys_close(fd)
     }
 
     func fileExists(path: string) bool {

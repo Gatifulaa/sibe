@@ -83,7 +83,11 @@ func test_embedded_std_divergence_detection() {
 @test
 func test_embedded_std_matches_disk() {
     stdRoot := resolveStdRoot()
-    let entries: list.StrList = os.readDir(stdRoot)
+    entriesRes := os.readDir(stdRoot)
+    if entriesRes == error {
+        panic("failed to read std root directory")
+    }
+    let entries: list.StrList = entriesRes
     let diskCount: usize = 0
     let i: usize = 0
     while i < entries.len() {
@@ -99,8 +103,10 @@ func test_embedded_std_matches_disk() {
                 panic("embedded_std.sib is missing module '{}' (run tools/sync_embedded_std.ps1 or .sh)", key)
             }
             rr := io.readFile(sibPath)
-            assert(rr.ok, bytes.strConcat("failed to read ", sibPath))
-            let diskNorm: string = normalizeLf(rr.text)
+            if rr == error {
+                panic("failed to read '{}'", sibPath)
+            }
+            let diskNorm: string = normalizeLf(rr)
             let embStr: string = embOpt
             let diffIdx: isize = findFirstDiff(diskNorm, embStr)
             if diffIdx >= 0 {

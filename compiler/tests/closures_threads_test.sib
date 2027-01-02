@@ -57,12 +57,14 @@ func assertSemaErrHasNote(a: *mem.Arena, src: string, name: string, code: string
 func checkDriverFailContains(a: *mem.Arena, tag: string, src: string, wantSub: string) {
     td := os.tempDir()
     p := os.joinPath(td, bytes.strConcat("sibe_ct_", bytes.strConcat(tag, ".sib"))).copy()
-    assert(io.writeFile(p, src), "write temp source")
+    wr := io.writeFile(p, src)
+    if wr == error { panic("write temp source") }
     cfg := driver.newBuildConfig(a)
     cfg.inputFile = p.copy()
     cfg.quiet = true
     res := driver.loadPackageGraph(a, cfg)
-    _ := os.removeFile(p)
+    rm := os.removeFile(p)
+    if rm == error { }
     assert(!res.ok, bytes.strConcat("expected failure in ", tag))
     assert(bytes.strContains(res.err, wantSub), bytes.strConcat(tag, bytes.strConcat(": unexpected error: ", res.err)))
 }
@@ -70,12 +72,14 @@ func checkDriverFailContains(a: *mem.Arena, tag: string, src: string, wantSub: s
 func checkDriverOk(a: *mem.Arena, tag: string, src: string) {
     td := os.tempDir()
     p := os.joinPath(td, bytes.strConcat("sibe_ct_ok_", bytes.strConcat(tag, ".sib"))).copy()
-    assert(io.writeFile(p, src), "write temp source")
+    wr := io.writeFile(p, src)
+    if wr == error { panic("write temp source") }
     cfg := driver.newBuildConfig(a)
     cfg.inputFile = p.copy()
     cfg.quiet = true
     res := driver.loadPackageGraph(a, cfg)
-    _ := os.removeFile(p)
+    rm := os.removeFile(p)
+    if rm == error { }
     assert(res.ok, bytes.strConcat(tag, bytes.strConcat(": expected ok, got: ", res.err)))
 }
 
@@ -90,7 +94,7 @@ func test_closure_pointer_capture_rejected() {
 
     // 2. Pointer captured by HTTP server handler
     checkDriverFailContains(a, "srv_handle_ptr",
-        "import std/http\nfunc main() {\n    let count: i32 = 0\n    p := &count\n    srv := http.listen(\"127.0.0.1:0\")\n    srv.handle(\"GET\", \"/x\", func(req: http.Request) http.Response {\n        _ := *p\n        http.text(200, \"ok\")\n    })\n    srv.close()\n}\n",
+        "import std/http\nfunc main() {\n    let count: i32 = 0\n    p := &count\n    srv := http.listen(\"127.0.0.1:0\")\n    if srv == error { return }\n    srv.handle(\"GET\", \"/x\", func(req: http.Request) http.Response {\n        _ := *p\n        http.text(200, \"ok\")\n    })\n    srv.close()\n}\n",
         "semantic analysis failed")
 
     // 3. Pointer / non-Send types captured by thread.spawn
@@ -115,7 +119,7 @@ func test_closure_pointer_capture_rejected() {
         "semantic analysis failed")
 
     checkDriverFailContains(a, "srv_use_after_move",
-        "import std/http\nimport std/thread\nfunc main() {\n    srv := http.listen(\"127.0.0.1:0\")\n    h := thread.spawn(func() i64 {\n        let s: http.Server = srv\n        _ := s.acceptOnce()\n        s.close()\n        0\n    })\n    srv.close()\n    _ := h.join()\n}\n",
+        "import std/http\nimport std/thread\nfunc main() {\n    srv := http.listen(\"127.0.0.1:0\")\n    if srv == error { return }\n    h := thread.spawn(func() i64 {\n        let s: http.Server = srv\n        _ := s.acceptOnce()\n        s.close()\n        0\n    })\n    srv.close()\n    _ := h.join()\n}\n",
         "semantic analysis failed")
 
     checkDriverFailContains(a, "spawn_unknown_fn_param",

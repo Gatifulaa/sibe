@@ -114,22 +114,26 @@ func test_unsafe_strict_arena_stmt_no_leak() {
     srcBad := "import std/mem\nfunc main() {\n    let ar: mem.Arena = mem.createScratchArena()\n    unsafe ar.destroy()\n    ar.reset()\n}\n"
     td := os.tempDir()
     pBad := os.joinPath(td, "sibe_unsafe_noleak_bad.sib")
-    assert(io.writeFile(pBad, srcBad), "write bad")
+    wBad := io.writeFile(pBad, srcBad)
+    if wBad == error { panic("write bad") }
     cfgBad := driver.newBuildConfig(a)
     cfgBad.inputFile = pBad.copy()
     cfgBad.quiet = true
     rBad := driver.loadPackageGraph(a, cfgBad)
-    _ := os.removeFile(pBad)
+    rmBad := os.removeFile(pBad)
+    if rmBad == error { }
     assert(!rBad.ok && bytes.strContains(rBad.err, "semantic analysis failed"), "unsafe ar.destroy() must not leak to ar.reset()")
 
     srcOk := "import std/mem\nfunc main() {\n    let ar: mem.Arena = mem.createScratchArena()\n    unsafe ar.destroy()\n    unsafe ar.reset()\n}\n"
     pOk := os.joinPath(td, "sibe_unsafe_noleak_ok.sib")
-    assert(io.writeFile(pOk, srcOk), "write ok")
+    wOk := io.writeFile(pOk, srcOk)
+    if wOk == error { panic("write ok") }
     cfgOk := driver.newBuildConfig(a)
     cfgOk.inputFile = pOk.copy()
     cfgOk.quiet = true
     rOk := driver.loadPackageGraph(a, cfgOk)
-    _ := os.removeFile(pOk)
+    rmOk := os.removeFile(pOk)
+    if rmOk == error { }
     assert(rOk.ok, bytes.strConcat("expected both unsafe calls to pass: ", rOk.err))
 
     unsafe a.destroy()

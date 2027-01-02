@@ -23,9 +23,11 @@ func test_verify_ir_rejects_malformed_phi_at_o1() {
     badIr := "define i32 @bad_phi(i1 %c) {\nentry:\n  br label %loop\nloop:\n  %x = phi i32 [ 0, %entry ], [ %nx, %step ]\n  %nx = add i32 %x, 1\n  br i1 %c, label %step, label %alt\nstep:\n  br label %loop\nalt:\n  br label %loop\n}\n"
     td := os.tempDir()
     outObj := os.joinPath(td, "sibe_bad_phi_verify_test.o")
-    _ := os.removeFile(outObj)
+    rm1 := os.removeFile(outObj)
+    if rm1 == error { }
     err := toolchain.optimizeAndEmitObject(a, tc, badIr, outObj, &tgt, opts).copy()
-    _ := os.removeFile(outObj)
+    rm2 := os.removeFile(outObj)
+    if rm2 == error { }
     assert(bytes.strLen(err) > 0, "--verify-ir must reject malformed phi at -O1")
     assert(bytes.strContains(err, "LLVM-C IR verification failed"), "error must report IR verification failure")
     assert(bytes.strContains(err, "PHINode"), "error must mention PHINode")
