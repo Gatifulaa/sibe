@@ -130,6 +130,9 @@ func test_tls_emitter_ir_targets() {
     assert(armTls.contains("store ptr @_NSConcreteStackBlock,"), "darwin arm64 stack block ABI")
     assert(armTls.contains("@__sibe_nw_p_create_secure_tcp"), "darwin arm64 Network.framework secure tcp")
     assert(armTls.contains("atomicrmw xchg ptr %fp, i32 1 acq_rel"), "darwin arm64 atomic recv timeout guard")
+    assert(armTls.contains("icmp eq i32 %state, 1"), "darwin arm64 nw_connection_state_waiting is 1")
+    assert(!armTls.contains("icmp eq i32 %state, 2"), "darwin arm64 must not abort on preparing=2")
+    assert(armTls.contains("call void %fn(ptr %complete, i8 1)"), "darwin arm64 verify_complete uses C bool i8")
 
     unsafe a.destroy()
 }
