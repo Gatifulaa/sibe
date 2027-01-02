@@ -29,7 +29,7 @@ func assertMathError(src: string, code: string, name: string) {
     assert(an.errors.len() >= 1, name)
     if an.errors.len() >= 1 {
         unsafe msg := __ptr_to_str(an.errors.get(0))
-        assert(bytes.strContains(msg, code), name)
+        assert(msg.contains(code), name)
     }
     unsafe a.destroy()
 }
@@ -251,36 +251,38 @@ func runMathCase(exePath: string, mode: string) os.ExecResult {
 }
 
 func runMathProbe(a: *mem.Arena, tag: string, optLevel: i32) {
-    src := "import { std/args }\n"
-    src = bytes.strConcat(src, "func main() {\n")
-    src = bytes.strConcat(src, "    argv := args.raw()\n")
-    src = bytes.strConcat(src, "    mode := argv.get(1)\n")
-    src = bytes.strConcat(src, "    let x: f64 = f64(argv.len())\n")
-    src = bytes.strConcat(src, "    let y: f64 = x + 1.0\n")
-    src = bytes.strConcat(src, "    let z: f64 = 0.0\n")
-    src = bytes.strConcat(src, "    let nan: f64 = z / z\n")
-    src = bytes.strConcat(src, "    if mode == \"ok\" {\n")
-    src = bytes.strConcat(src, "        let s1: f64 = y.sqrt() + y.floor() + y.ceil() + y.round() + y.trunc()\n")
-    src = bytes.strConcat(src, "        let s2: f64 = y.pow(2.0) + (0.25).sin() + (0.25).cos() + (0.25).tan()\n")
-    src = bytes.strConcat(src, "        let s3: f64 = (0.25).asin() + (0.25).acos() + (0.5).atan() + (1.0).atan2(y)\n")
-    src = bytes.strConcat(src, "        let s4: f64 = y.log() + y.log2() + y.log10() + (0.5).exp() + y.cbrt() + (3.0).hypot(4.0)\n")
-    src = bytes.strConcat(src, "        let f32v: f32 = f32(y)\n")
-    src = bytes.strConcat(src, "        let s5: f32 = f32v.sqrt() + f32v.cbrt() + f32v.hypot(f32(4.0)) + f32v.tan() + f32v.atan2(f32(1.0))\n")
-    src = bytes.strConcat(src, "        let total: f64 = s1 + s2 + s3 + s4 + f64(s5)\n")
-    src = bytes.strConcat(src, "        if !total.isFinite() || total <= 0.0 { panic(\"bad total\") }\n")
-    src = bytes.strConcat(src, "        if !nan.min(1.0).isNan() || !(1.0).max(nan).isNan() { panic(\"bad nan\") }\n")
-    src = bytes.strConcat(src, "        return\n")
-    src = bytes.strConcat(src, "    }\n")
-    src = bytes.strConcat(src, "    if mode == \"clamp_i32\" { _ := i32(5).clamp(i32(10), i32(5)); return }\n")
-    src = bytes.strConcat(src, "    if mode == \"clamp_u32\" { _ := u32(5).clamp(u32(10), u32(5)); return }\n")
-    src = bytes.strConcat(src, "    if mode == \"clamp_f64_ord\" { _ := (1.5).clamp(2.0, 1.0); return }\n")
-    src = bytes.strConcat(src, "    if mode == \"clamp_f64_lo_nan\" { _ := (1.5).clamp(nan, 1.0); return }\n")
-    src = bytes.strConcat(src, "    if mode == \"clamp_f64_hi_nan\" { _ := (1.5).clamp(0.0, nan); return }\n")
-    src = bytes.strConcat(src, "}\n")
+    let sb: bytes.Bytes = bytes.withCap(1536)
+    sb.appendStr("import { std/args }\n")
+    sb.appendStr("func main() {\n")
+    sb.appendStr("    argv := args.raw()\n")
+    sb.appendStr("    mode := argv.get(1)\n")
+    sb.appendStr("    let x: f64 = f64(argv.len())\n")
+    sb.appendStr("    let y: f64 = x + 1.0\n")
+    sb.appendStr("    let z: f64 = 0.0\n")
+    sb.appendStr("    let nan: f64 = z / z\n")
+    sb.appendStr("    if mode == \"ok\" {\n")
+    sb.appendStr("        let s1: f64 = y.sqrt() + y.floor() + y.ceil() + y.round() + y.trunc()\n")
+    sb.appendStr("        let s2: f64 = y.pow(2.0) + (0.25).sin() + (0.25).cos() + (0.25).tan()\n")
+    sb.appendStr("        let s3: f64 = (0.25).asin() + (0.25).acos() + (0.5).atan() + (1.0).atan2(y)\n")
+    sb.appendStr("        let s4: f64 = y.log() + y.log2() + y.log10() + (0.5).exp() + y.cbrt() + (3.0).hypot(4.0)\n")
+    sb.appendStr("        let f32v: f32 = f32(y)\n")
+    sb.appendStr("        let s5: f32 = f32v.sqrt() + f32v.cbrt() + f32v.hypot(f32(4.0)) + f32v.tan() + f32v.atan2(f32(1.0))\n")
+    sb.appendStr("        let total: f64 = s1 + s2 + s3 + s4 + f64(s5)\n")
+    sb.appendStr("        if !total.isFinite() || total <= 0.0 { panic(\"bad total\") }\n")
+    sb.appendStr("        if !nan.min(1.0).isNan() || !(1.0).max(nan).isNan() { panic(\"bad nan\") }\n")
+    sb.appendStr("        return\n")
+    sb.appendStr("    }\n")
+    sb.appendStr("    if mode == \"clamp_i32\" { _ := i32(5).clamp(i32(10), i32(5)); return }\n")
+    sb.appendStr("    if mode == \"clamp_u32\" { _ := u32(5).clamp(u32(10), u32(5)); return }\n")
+    sb.appendStr("    if mode == \"clamp_f64_ord\" { _ := (1.5).clamp(2.0, 1.0); return }\n")
+    sb.appendStr("    if mode == \"clamp_f64_lo_nan\" { _ := (1.5).clamp(nan, 1.0); return }\n")
+    sb.appendStr("    if mode == \"clamp_f64_hi_nan\" { _ := (1.5).clamp(0.0, nan); return }\n")
+    sb.appendStr("}\n")
+    src := sb.toString()
 
     td := os.tempDir()
-    srcName := bytes.strConcat("sibe_math_", bytes.strConcat(tag, ".sib"))
-    exeName := bytes.strConcat("sibe_math_", bytes.strConcat(tag, os.exeExt()))
+    srcName := format("sibe_math_{}.sib", tag)
+    exeName := format("sibe_math_{}{}", tag, os.exeExt())
     srcPath := os.joinPath(td, srcName)
     exePath := os.joinPath(td, exeName)
     wr := io.writeFile(srcPath, src)
@@ -302,7 +304,7 @@ func runMathProbe(a: *mem.Arena, tag: string, optLevel: i32) {
     while i < 5 {
         r := runMathCase(exePath, panicModes[i])
         assertEq(r.exitCode, i32(1))
-        assert(bytes.strContains(r.stderr, "panic: clamp:"), panicModes[i])
+        assert(r.stderr.contains("panic: clamp:"), panicModes[i])
         i = i + 1
     }
 
@@ -353,7 +355,7 @@ func test_math_no_libm_when_unused_on_linux() {
         return
     }
     if rr.exitCode == i32(0) {
-        assert(!bytes.strContains(rr.stdout, "libm.so"), "binary without libm math must not link libm.so")
+        assert(!rr.stdout.contains("libm.so"), "binary without libm math must not link libm.so")
     }
     rmExe := os.removeFile(exePath)
     if rmExe == error { }

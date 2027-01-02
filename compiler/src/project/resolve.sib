@@ -28,11 +28,11 @@ pub {
 }
 
 func isAbsPath(p: string) bool {
-    n := bytes.strLen(p)
+    n := p.len()
     if n == 0 { return false }
-    b0 := bytes.strByteAt(p, 0)
+    b0 := p.byteAt(0)
     if b0 == '/' || b0 == '\\' { return true }
-    if n >= 2 && bytes.strByteAt(p, 1) == ':' { return true }
+    if n >= 2 && p.byteAt(1) == ':' { return true }
     false
 }
 
@@ -68,8 +68,8 @@ func bestEffortRmDir(p: string) {
 }
 
 func resolveGithubDep(a: *mem.Arena, d: *gtt.DepSpec, roots: *arena_list.ArenaList, errOut: *string) bool {
-    parts := bytes.strSplit(d.name, "/")
-    if parts.len() != 3 || parts.get(0) != "github" || bytes.strLen(parts.get(1)) == 0 || bytes.strLen(parts.get(2)) == 0 {
+    parts := d.name.split("/")
+    if parts.len() != 3 || parts.get(0) != "github" || parts.get(1).len() == 0 || parts.get(2).len() == 0 {
         *errOut = arena_list.arenaConcat(a, "invalid GitHub dependency name (expected github/owner/repo): ", d.name)
         return false
     }
@@ -129,7 +129,7 @@ func resolveGithubDep(a: *mem.Arena, d: *gtt.DepSpec, roots: *arena_list.ArenaLi
             *errOut = arena_list.arenaConcat(a, "failed to fetch tags for ", d.name)
             return false
         }
-        if apiRes.exitCode != 0 || bytes.strLen(apiRes.stdout) == 0 {
+        if apiRes.exitCode != 0 || apiRes.stdout.len() == 0 {
             *errOut = arena_list.arenaConcat(a, "failed to fetch tags for ", d.name)
             return false
         }
@@ -178,7 +178,7 @@ func resolveGithubDep(a: *mem.Arena, d: *gtt.DepSpec, roots: *arena_list.ArenaLi
         destDir := os.joinPath(cacheBase, bestTag)
         if !os.isDir(destDir) {
             tmpDir := os.makeTempDir("sibe-dep-")
-            if bytes.strLen(tmpDir) == 0 {
+            if tmpDir.len() == 0 {
                 *errOut = "failed to create temp directory for dependency download"
                 return false
             }
@@ -233,7 +233,7 @@ func resolveGithubDep(a: *mem.Arena, d: *gtt.DepSpec, roots: *arena_list.ArenaLi
             *errOut = arena_list.arenaDupStr(a, dm.err)
             return false
         }
-        if bytes.strLen(dm.pkg.entry) > 0 {
+        if dm.pkg.entry.len() > 0 {
             entResolved := resolveFromBase(a, bestDir, dm.pkg.entry)
             entDir := os.dirName(entResolved)
             if os.isDir(entDir) {
@@ -269,7 +269,7 @@ func resolveDepRoots(a: *mem.Arena, m: *gtt.Manifest, projDir: string, errOut: *
             dr.name = arena_list.arenaDupStr(a, d.name)
             dr.dir = arena_list.arenaDupStr(a, depDir)
             unsafe roots.push(dr as *u8)
-        } else if !d.isNative && bytes.strStartsWith(d.name, "github/") {
+        } else if !d.isNative && d.name.startsWith("github/") {
             if !resolveGithubDep(a, d, roots, errOut) {
                 return roots
             }
@@ -286,7 +286,7 @@ func findManifestUpRec(a: *mem.Arena, cur: string, steps: i32) ?string {
         return arena_list.arenaDupStr(a, cand)
     }
     parent := os.dirName(cur)
-    if bytes.strLen(parent) == 0 || parent == cur {
+    if parent.len() == 0 || parent == cur {
         return null
     }
     nextCur := arena_list.arenaDupStr(a, parent)
@@ -309,7 +309,7 @@ pub {
         res.depRoots = arena_list.newArenaList(a, 4)
 
         let cwd: string = cwdArg
-        if bytes.strLen(cwd) == 0 {
+        if cwd.len() == 0 {
             wdOpt := os.workDir()
             cwd = if wdOpt != null : arena_list.arenaDupStr(a, wdOpt) ? "."
         }
@@ -317,9 +317,9 @@ pub {
 
         // 1. Explicit .sib file path (at root or any subfolder)
         let isExplicitFile: bool = false
-        if bytes.strLen(tgt) > 0 {
+        if tgt.len() > 0 {
             candFile := resolveFromBase(a, cwd, tgt)
-            if bytes.strEndsWith(tgt, ".sib") || isRegularFile(candFile) {
+            if tgt.endsWith(".sib") || isRegularFile(candFile) {
                 isExplicitFile = true
                 if !isRegularFile(candFile) {
                     res.ok = false
@@ -344,7 +344,7 @@ pub {
                     res.projectDir = arena_list.arenaDupStr(a, os.dirName(mPath))
                     res.manifest = m
                     res.depRoots = resolveDepRoots(a, m, res.projectDir, &depErr)
-                    if bytes.strLen(depErr) > 0 {
+                    if depErr.len() > 0 {
                         res.ok = false
                         res.err = arena_list.arenaDupStr(a, depErr)
                         return res
@@ -357,7 +357,7 @@ pub {
 
         // 2. Directory path or omitted target
         let projDir: string = arena_list.arenaDupStr(a, cwd)
-        if bytes.strLen(tgt) > 0 && !isExplicitFile {
+        if tgt.len() > 0 && !isExplicitFile {
             projDir = resolveFromBase(a, cwd, tgt)
             if !os.isDir(projDir) {
                 res.ok = false
@@ -383,13 +383,13 @@ pub {
             res.manifestPath = arena_list.arenaDupStr(a, mPath)
             res.manifest = m
             res.depRoots = resolveDepRoots(a, m, projDir, &depErr)
-            if bytes.strLen(depErr) > 0 {
+            if depErr.len() > 0 {
                 res.ok = false
                 res.err = arena_list.arenaDupStr(a, depErr)
                 return res
             }
             ent := arena_list.arenaTrim(a, m.pkg.entry)
-            if bytes.strLen(ent) > 0 {
+            if ent.len() > 0 {
                 entPath := resolveFromBase(a, projDir, ent)
                 if !isRegularFile(entPath) {
                     res.ok = false

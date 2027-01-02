@@ -114,7 +114,7 @@ func bytesToTextChecked(b: *bytes.Bytes) ?string {
 }
 
 func hasControlOrNewline(s: string) bool {
-    n := bytes.strLen(s)
+    n := s.len()
     unsafe p := __str_to_ptr(s)
     let i: usize = 0
     while i < n {
@@ -142,7 +142,7 @@ func tryWriteStreamBytes(s: *net.TcpStream, buf: *bytes.Bytes) {
 }
 
 func parsePortInRange(s: string, minPort: u64) ?u16 {
-    n := bytes.strLen(s)
+    n := s.len()
     if n == 0 || n > 5 {
         return null
     }
@@ -157,20 +157,28 @@ func parsePortInRange(s: string, minPort: u64) ?u16 {
     u16(v)
 }
 
+func sliceStr(s: string, start: usize, end: usize) string {
+    r := s.slice(start, end)
+    if r == null {
+        return ""
+    }
+    r
+}
+
 func parseBindAddr(addr: string) ParsedAddr {
-    trimmed := bytes.strTrim(addr)
-    tlen := bytes.strLen(trimmed)
+    trimmed := addr.trim()
+    tlen := trimmed.len()
     if tlen == 0 {
         return ParsedAddr{ok: false, errMsg: "empty listen address", host: "", port: 0}
     }
-    colon := bytes.strIndexOfByte(trimmed, ':')
-    if colon < 0 {
+    colonOpt := trimmed.indexOf(":")
+    if colonOpt == null {
         return ParsedAddr{ok: false, errMsg: "listen address must be host:port", host: "", port: 0}
     }
-    cidx := usize(colon)
-    hostPart := bytes.strSlice(trimmed, 0, cidx)
-    portPart := bytes.strSlice(trimmed, cidx + 1, tlen)
-    if bytes.strIndexOfByte(portPart, ':') >= 0 {
+    let cidx: usize = colonOpt
+    hostPart := sliceStr(trimmed, 0, cidx)
+    portPart := sliceStr(trimmed, cidx + 1, tlen)
+    if portPart.indexOf(":") != null {
         return ParsedAddr{ok: false, errMsg: "invalid listen address", host: "", port: 0}
     }
     portOpt := parsePortInRange(portPart, 0)
@@ -178,50 +186,52 @@ func parseBindAddr(addr: string) ParsedAddr {
         return ParsedAddr{ok: false, errMsg: "invalid listen port", host: "", port: 0}
     }
     let p: u16 = portOpt
-    host := if bytes.strLen(hostPart) == 0 : "0.0.0.0" ? hostPart
+    host := if hostPart.len() == 0 : "0.0.0.0" ? hostPart
     ParsedAddr{ok: true, errMsg: "", host: host.copy(), port: p}
 }
 
 func parseHttpUrl(url: string) ParsedUrl {
-    trimmed := bytes.strTrim(url)
-    tlen := bytes.strLen(trimmed)
+    trimmed := url.trim()
+    tlen := trimmed.len()
     if tlen == 0 {
         return ParsedUrl{ok: false, errMsg: "empty URL", host: "", port: 0, target: "", path: "", query: ""}
     }
     if hasControlOrNewline(trimmed) {
         return ParsedUrl{ok: false, errMsg: "URL contains invalid control characters", host: "", port: 0, target: "", path: "", query: ""}
     }
-    if bytes.strStartsWith(trimmed, "https://") {
+    if trimmed.startsWith("https://") {
         return ParsedUrl{ok: false, errMsg: "https:// is not supported yet (TLS deferred to std/net)", host: "", port: 0, target: "", path: "", query: ""}
     }
-    if !bytes.strStartsWith(trimmed, "http://") {
+    if !trimmed.startsWith("http://") {
         return ParsedUrl{ok: false, errMsg: "URL must start with http://", host: "", port: 0, target: "", path: "", query: ""}
     }
-    rest := bytes.strSlice(trimmed, 7, tlen)
-    rlen := bytes.strLen(rest)
+    rest := sliceStr(trimmed, 7, tlen)
+    rlen := rest.len()
     if rlen == 0 {
         return ParsedUrl{ok: false, errMsg: "missing host in URL", host: "", port: 0, target: "", path: "", query: ""}
     }
-    slash := bytes.strIndexOfByte(rest, '/')
-    qmark := bytes.strIndexOfByte(rest, '?')
+    slashOpt := rest.indexOf("/")
+    qmarkOpt := rest.indexOf("?")
     let authEnd: usize = rlen
-    if slash >= 0 {
-        authEnd = usize(slash)
-    } else if qmark >= 0 {
-        authEnd = usize(qmark)
+    if slashOpt != null {
+        let sl: usize = slashOpt
+        authEnd = sl
+    } else if qmarkOpt != null {
+        let qm: usize = qmarkOpt
+        authEnd = qm
     }
-    authority := bytes.strSlice(rest, 0, authEnd)
-    alen := bytes.strLen(authority)
+    authority := sliceStr(rest, 0, authEnd)
+    alen := authority.len()
     if alen == 0 {
         return ParsedUrl{ok: false, errMsg: "missing host in URL", host: "", port: 0, target: "", path: "", query: ""}
     }
     let host: string = authority
     let port: u16 = 80
-    colon := bytes.strIndexOfByte(authority, ':')
-    if colon >= 0 {
-        ci := usize(colon)
-        host = bytes.strSlice(authority, 0, ci)
-        portStr := bytes.strSlice(authority, ci + 1, alen)
+    colonOpt := authority.indexOf(":")
+    if colonOpt != null {
+        let ci: usize = colonOpt
+        host = sliceStr(authority, 0, ci)
+        portStr := sliceStr(authority, ci + 1, alen)
         pOpt := parsePortInRange(portStr, 1)
         if pOpt == null {
             return ParsedUrl{ok: false, errMsg: "invalid port in URL", host: "", port: 0, target: "", path: "", query: ""}
@@ -229,27 +239,27 @@ func parseHttpUrl(url: string) ParsedUrl {
         let pv: u16 = pOpt
         port = pv
     }
-    if bytes.strLen(host) == 0 {
+    if host.len() == 0 {
         return ParsedUrl{ok: false, errMsg: "empty host in URL", host: "", port: 0, target: "", path: "", query: ""}
     }
     let target: string = "/"
     if authEnd < rlen {
-        rawTail := bytes.strSlice(rest, authEnd, rlen)
-        if bytes.strStartsWith(rawTail, "?") {
-            target = bytes.strConcat("/", rawTail)
+        rawTail := sliceStr(rest, authEnd, rlen)
+        if rawTail.startsWith("?") {
+            target = format("/{}", rawTail)
         } else {
             target = rawTail
         }
     }
     let path: string = target
     let query: string = ""
-    tq := bytes.strIndexOfByte(target, '?')
-    if tq >= 0 {
-        qi := usize(tq)
-        path = bytes.strSlice(target, 0, qi)
-        query = bytes.strSlice(target, qi + 1, bytes.strLen(target))
+    tqOpt := target.indexOf("?")
+    if tqOpt != null {
+        let qi: usize = tqOpt
+        path = sliceStr(target, 0, qi)
+        query = sliceStr(target, qi + 1, target.len())
     }
-    ParsedUrl{ok: true, errMsg: "", host: host, port: port, target: target, path: path, query: query}
+    ParsedUrl{ok: true, errMsg: "", host: host.copy(), port: port, target: target.copy(), path: path.copy(), query: query.copy()}
 }
 
 func findHeaderBoundary(raw: *u8, len: usize, bodyStartOut: *usize) isize {
@@ -304,24 +314,27 @@ func readUntilHeaders(stream: *net.TcpStream, buf: *bytes.Bytes) ParsedHead {
     ParsedHead{ok: false, errMsg: "HTTP headers exceed 64 KiB limit", headerEnd: 0, bodyStart: 0, rawHead: ""}
 }
 
-func parseHeaderLines(lines: *list.StrList, startIdx: usize, headers: *map.StrMap) bool {
+func parseHeaderLines(lines: *List<string>, startIdx: usize, headers: *map.StrMap) bool {
     let i: usize = startIdx
     while i < lines.len() {
         rawLine := lines.get(i)
-        line := bytes.strTrimRight(rawLine)
-        if bytes.strLen(line) == 0 {
+        line := rawLine.trimEnd()
+        if line.len() == 0 {
             i = i + 1
             continue
         }
-        colon := bytes.strIndexOfByte(line, ':')
-        if colon <= 0 {
+        colonOpt := line.indexOf(":")
+        if colonOpt == null {
             return false
         }
-        cidx := usize(colon)
-        rawKey := bytes.strSlice(line, 0, cidx)
-        key := bytes.strToLower(bytes.strTrim(rawKey))
-        rawVal := bytes.strSlice(line, cidx + 1, bytes.strLen(line))
-        val := bytes.strTrim(rawVal)
+        let cidx: usize = colonOpt
+        if cidx == 0 {
+            return false
+        }
+        rawKey := sliceStr(line, 0, cidx)
+        key := rawKey.trim().toLower()
+        rawVal := sliceStr(line, cidx + 1, line.len())
+        val := rawVal.trim()
         headers.setStr(key, val.copy())
         i = i + 1
     }
@@ -346,14 +359,15 @@ func readExactBody(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize, 
 }
 
 func parseHexSize(s: string) ?usize {
-    trimmed := bytes.strTrim(s)
-    semi := bytes.strIndexOfByte(trimmed, ';')
+    trimmed := s.trim()
+    semiOpt := trimmed.indexOf(";")
     let pure: string = trimmed
-    if semi >= 0 {
-        semiPart := bytes.strSlice(trimmed, 0, usize(semi))
-        pure = bytes.strTrim(semiPart).copy()
+    if semiOpt != null {
+        let semi: usize = semiOpt
+        semiPart := sliceStr(trimmed, 0, semi)
+        pure = semiPart.trim().copy()
     }
-    n := bytes.strLen(pure)
+    n := pure.len()
     if n == 0 || n > 12 {
         return null
     }
@@ -465,7 +479,7 @@ func readUntilEofBody(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usiz
 func readBodyByHeaders(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize, hdrs: *map.StrMap, allowEof: bool, errOut: *string) ?bytes.Bytes {
     teOpt := hdrs.getStr("transfer-encoding")
     clOpt := hdrs.getStr("content-length")
-    if teOpt != null && bytes.strContains(bytes.strToLower(teOpt), "chunked") {
+    if teOpt != null && teOpt.toLower().contains("chunked") {
         bOpt := readChunkedBody(stream, buf, bodyStart)
         if bOpt == null {
             *errOut = "malformed chunked HTTP body"
@@ -521,7 +535,7 @@ pub {
 
     func responseBytes(status: i32, body:: bytes.Bytes, contentType:: string = "application/octet-stream") Response {
         let headers: map.StrMap = map.newStrMap()
-        if bytes.strLen(contentType) > 0 {
+        if contentType.len() > 0 {
             headers.setStr("content-type", contentType)
         }
         Response{
@@ -549,8 +563,8 @@ pub {
     }
 
     func requestBytes(method: string, url: string, body: *bytes.Bytes, contentType: string = "", headers: ?*map.StrMap = null, timeoutMs: i64 = 5000) !Response {
-        mUpper := bytes.strToUpper(bytes.strTrim(method))
-        if bytes.strLen(mUpper) == 0 || hasControlOrNewline(mUpper) {
+        mUpper := method.trim().toUpper()
+        if mUpper.len() == 0 || hasControlOrNewline(mUpper) {
             return error(22, "invalid HTTP method")
         }
         u := parseHttpUrl(url)
@@ -563,7 +577,7 @@ pub {
 
         sRes := net.connect(u.host, u.port)
         if sRes == error {
-            return error(sRes.code, bytes.strConcat("failed to connect to ", u.host))
+            return error(sRes.code, format("failed to connect to {}", u.host))
         }
         let stream: net.TcpStream = sRes
         tmo := if timeoutMs <= 0 : DEFAULT_HTTP_TIMEOUT_MS ? timeoutMs
@@ -603,7 +617,7 @@ pub {
                         stream.close()
                         return error(22, "header value contains CR/LF or NUL")
                     }
-                    kl := bytes.strToLower(k)
+                    kl := k.toLower()
                     if kl == "content-type" { hasContentType = true }
                     if kl == "content-length" { hasContentLength = true }
                     if kl != "host" && kl != "connection" {
@@ -616,7 +630,7 @@ pub {
                 ki = ki + 1
             }
         }
-        if bytes.strLen(contentType) > 0 && !hasContentType {
+        if contentType.len() > 0 && !hasContentType {
             if hasControlOrNewline(contentType) {
                 stream.close()
                 return error(22, "content-type contains CR/LF or NUL")
@@ -651,30 +665,32 @@ pub {
             return error(5, head.errMsg.copy())
         }
 
-        let lines: list.StrList = bytes.strSplit(head.rawHead, "\n")
+        let lines: List<string> = head.rawHead.split("\n")
         if lines.len() == 0 {
             stream.close()
             return error(22, "empty HTTP response")
         }
-        statusLine := bytes.strTrimRight(lines.get(0))
-        if !bytes.strStartsWith(statusLine, "HTTP/1.") {
+        statusLine := lines.get(0).trimEnd()
+        if !statusLine.startsWith("HTTP/1.") {
             stream.close()
             return error(22, "invalid HTTP status line")
         }
-        sp1 := bytes.strIndexOfByte(statusLine, ' ')
-        if sp1 < 0 {
+        sp1Opt := statusLine.indexOf(" ")
+        if sp1Opt == null {
             stream.close()
             return error(22, "malformed HTTP status line")
         }
-        afterVerRaw := bytes.strSlice(statusLine, usize(sp1) + 1, bytes.strLen(statusLine))
-        afterVer := bytes.strTrimLeft(afterVerRaw)
+        let sp1: usize = sp1Opt
+        afterVerRaw := sliceStr(statusLine, sp1 + 1, statusLine.len())
+        afterVer := afterVerRaw.trimStart()
         let codeStr: string = afterVer
         let reason: string = ""
-        sp2 := bytes.strIndexOfByte(afterVer, ' ')
-        if sp2 >= 0 {
-            codeStr = bytes.strSlice(afterVer, 0, usize(sp2))
-            reasonRaw := bytes.strSlice(afterVer, usize(sp2) + 1, bytes.strLen(afterVer))
-            reason = bytes.strTrim(reasonRaw).copy()
+        sp2Opt := afterVer.indexOf(" ")
+        if sp2Opt != null {
+            let sp2: usize = sp2Opt
+            codeStr = sliceStr(afterVer, 0, sp2)
+            reasonRaw := sliceStr(afterVer, sp2 + 1, afterVer.len())
+            reason = reasonRaw.trim().copy()
         }
         codeOpt := bytes.parseU64(codeStr)
         if codeOpt == null {
@@ -714,7 +730,7 @@ pub {
         }
 
         stream.close()
-        finalReason := if bytes.strLen(reason) > 0 : reason.copy() ? reasonPhrase(i32(statusCode64))
+        finalReason := if reason.len() > 0 : reason.copy() ? reasonPhrase(i32(statusCode64))
         Response{
             status: i32(statusCode64),
             reason: finalReason,
@@ -760,7 +776,7 @@ pub {
 
 pub impl Request {
     func header(self: *Request, name: string) ?string {
-        self.headers.getStr(bytes.strToLower(name))
+        self.headers.getStr(name.toLower())
     }
 
     // Returns the body as text, or `null` if the payload contains any interior `\0` byte
@@ -772,14 +788,14 @@ pub impl Request {
 
 pub impl Response {
     func header(self: *Response, name: string) ?string {
-        self.headers.getStr(bytes.strToLower(name))
+        self.headers.getStr(name.toLower())
     }
 
     func setHeader(self: *Response, name: string, value:: string) {
         if hasControlOrNewline(name) || hasControlOrNewline(value) {
             return
         }
-        self.headers.setStr(bytes.strToLower(name), value)
+        self.headers.setStr(name.toLower(), value)
     }
 
     // Returns the body as text, or `null` if the payload contains any interior `\0` byte
@@ -790,7 +806,7 @@ pub impl Response {
 }
 
 func formatHttpResponse(resp: *Response) bytes.Bytes {
-    reason := if bytes.strLen(resp.reason) > 0 : resp.reason ? reasonPhrase(resp.status)
+    reason := if resp.reason.len() > 0 : resp.reason ? reasonPhrase(resp.status)
     blen := resp.body.len()
     let out: bytes.Bytes = bytes.withCap(192 + blen)
     out.appendStr("HTTP/1.1 ")
@@ -809,7 +825,7 @@ func formatHttpResponse(resp: *Response) bytes.Bytes {
         if vOpt != null {
             let v: string = vOpt
             if !hasControlOrNewline(k) && !hasControlOrNewline(v) {
-                kl := bytes.strToLower(k)
+                kl := k.toLower()
                 if kl == "connection" { hasConn = true }
                 if kl == "content-length" { hasLen = true }
                 out.appendStr(k)
@@ -844,19 +860,19 @@ func readServerRequest(stream: *net.TcpStream) ?Request {
     if !head.ok {
         return null
     }
-    let lines: list.StrList = bytes.strSplit(head.rawHead, "\n")
+    let lines: List<string> = head.rawHead.split("\n")
     if lines.len() == 0 {
         return null
     }
-    reqLine := bytes.strTrimRight(lines.get(0))
-    parts := bytes.strSplit(reqLine, " ")
+    reqLine := lines.get(0).trimEnd()
+    parts := reqLine.split(" ")
     if parts.len() != 3 {
         return null
     }
-    method := bytes.strToUpper(parts.get(0))
+    method := parts.get(0).toUpper()
     rawTarget := parts.get(1)
     version := parts.get(2)
-    if bytes.strLen(method) == 0 || bytes.strLen(rawTarget) == 0 || !bytes.strStartsWith(version, "HTTP/1.") {
+    if method.len() == 0 || rawTarget.len() == 0 || !version.startsWith("HTTP/1.") {
         return null
     }
 
@@ -871,11 +887,11 @@ func readServerRequest(stream: *net.TcpStream) ?Request {
 
     let path: string = rawTarget.copy()
     let query: string = ""
-    qmark := bytes.strIndexOfByte(rawTarget, '?')
-    if qmark >= 0 {
-        qi := usize(qmark)
-        path = bytes.strSlice(rawTarget, 0, qi)
-        query = bytes.strSlice(rawTarget, qi + 1, bytes.strLen(rawTarget))
+    qmarkOpt := rawTarget.indexOf("?")
+    if qmarkOpt != null {
+        let qi: usize = qmarkOpt
+        path = sliceStr(rawTarget, 0, qi).copy()
+        query = sliceStr(rawTarget, qi + 1, rawTarget.len()).copy()
     }
 
     let reqBody: bytes.Bytes = bytes.withCap(16)
@@ -911,7 +927,7 @@ pub impl Server {
 
     func handle(self: *Server, method: string, path:: string, handler: func(Request) Response) {
         unsafe r := box(Route{
-            method: bytes.strToUpper(bytes.strTrim(method)),
+            method: method.trim().toUpper(),
             path: path,
             handler: handler
         })

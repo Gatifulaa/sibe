@@ -73,7 +73,7 @@ func releaseBoolSlot(raw: *u8) {
 }
 
 func allocStrBuf(val: string, outLen: *usize, outCap: *usize) *u8 {
-    n := bytes.strLen(val)
+    n := val.len()
     cap := n + 1
     unsafe buf := __alloc(cap)
     unsafe if __ptr_to_usize(buf) == 0 {
@@ -155,15 +155,19 @@ func releaseStrSlot(raw: *u8) {
 }
 
 func normalizeOptName(name: string) string {
-    n := bytes.strLen(name)
+    n := name.len()
     let clean: string = name.copy()
-    if n >= 2 && bytes.strStartsWith(name, "--") {
-        clean = bytes.strSlice(name, 2, n)
+    if n >= 2 && name.startsWith("--") {
+        sOpt := name.slice(2, n)
+        if sOpt != null {
+            let sv: string = sOpt
+            clean = sv.copy()
+        }
     }
-    if bytes.strLen(clean) == 0 {
+    if clean.len() == 0 {
         panic("std/args: option name must not be empty")
     }
-    if bytes.strIndexOfByte(clean, '=') >= 0 {
+    if clean.indexOf("=") != null {
         panic("std/args: option name must not contain '='")
     }
     if clean == "help" {
@@ -330,7 +334,7 @@ pub impl Parser {
         out.appendStr("Usage: ")
         out.appendStr(p.name)
         out.appendStr(" [OPTIONS]\n")
-        if bytes.strLen(p.description) > 0 {
+        if p.description.len() > 0 {
             out.appendStr(p.description)
             out.push('\n')
         }
@@ -345,7 +349,7 @@ pub impl Parser {
             out.appendStr(nm)
             if kind == OPT_INT {
                 out.appendStr(" <int>   ")
-                if bytes.strLen(hlp) > 0 {
+                if hlp.len() > 0 {
                     out.appendStr(hlp)
                     out.push(' ')
                 }
@@ -354,7 +358,7 @@ pub impl Parser {
                 out.appendStr(")\n")
             } else if kind == OPT_STR {
                 out.appendStr(" <string>  ")
-                if bytes.strLen(hlp) > 0 {
+                if hlp.len() > 0 {
                     out.appendStr(hlp)
                     out.push(' ')
                 }
@@ -406,17 +410,30 @@ pub impl Parser {
                 print("{}", p.usage())
                 return true
             }
-            tlen := bytes.strLen(tok)
-            if tlen > 2 && bytes.strStartsWith(tok, "--") {
-                rest := bytes.strSlice(tok, 2, tlen)
-                eqIdx := bytes.strIndexOfByte(rest, '=')
+            tlen := tok.len()
+            if tlen > 2 && tok.startsWith("--") {
+                restOpt := tok.slice(2, tlen)
+                if restOpt == null {
+                    return error("invalid option")
+                }
+                let rest: string = restOpt
+                eqOpt := rest.indexOf("=")
                 let optName: string = ""
                 let hasEq: bool = false
                 let eqVal: string = ""
-                if eqIdx >= 0 {
+                if eqOpt != null {
+                    let eqIdx: usize = eqOpt
                     hasEq = true
-                    optName = bytes.strSlice(rest, 0, usize(eqIdx))
-                    eqVal = bytes.strSlice(rest, usize(eqIdx) + 1, bytes.strLen(rest))
+                    nOpt := rest.slice(0, eqIdx)
+                    if nOpt != null {
+                        let nv: string = nOpt
+                        optName = nv.copy()
+                    }
+                    vOpt := rest.slice(eqIdx + 1, rest.len())
+                    if vOpt != null {
+                        let vv: string = vOpt
+                        eqVal = vv.copy()
+                    }
                 } else {
                     optName = rest.copy()
                 }
@@ -462,7 +479,7 @@ pub impl Parser {
                 i = i + 1
                 continue
             }
-            if tlen > 1 && bytes.strByteAt(tok, 0) == '-' {
+            if tlen > 1 && tok.byteAt(0) == '-' {
                 return error(format("unknown option '{}'", tok))
             }
             p.pos.push(tok.copy())

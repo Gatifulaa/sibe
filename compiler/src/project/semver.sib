@@ -38,16 +38,16 @@ pub {
 }
 
 func parseNonNegPart(a: *mem.Arena, s: string) ?i64 {
-    n := bytes.strLen(s)
+    n := s.len()
     if n == 0 {
         return null
     }
-    if n > 1 && bytes.strByteAt(s, 0) == '0' {
+    if n > 1 && s.byteAt(0) == '0' {
         return null
     }
     let i: usize = 0
     while i < n {
-        ch := bytes.strByteAt(s, i)
+        ch := s.byteAt(i)
         if ch < '0' || ch > '9' {
             return null
         }
@@ -57,10 +57,10 @@ func parseNonNegPart(a: *mem.Arena, s: string) ?i64 {
 }
 
 func findByte(s: string, ch: u8, start: usize) usize {
-    n := bytes.strLen(s)
+    n := s.len()
     let i: usize = start
     while i < n {
-        if bytes.strByteAt(s, i) == ch {
+        if s.byteAt(i) == ch {
             return i
         }
         i = i + 1
@@ -85,14 +85,14 @@ func isWildcardStr(s: string) bool {
 
 func parseWildcardInto(a: *mem.Arena, tok: string, list: *arena_list.ArenaList) string {
     let s: string = tok
-    if bytes.strStartsWith(s, "v") {
-        s = arena_list.arenaSlice(a, s, 1, bytes.strLen(s))
+    if s.startsWith("v") {
+        s = arena_list.arenaSlice(a, s, 1, s.len())
     }
     if isWildcardStr(s) {
         addComp(a, list, CMP_GTE, SemVer{major: 0, minor: 0, patch: 0, pre: ""})
         return ""
     }
-    n := bytes.strLen(s)
+    n := s.len()
     d1 := findByte(s, '.', 0)
     if d1 >= n {
         return "invalid wildcard version constraint"
@@ -157,10 +157,10 @@ func parseWildcardInto(a: *mem.Arena, tok: string, list: *arena_list.ArenaList) 
 }
 
 func hasWildcardChar(s: string) bool {
-    n := bytes.strLen(s)
+    n := s.len()
     let i: usize = 0
     while i < n {
-        ch := bytes.strByteAt(s, i)
+        ch := s.byteAt(i)
         if ch == '*' || ch == 'x' || ch == 'X' {
             return true
         }
@@ -170,38 +170,38 @@ func hasWildcardChar(s: string) bool {
 }
 
 func parseConstraintToken(a: *mem.Arena, tok: string, list: *arena_list.ArenaList) string {
-    tlen := bytes.strLen(tok)
-    if bytes.strStartsWith(tok, ">=") {
+    tlen := tok.len()
+    if tok.startsWith(">=") {
         r := parseSemVer(a, arena_list.arenaSlice(a, tok, 2, tlen))
         if !r.ok { return r.err.copy() }
         addComp(a, list, CMP_GTE, cloneSemVer(&r.ver))
         return ""
     }
-    if bytes.strStartsWith(tok, "<=") {
+    if tok.startsWith("<=") {
         r := parseSemVer(a, arena_list.arenaSlice(a, tok, 2, tlen))
         if !r.ok { return r.err.copy() }
         addComp(a, list, CMP_LTE, cloneSemVer(&r.ver))
         return ""
     }
-    if bytes.strStartsWith(tok, ">") {
+    if tok.startsWith(">") {
         r := parseSemVer(a, arena_list.arenaSlice(a, tok, 1, tlen))
         if !r.ok { return r.err.copy() }
         addComp(a, list, CMP_GT, cloneSemVer(&r.ver))
         return ""
     }
-    if bytes.strStartsWith(tok, "<") {
+    if tok.startsWith("<") {
         r := parseSemVer(a, arena_list.arenaSlice(a, tok, 1, tlen))
         if !r.ok { return r.err.copy() }
         addComp(a, list, CMP_LT, cloneSemVer(&r.ver))
         return ""
     }
-    if bytes.strStartsWith(tok, "=") {
+    if tok.startsWith("=") {
         r := parseSemVer(a, arena_list.arenaSlice(a, tok, 1, tlen))
         if !r.ok { return r.err.copy() }
         addComp(a, list, CMP_EQ, cloneSemVer(&r.ver))
         return ""
     }
-    if bytes.strStartsWith(tok, "^") {
+    if tok.startsWith("^") {
         r := parseSemVer(a, arena_list.arenaSlice(a, tok, 1, tlen))
         if !r.ok { return r.err.copy() }
         addComp(a, list, CMP_GTE, cloneSemVer(&r.ver))
@@ -214,7 +214,7 @@ func parseConstraintToken(a: *mem.Arena, tok: string, list: *arena_list.ArenaLis
         }
         return ""
     }
-    if bytes.strStartsWith(tok, "~") {
+    if tok.startsWith("~") {
         r := parseSemVer(a, arena_list.arenaSlice(a, tok, 1, tlen))
         if !r.ok { return r.err.copy() }
         addComp(a, list, CMP_GTE, cloneSemVer(&r.ver))
@@ -238,16 +238,16 @@ pub {
         if lhs.minor > rhs.minor { return 1 }
         if lhs.patch < rhs.patch { return -1 }
         if lhs.patch > rhs.patch { return 1 }
-        la := bytes.strLen(lhs.pre)
-        lb := bytes.strLen(rhs.pre)
+        la := lhs.pre.len()
+        lb := rhs.pre.len()
         if la == 0 && lb == 0 { return 0 }
         if la == 0 { return 1 }
         if lb == 0 { return -1 }
         minN := if la < lb : la ? lb
         let i: usize = 0
         while i < minN {
-            ca := bytes.strByteAt(lhs.pre, i)
-            cb := bytes.strByteAt(rhs.pre, i)
+            ca := lhs.pre.byteAt(i)
+            cb := rhs.pre.byteAt(i)
             if ca < cb { return -1 }
             if ca > cb { return 1 }
             i = i + 1
@@ -259,23 +259,23 @@ pub {
 
     func parseSemVer(a: *mem.Arena, raw: string) SemVerParseResult {
         s0 := arena_list.arenaTrim(a, raw)
-        s1 := if bytes.strStartsWith(s0, "v") : arena_list.arenaSlice(a, s0, 1, bytes.strLen(s0)) ? s0
-        if bytes.strLen(s1) == 0 {
+        s1 := if s0.startsWith("v") : arena_list.arenaSlice(a, s0, 1, s0.len()) ? s0
+        if s1.len() == 0 {
             return SemVerParseResult{ok: false, ver: SemVer{major: 0, minor: 0, patch: 0, pre: ""}, err: "empty semantic version"}
         }
         plusPos := findByte(s1, '+', 0)
-        s2 := if plusPos < bytes.strLen(s1) : arena_list.arenaSlice(a, s1, 0, plusPos) ? s1
+        s2 := if plusPos < s1.len() : arena_list.arenaSlice(a, s1, 0, plusPos) ? s1
         let pre: string = ""
         dashPos := findByte(s2, '-', 0)
         let s: string = s2
-        if dashPos < bytes.strLen(s2) {
-            pre = arena_list.arenaSlice(a, s2, dashPos + 1, bytes.strLen(s2))
-            if bytes.strLen(pre) == 0 {
+        if dashPos < s2.len() {
+            pre = arena_list.arenaSlice(a, s2, dashPos + 1, s2.len())
+            if pre.len() == 0 {
                 return SemVerParseResult{ok: false, ver: SemVer{major: 0, minor: 0, patch: 0, pre: ""}, err: "invalid empty pre-release suffix"}
             }
             s = arena_list.arenaSlice(a, s2, 0, dashPos)
         }
-        n := bytes.strLen(s)
+        n := s.len()
         d1 := findByte(s, '.', 0)
         d2 := if d1 < n : findByte(s, '.', d1 + 1) ? n
         if d1 >= n || d2 >= n || findByte(s, '.', d2 + 1) < n {
@@ -300,14 +300,14 @@ pub {
     func parseConstraint(a: *mem.Arena, raw: string) Constraint {
         s := arena_list.arenaTrim(a, raw)
         items := arena_list.newArenaList(a, 4)
-        n := bytes.strLen(s)
+        n := s.len()
         if n == 0 {
             return Constraint{ok: false, raw: raw.copy(), items: items, err: "empty version constraint"}
         }
         let i: usize = 0
         while i < n {
             while i < n {
-                ch := bytes.strByteAt(s, i)
+                ch := s.byteAt(i)
                 if ch == ' ' || ch == '\t' || ch == ',' {
                     i = i + 1
                 } else {
@@ -317,17 +317,17 @@ pub {
             if i >= n { break }
             start := i
             // Keep standalone operator joined with following version token (e.g. '>= 1.2.0')
-            if bytes.strByteAt(s, i) == '>' || bytes.strByteAt(s, i) == '<' || bytes.strByteAt(s, i) == '=' || bytes.strByteAt(s, i) == '^' || bytes.strByteAt(s, i) == '~' {
+            if s.byteAt(i) == '>' || s.byteAt(i) == '<' || s.byteAt(i) == '=' || s.byteAt(i) == '^' || s.byteAt(i) == '~' {
                 i = i + 1
-                if i < n && bytes.strByteAt(s, i) == '=' {
+                if i < n && s.byteAt(i) == '=' {
                     i = i + 1
                 }
-                while i < n && (bytes.strByteAt(s, i) == ' ' || bytes.strByteAt(s, i) == '\t') {
+                while i < n && (s.byteAt(i) == ' ' || s.byteAt(i) == '\t') {
                     i = i + 1
                 }
             }
             while i < n {
-                ch := bytes.strByteAt(s, i)
+                ch := s.byteAt(i)
                 if ch == ' ' || ch == '\t' || ch == ',' {
                     break
                 }
@@ -335,10 +335,10 @@ pub {
             }
             rawTok := arena_list.arenaSlice(a, s, start, i)
             // Compact any internal spaces between operator and version
-            buf := arena_list.newArenaBuf(a, bytes.strLen(rawTok))
+            buf := arena_list.newArenaBuf(a, rawTok.len())
             let j: usize = 0
-            while j < bytes.strLen(rawTok) {
-                ch := bytes.strByteAt(rawTok, j)
+            while j < rawTok.len() {
+                ch := rawTok.byteAt(j)
                 if ch != ' ' && ch != '\t' {
                     buf.push(ch)
                 }
@@ -346,7 +346,7 @@ pub {
             }
             tok := buf.toString()
             errMsg := parseConstraintToken(a, tok, items)
-            if bytes.strLen(errMsg) > 0 {
+            if errMsg.len() > 0 {
                 return Constraint{ok: false, raw: s.copy(), items: items, err: errMsg.copy()}
             }
         }

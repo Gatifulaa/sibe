@@ -43,23 +43,26 @@ func main() {
 
     txt := io.readFile(filePath)
     if txt == error : panic("failed to read sample file: err={}", txt.code)
-    println("Read {} text bytes: {}", bytes.strLen(txt), txt)
+    println("Read {} text bytes: {}", txt.len(), txt)
 
     // 3. Tokenize words with std/bytes -> std/list + std/map
     let words: list.StrList = list.newStrList()
     let counts: map.StrMap = map.newStrMap()
 
-    textLen := bytes.strLen(txt)
+    textLen := txt.len()
     let start: usize = usize(0)
     let idx: usize = usize(0)
     while idx <= textLen {
         atEnd := idx == textLen
-        isSpace := if !atEnd : bytes.isWhitespace(bytes.strByteAt(txt, idx)) ? false
+        isSpace := if !atEnd : bytes.isWhitespace(txt.byteAt(idx)) ? false
         if atEnd || isSpace {
             if idx > start {
-                w := bytes.strSlice(txt, start, idx)
-                countWord(&counts, w)
-                words.push(w)
+                wOpt := txt.slice(start, idx)
+                if wOpt != null {
+                    let w: string = wOpt
+                    countWord(&counts, w)
+                    words.push(w.copy())
+                }
             }
             start = idx + usize(1)
         }

@@ -48,7 +48,7 @@ func checkCompileErr(src: string, expectCode: string) {
     sema.analyzeProgram(an, prog)
     assert(an.errors.len() >= 1, "expected compile error")
     unsafe msg := __ptr_to_str(an.errors.get(0))
-    assert(bytes.strContains(msg, expectCode), "wrong diagnostic code")
+    assert(msg.contains(expectCode), "wrong diagnostic code")
     unsafe a.destroy()
 }
 
@@ -341,7 +341,7 @@ func test_w0001_trailing_return_warning() {
     let i: usize = 0
     while i < an.warnings.len() {
         unsafe msg := __ptr_to_str(an.warnings.get(i))
-        if bytes.strContains(msg, "W0001") {
+        if msg.contains("W0001") {
             sawW0001 = true
         }
         i = i + 1
@@ -414,7 +414,13 @@ func test_removed_legacy_std_result_structs() {
     ]
     let i: usize = 0
     while i < 7 {
-        let src: string = bytes.strConcat("import ", bytes.strConcat(mods[i], bytes.strConcat("\nfunc f(x: ", bytes.strConcat(names[i], ") {}\nfunc main() {}\n"))))
+        let sb: bytes.Bytes = bytes.withCap(64)
+        sb.appendStr("import ")
+        sb.appendStr(mods[i])
+        sb.appendStr("\nfunc f(x: ")
+        sb.appendStr(names[i])
+        sb.appendStr(") {}\nfunc main() {}\n")
+        let src: string = sb.toString()
         let p: string = os.joinPath(td, format("sibe_removed_res_{}.sib", i)).copy()
         wr := io.writeFile(p, src)
         if wr == error { panic("failed to write removed struct probe") }
@@ -425,7 +431,7 @@ func test_removed_legacy_std_result_structs() {
         rm := os.removeFile(p)
         if rm == error { }
         assert(!res.ok, format("legacy struct {} must be rejected", names[i]))
-        assert(bytes.strContains(res.err, "semantic analysis failed"), format("expected sema error for {}", names[i]))
+        assert(res.err.contains("semantic analysis failed"), format("expected sema error for {}", names[i]))
         i = i + 1
     }
 

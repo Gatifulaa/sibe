@@ -28,7 +28,7 @@ func assertS3E0212(src: string, name: string) {
     assert(an.errors.len() >= 1, name)
     if an.errors.len() >= 1 {
         unsafe msg := __ptr_to_str(an.errors.get(0))
-        assert(bytes.strContains(msg, "E0212"), name)
+        assert(msg.contains("E0212"), name)
     }
     unsafe a.destroy()
 }
@@ -89,8 +89,12 @@ func test_string_s3_layout_nul_niche_and_std() {
     assert(isPresent(emptyLit), "empty literal must not be null")
     let eb: bytes.Bytes = bytes.newBytes()
     assert(isPresent(eb.toString()), "empty Bytes.toString() must not be null")
-    let es: string = bytes.strSlice("abc", 1, 1)
-    assert(isPresent(es), "empty strSlice must not be null")
+    let esOpt: ?string = "abc".slice(1, 1)
+    assert(esOpt != null, "empty slice must not be null")
+    if esOpt != null {
+        let es: string = esOpt
+        assert(isPresent(es), "empty slice must not be null")
+    }
 
     // std/io round-trip
     let tmpDir: string = os.tempDir()
@@ -132,5 +136,5 @@ func test_string_s3_layout_nul_niche_and_std() {
     erRes := os.exec(cmd, args)
     if erRes == error { panic("os.exec failed: {}", erRes.msg) }
     let er: os.ExecResult = erRes
-    assert(er.exitCode == 0 && bytes.strContains(er.stdout, "s3-exec-ok"), "os.exec mismatch")
+    assert(er.exitCode == 0 && er.stdout.contains("s3-exec-ok"), "os.exec mismatch")
 }

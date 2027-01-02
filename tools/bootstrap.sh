@@ -18,15 +18,19 @@ fi
 BOOTSTRAP_ABS="$(cd "$(dirname "$BOOTSTRAP")" && pwd)/$(basename "$BOOTSTRAP")"
 WT_INT="$ROOT/intermediate-src"
 WT_S3A="$ROOT/s3a-src"
+WT_S5="$ROOT/s5-src"
 INTERMEDIATE_OUT="${INTERMEDIATE_OUT:-$ROOT/sibe-intermediate}"
 S3A_OUT="${S3A_OUT:-$ROOT/sibe-s3a}"
+S5_OUT="${S5_OUT:-$ROOT/sibe-s5}"
 STAGE1_OUT="${STAGE1_OUT:-$ROOT/sibe-stage1}"
 STAGE1_FLAGS="${STAGE1_FLAGS:-}"
 
 if [ "${SKIP_WORKTREE:-0}" != "1" ]; then
   git worktree add --detach "$WT_INT" "$INTERMEDIATE_SHA"
   git worktree add --detach "$WT_S3A" "$S3A_SHA"
+  git worktree add --detach "$WT_S5" "$S5_SHA"
   cleanup() {
+    git worktree remove --force "$WT_S5" >/dev/null 2>&1 || true
     git worktree remove --force "$WT_S3A" >/dev/null 2>&1 || true
     git worktree remove --force "$WT_INT" >/dev/null 2>&1 || true
   }
@@ -44,9 +48,14 @@ fi
 )
 
 (
+  cd "$WT_S5/compiler"
+  SIBE_STD="$WT_S5/std" "$S3A_OUT" build . --verify-ir --no-cache -o "$S5_OUT"
+)
+
+(
   cd "$ROOT/compiler"
   # shellcheck disable=SC2086
-  SIBE_STD="$ROOT/std" "$S3A_OUT" build . $STAGE1_FLAGS --verify-ir --no-cache -o "$STAGE1_OUT"
+  SIBE_STD="$ROOT/std" "$S5_OUT" build . $STAGE1_FLAGS --verify-ir --no-cache -o "$STAGE1_OUT"
   if [ "${SKIP_CHECK:-0}" != "1" ]; then
     SIBE_STD="$ROOT/std" "$STAGE1_OUT" check .
   fi

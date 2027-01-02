@@ -6,7 +6,7 @@ import {
 
 func fnvHashStr(s: string) u64 {
     let h: u64 = 14695981039346656037
-    n := bytes.strLen(s)
+    n := s.len()
     unsafe p := __str_to_ptr(s)
     let i: usize = 0
     while i < n {

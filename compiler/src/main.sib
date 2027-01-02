@@ -144,9 +144,9 @@ func checkDirRecursive(scratch: *mem.Arena, dirPath: string, stats: *CheckStats)
             full := os.joinPath(dirPath, name)
             if os.isDir(full) {
                 checkDirRecursive(scratch, full, stats)
-            } else if bytes.strEndsWith(name, ".sib") {
+            } else if name.endsWith(".sib") {
                 checkSibFile(scratch, full, stats)
-            } else if bytes.strEndsWith(name, ".gtt") && name != "sibe.gtt" {
+            } else if name.endsWith(".gtt") && name != "sibe.gtt" {
                 checkGttFile(scratch, full, stats)
             }
         }
@@ -164,7 +164,7 @@ func cmdInit(ws: *mem.Arena, args: *list.StrList) i32 {
             kind = "lib"
         } else if a == "--app" {
             kind = "app"
-        } else if bytes.strStartsWith(a, "-") {
+        } else if a.startsWith("-") {
             println("error: unknown flag for init: {}", a)
             return 1
         } else {
@@ -176,11 +176,11 @@ func cmdInit(ws: *mem.Arena, args: *list.StrList) i32 {
     wdOpt := os.workDir()
     let cwd: string = if wdOpt != null : arena_list.arenaDupStr(ws, wdOpt) ? "."
     let projDir: string = cwd
-    if bytes.strLen(targetName) > 0 {
+    if targetName.len() > 0 {
         projDir = arena_list.arenaDupStr(ws, os.cleanPath(os.joinPath(cwd, targetName)))
     }
     let projName: string = os.baseName(projDir)
-    if bytes.strLen(projName) == 0 || projName == "." {
+    if projName.len() == 0 || projName == "." {
         projName = "app"
     }
 
@@ -240,7 +240,7 @@ func cmdAdd(ws: *mem.Arena, args: *list.StrList) i32 {
         return 1
     }
     errMsg := gtt.setDependency(ws, m, depName, depSpec)
-    if bytes.strLen(errMsg) > 0 {
+    if errMsg.len() > 0 {
         println("error: {}", errMsg)
         return 1
     }
@@ -261,10 +261,10 @@ func cmdCheck(ws: *mem.Arena, args: *list.StrList) i32 {
         a := args.get(i)
         if a == "--syntax" {
             syntaxMode = true
-        } else if bytes.strStartsWith(a, "-") {
+        } else if a.startsWith("-") {
             println("error: unknown check option: {}", a)
             return 1
-        } else if bytes.strLen(targetArg) == 0 {
+        } else if targetArg.len() == 0 {
             targetArg = a
         } else {
             println("error: unexpected argument for check: {}", a)
@@ -286,15 +286,15 @@ func cmdCheck(ws: *mem.Arena, args: *list.StrList) i32 {
     if syntaxMode {
         wdOpt := os.workDir()
         let cwd: string = if wdOpt != null : arena_list.arenaDupStr(ws, wdOpt) ? "."
-        let tgt: string = if bytes.strLen(targetArg) == 0 : cwd ? os.cleanPath(os.joinPath(cwd, targetArg))
-        if bytes.strLen(targetArg) > 0 && (bytes.strByteAt(targetArg, 0) == '/' || bytes.strByteAt(targetArg, 0) == '\\' || (bytes.strLen(targetArg) >= 2 && bytes.strByteAt(targetArg, 1) == ':')) {
+        let tgt: string = if targetArg.len() == 0 : cwd ? os.cleanPath(os.joinPath(cwd, targetArg))
+        if targetArg.len() > 0 && (targetArg.byteAt(0) == '/' || targetArg.byteAt(0) == '\\' || (targetArg.len() >= 2 && targetArg.byteAt(1) == ':')) {
             tgt = os.cleanPath(targetArg)
         }
 
         if os.isDir(tgt) {
             checkDirRecursive(&scratch, tgt, &stats)
         } else if io.fileExists(tgt) {
-            if bytes.strEndsWith(tgt, ".gtt") {
+            if tgt.endsWith(".gtt") {
                 checkGttFile(&scratch, tgt, &stats)
             } else {
                 checkSibFile(&scratch, tgt, &stats)
@@ -355,14 +355,14 @@ func cmdCheck(ws: *mem.Arena, args: *list.StrList) i32 {
 }
 
 func parseOptFlag(s: string) i32 {
-    if bytes.strLen(s) != 1 { return -1 }
-    ch := bytes.strByteAt(s, 0)
+    if s.len() != 1 { return -1 }
+    ch := s.byteAt(0)
     if ch < '0' || ch > '3' { return -1 }
     i32(ch - '0')
 }
 
 func looksLikeRunTarget(a: *mem.Arena, arg: string) bool {
-    if bytes.strEndsWith(arg, ".sib") || bytes.strEndsWith(arg, ".SIB") {
+    if arg.endsWith(".sib") || arg.endsWith(".SIB") {
         return true
     }
     if arg == "." || arg == "./" || arg == ".\\" || arg == ".." {
@@ -381,21 +381,21 @@ func applyResolvedToConfig(a: *mem.Arena, cfg: *driver.BuildConfig, rt: *resolve
         unsafe cfg.depRoots.set(dr.name, __str_to_ptr(dr.dir))
         i = i + 1
     }
-    if bytes.strLen(rt.projectDir) > 0 {
+    if rt.projectDir.len() > 0 {
         unsafe cfg.extraRoots.push(__str_to_ptr(arena_list.arenaDupStr(a, rt.projectDir)))
         unsafe cfg.extraRoots.push(__str_to_ptr(arena_list.arenaDupStr(a, os.joinPath(rt.projectDir, "src"))))
     }
 
-    if bytes.strLen(rt.manifestPath) > 0 && io.fileExists(rt.manifestPath) {
+    if rt.manifestPath.len() > 0 && io.fileExists(rt.manifestPath) {
         mrr := io.readFile(rt.manifestPath)
         if mrr == error {
             mrr = ""
         }
-        if bytes.strLen(mrr) > 0 {
+        if mrr.len() > 0 {
             cfg.manifestHash = arena_list.arenaDupStr(a, hash.sha256(mrr))
         }
     }
-    if bytes.strLen(cfg.manifestHash) == 0 {
+    if cfg.manifestHash.len() == 0 {
         cfg.manifestHash = "none"
     }
 
@@ -414,8 +414,8 @@ func applyResolvedToConfig(a: *mem.Arena, cfg: *driver.BuildConfig, rt: *resolve
                     } else {
                         unsafe cfg.linkLibs.push(__str_to_ptr("LLVM-C"))
                     }
-                } else if bytes.strEndsWith(lowSpec, ".lib") || bytes.strEndsWith(lowSpec, ".a") ||
-                          bytes.strEndsWith(lowSpec, ".so") || bytes.strEndsWith(lowSpec, ".dylib") || bytes.strEndsWith(lowSpec, ".dll") {
+                } else if lowSpec.endsWith(".lib") || lowSpec.endsWith(".a") ||
+                          lowSpec.endsWith(".so") || lowSpec.endsWith(".dylib") || lowSpec.endsWith(".dll") {
                     unsafe cfg.linkLibs.push(__str_to_ptr(dep.spec))
                 } else {
                     unsafe cfg.linkLibs.push(__str_to_ptr(dep.name))
@@ -442,10 +442,10 @@ func applyResolvedToConfig(a: *mem.Arena, cfg: *driver.BuildConfig, rt: *resolve
         cfg.strip = true
     }
 
-    if bytes.strLen(cfg.outputFile) == 0 && !cfg.emitLl && !cfg.emitObj && !cfg.testMode {
+    if cfg.outputFile.len() == 0 && !cfg.emitLl && !cfg.emitObj && !cfg.testMode {
         if rt.manifest != null {
             let m: *gtt.Manifest = rt.manifest
-            if bytes.strLen(m.pkg.name) > 0 && !bytes.strEndsWith(targetArg, ".sib") {
+            if m.pkg.name.len() > 0 && !targetArg.endsWith(".sib") {
                 tgt := target.parseSpec(a, cfg.targetSpec)
                 if tgt.valid {
                     cfg.outputFile = arena_list.arenaConcat(a, m.pkg.name, tgt.exeExt)
@@ -492,8 +492,8 @@ func cmdBuildOrRun(ws: *mem.Arena, cmd: string, args: *list.StrList) i32 {
             }
             i = i + 1
             outputFile = args.get(i)
-        } else if bytes.strStartsWith(a, "-o=") {
-            outputFile = arena_list.arenaSlice(ws, a, 3, bytes.strLen(a))
+        } else if a.startsWith("-o=") {
+            outputFile = arena_list.arenaSlice(ws, a, 3, a.len())
         } else if a == "--target" {
             if i + 1 >= args.len() {
                 println("error: missing value after --target")
@@ -501,8 +501,8 @@ func cmdBuildOrRun(ws: *mem.Arena, cmd: string, args: *list.StrList) i32 {
             }
             i = i + 1
             targetSpec = args.get(i)
-        } else if bytes.strStartsWith(a, "--target=") {
-            targetSpec = arena_list.arenaSlice(ws, a, 9, bytes.strLen(a))
+        } else if a.startsWith("--target=") {
+            targetSpec = arena_list.arenaSlice(ws, a, 9, a.len())
         } else if a == "--release" {
             profile = "release"
             strip = true
@@ -543,22 +543,22 @@ func cmdBuildOrRun(ws: *mem.Arena, cmd: string, args: *list.StrList) i32 {
                 return 1
             }
             optOverride = lvl
-        } else if bytes.strStartsWith(a, "-O") && bytes.strLen(a) > 2 {
-            lvl := parseOptFlag(arena_list.arenaSlice(ws, a, 2, bytes.strLen(a)))
+        } else if a.startsWith("-O") && a.len() > 2 {
+            lvl := parseOptFlag(arena_list.arenaSlice(ws, a, 2, a.len()))
             if lvl < 0 {
                 println("error: invalid optimization flag: {}", a)
                 return 1
             }
             optOverride = lvl
-        } else if bytes.strStartsWith(a, "-") {
-            if isRun && bytes.strLen(targetArg) > 0 {
+        } else if a.startsWith("-") {
+            if isRun && targetArg.len() > 0 {
                 extraStart = i
                 break
             }
             println("error: unknown option: {}", a)
             return 1
         } else {
-            if bytes.strLen(targetArg) == 0 {
+            if targetArg.len() == 0 {
                 if isRun && !looksLikeRunTarget(ws, a) {
                     extraStart = i
                     break
@@ -611,7 +611,7 @@ func cmdBuildOrRun(ws: *mem.Arena, cmd: string, args: *list.StrList) i32 {
         applyResolvedToConfig(sa, cfg, rt, targetArg, profile, optOverride, verifyIr)
 
         let tmpDir: string = ""
-        if isRun && bytes.strLen(outputFile) == 0 {
+        if isRun && outputFile.len() == 0 {
             tgt := target.parseSpec(sa, cfg.targetSpec)
             if !tgt.valid {
                 errMsg = arena_list.arenaDupStr(ws, tgt.errMsg)
@@ -626,21 +626,21 @@ func cmdBuildOrRun(ws: *mem.Arena, cmd: string, args: *list.StrList) i32 {
             }
         }
         if rc == 0 {
-            exeToRun := if bytes.strLen(cfg.outputFile) > 0 : arena_list.arenaDupStr(sa, cfg.outputFile) ? ""
+            exeToRun := if cfg.outputFile.len() > 0 : arena_list.arenaDupStr(sa, cfg.outputFile) ? ""
             buildErr := driver.runBuild(sa, cfg)
-            if bytes.strLen(buildErr) > 0 {
+            if buildErr.len() > 0 {
                 errMsg = arena_list.arenaDupStr(ws, buildErr)
                 rc = 1
             } else if isRun {
                 rc = driver.execChildDirect(sa, exeToRun, args, extraStart)
             }
-            if bytes.strLen(tmpDir) > 0 {
+            if tmpDir.len() > 0 {
                 bestEffortRmDir(tmpDir)
             }
         }
     }
     unsafe scratch.destroy()
-    if bytes.strLen(errMsg) > 0 {
+    if errMsg.len() > 0 {
         println("error: {}", errMsg)
     }
     rc
@@ -680,7 +680,7 @@ func shouldSkipTestScanDir(name: string) bool {
 }
 
 func isStandaloneTestName(name: string) bool {
-    bytes.strEndsWith(name, "_test.sib") || bytes.strEndsWith(name, "_test.SIB")
+    name.endsWith("_test.sib") || name.endsWith("_test.SIB")
 }
 
 func walkTestFilesRec(a: *mem.Arena, dir: string, inTestsFolder: bool, out: *arena_list.ArenaList) {
@@ -701,7 +701,7 @@ func walkTestFilesRec(a: *mem.Arena, dir: string, inTestsFolder: bool, out: *are
                     subIsTests := inTestsFolder || name == "tests" || name == "TESTS"
                     walkTestFilesRec(a, full, subIsTests, out)
                 }
-            } else if bytes.strEndsWith(name, ".sib") || bytes.strEndsWith(name, ".SIB") {
+            } else if name.endsWith(".sib") || name.endsWith(".SIB") {
                 if inTestsFolder || isStandaloneTestName(name) {
                     unsafe out.push(__str_to_ptr(full))
                 }
@@ -721,9 +721,9 @@ func collectStandaloneTestFiles(a: *mem.Arena, rootDir: string) *arena_list.Aren
 }
 
 func isTestPathArg(arg: string) bool {
-    if bytes.strLen(arg) == 0 { return false }
-    if bytes.strEndsWith(arg, ".sib") || arg == "." || arg == "./" || arg == ".\\" || arg == ".." ||
-       bytes.strIndexOfByte(arg, '/') >= 0 || bytes.strIndexOfByte(arg, '\\') >= 0 {
+    if arg.len() == 0 { return false }
+    if arg.endsWith(".sib") || arg == "." || arg == "./" || arg == ".\\" || arg == ".." ||
+       arg.indexOf("/") != null || arg.indexOf("\\") != null {
         return true
     }
     io.fileExists(arg) || os.isDir(arg)
@@ -758,8 +758,8 @@ func cmdTest(ws: *mem.Arena, args: *list.StrList) i32 {
             }
             i = i + 1
             filterStr = args.get(i)
-        } else if bytes.strStartsWith(a, "--filter=") {
-            filterStr = arena_list.arenaSlice(ws, a, 9, bytes.strLen(a))
+        } else if a.startsWith("--filter=") {
+            filterStr = arena_list.arenaSlice(ws, a, 9, a.len())
         } else if a == "--target" {
             if i + 1 >= args.len() {
                 println("error: missing value after --target")
@@ -792,14 +792,14 @@ func cmdTest(ws: *mem.Arena, args: *list.StrList) i32 {
                 return 1
             }
             optOverride = lvl
-        } else if bytes.strStartsWith(a, "-O") && bytes.strLen(a) > 2 {
-            lvl := parseOptFlag(arena_list.arenaSlice(ws, a, 2, bytes.strLen(a)))
+        } else if a.startsWith("-O") && a.len() > 2 {
+            lvl := parseOptFlag(arena_list.arenaSlice(ws, a, 2, a.len()))
             if lvl < 0 {
                 println("error: invalid optimization flag: {}", a)
                 return 1
             }
             optOverride = lvl
-        } else if bytes.strStartsWith(a, "-") {
+        } else if a.startsWith("-") {
             println("error: unknown option for 'sibe test': {}", a)
             return 1
         } else {
@@ -812,10 +812,10 @@ func cmdTest(ws: *mem.Arena, args: *list.StrList) i32 {
         unsafe p0 := __ptr_to_str(posArgs.get(0))
         if isTestPathArg(p0) {
             targetArg = p0.copy()
-            if posArgs.len() >= 2 && bytes.strLen(filterStr) == 0 {
+            if posArgs.len() >= 2 && filterStr.len() == 0 {
                 unsafe filterStr = __ptr_to_str(posArgs.get(1))
             }
-        } else if bytes.strLen(filterStr) == 0 {
+        } else if filterStr.len() == 0 {
             filterStr = p0.copy()
             if posArgs.len() >= 2 {
                 unsafe targetArg = __ptr_to_str(posArgs.get(1))
@@ -841,18 +841,18 @@ func cmdTest(ws: *mem.Arena, args: *list.StrList) i32 {
             cfg.testMode = true
             cfg.testFilter = arena_list.arenaDupStr(sa, filterStr)
             applyResolvedToConfig(sa, cfg, rt, targetArg, profile, optOverride, verifyIr)
-            if !bytes.strEndsWith(targetArg, ".sib") && !bytes.strEndsWith(targetArg, ".SIB") {
-                scanDir := if bytes.strLen(rt.projectDir) > 0 : rt.projectDir ? os.dirName(rt.entryFile)
+            if !targetArg.endsWith(".sib") && !targetArg.endsWith(".SIB") {
+                scanDir := if rt.projectDir.len() > 0 : rt.projectDir ? os.dirName(rt.entryFile)
                 cfg.testFiles = collectStandaloneTestFiles(sa, scanDir)
             }
             let localErr: string = ""
             rc = driver.runTest(sa, cfg, &localErr)
-            if bytes.strLen(localErr) > 0 {
+            if localErr.len() > 0 {
                 errMsg = arena_list.arenaDupStr(ws, localErr)
             }
         }
         unsafe scratch.destroy()
-        if bytes.strLen(errMsg) > 0 {
+        if errMsg.len() > 0 {
             println("error: {}", errMsg)
         }
         return rc
@@ -860,7 +860,7 @@ func cmdTest(ws: *mem.Arena, args: *list.StrList) i32 {
 
     // Fallback: directory with standalone *_test.sib or tests/*.sib files and no entry file
     let dirCand: string = targetArg
-    if bytes.strLen(dirCand) == 0 {
+    if dirCand.len() == 0 {
         wdOpt := os.workDir()
         dirCand = if wdOpt != null : arena_list.arenaDupStr(ws, wdOpt) ? "."
     }
@@ -917,14 +917,14 @@ func cmdTest(ws: *mem.Arena, args: *list.StrList) i32 {
                 }
                 let localErr: string = ""
                 rc = driver.runTest(sa, cfg, &localErr)
-                if bytes.strLen(localErr) > 0 {
+                if localErr.len() > 0 {
                     errMsg = arena_list.arenaDupStr(ws, localErr)
                 }
             }
         }
         unsafe scratch.destroy()
         if handledFallback {
-            if bytes.strLen(errMsg) > 0 {
+            if errMsg.len() > 0 {
                 println("error: {}", errMsg)
             }
             return rc
@@ -990,7 +990,7 @@ func cmdUpdate(ws: *mem.Arena, argv0: string) i32 {
         println("error: failed to query GitHub Releases (check internet connection or curl availability)")
         return 1
     }
-    if apiRes.exitCode != 0 || bytes.strLen(apiRes.stdout) == 0 {
+    if apiRes.exitCode != 0 || apiRes.stdout.len() == 0 {
         println("error: failed to query GitHub Releases (check internet connection or curl availability)")
         return 1
     }
@@ -1007,8 +1007,8 @@ func cmdUpdate(ws: *mem.Arena, argv0: string) i32 {
     }
     let rawTag: string = tagOpt
     let remoteVer: string = rawTag
-    if bytes.strStartsWith(rawTag, "v") {
-        remoteVer = arena_list.arenaSlice(ws, rawTag, 1, bytes.strLen(rawTag))
+    if rawTag.startsWith("v") {
+        remoteVer = arena_list.arenaSlice(ws, rawTag, 1, rawTag.len())
     }
     if remoteVer == VERSION {
         println("Sibe {} is already up to date.", VERSION)
@@ -1021,7 +1021,7 @@ func cmdUpdate(ws: *mem.Arena, argv0: string) i32 {
     dlUrl := arena_list.arenaConcat(ws, arena_list.arenaConcat(ws, arena_list.arenaConcat(ws, "https://github.com/sibe-lang/sibe/releases/download/", rawTag), "/"), assetName)
 
     tmpDir := os.makeTempDir("sibe-update-")
-    if bytes.strLen(tmpDir) == 0 {
+    if tmpDir.len() == 0 {
         println("error: failed to create temporary directory")
         return 1
     }
@@ -1050,7 +1050,7 @@ func cmdUpdate(ws: *mem.Arena, argv0: string) i32 {
         bestEffortRmDir(tmpDir)
         return 1
     }
-    if bytes.strLen(chk) == 0 {
+    if chk.len() == 0 {
         println("error: downloaded binary is empty or unreadable")
         bestEffortRmDir(tmpDir)
         return 1
@@ -1093,13 +1093,13 @@ func stripSibePathLines(ws: *mem.Arena, path: string) {
     if !io.fileExists(path) { return }
     r := io.readFile(path)
     if r == error { return }
-    lines := bytes.strSplit(r, "\n")
-    buf := arena_list.newArenaBuf(ws, bytes.strLen(r) + 16)
+    lines := r.split("\n")
+    buf := arena_list.newArenaBuf(ws, r.len() + 16)
     let changed: bool = false
     let i: usize = 0
     while i < lines.len() {
         ln := lines.get(i)
-        if bytes.strContains(ln, "# sibe-path") {
+        if ln.contains("# sibe-path") {
             changed = true
         } else {
             if i > 0 && buf.len() > 0 {
@@ -1167,20 +1167,23 @@ func cmdUninstall(ws: *mem.Arena, args: *list.StrList) i32 {
         psArgs := list.newStrList()
         psArgs.push("-NoProfile")
         psArgs.push("-Command")
-        let script: string = bytes.strConcat("$d = '", bytes.strConcat(binDir, "'; "))
-        script = bytes.strConcat(script, "$cur = [Environment]::GetEnvironmentVariable('Path', 'User'); ")
-        script = bytes.strConcat(script, "if ($cur) { $parts = $cur -split ';' | Where-Object { $_ -ne '' -and $_.TrimEnd('\\') -ine $d.TrimEnd('\\') }; [Environment]::SetEnvironmentVariable('Path', ($parts -join ';'), 'User') }; ")
-        script = bytes.strConcat(script, "Remove-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Sibe' -Recurse -Force -ErrorAction SilentlyContinue; ")
-        script = bytes.strConcat(script, "Add-Type -Namespace Win32 -Name NativeMethods -MemberDefinition '[DllImport(\"user32.dll\", SetLastError=true, CharSet=CharSet.Auto)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);'; ")
-        script = bytes.strConcat(script, "$r = [UIntPtr]::Zero; [Win32.NativeMethods]::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$r) | Out-Null")
-        psArgs.push(script)
+        let sb: bytes.Bytes = bytes.withCap(1024)
+        sb.appendStr("$d = '")
+        sb.appendStr(binDir)
+        sb.appendStr("'; ")
+        sb.appendStr("$cur = [Environment]::GetEnvironmentVariable('Path', 'User'); ")
+        sb.appendStr("if ($cur) { $parts = $cur -split ';' | Where-Object { $_ -ne '' -and $_.TrimEnd('\\') -ine $d.TrimEnd('\\') }; [Environment]::SetEnvironmentVariable('Path', ($parts -join ';'), 'User') }; ")
+        sb.appendStr("Remove-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Sibe' -Recurse -Force -ErrorAction SilentlyContinue; ")
+        sb.appendStr("Add-Type -Namespace Win32 -Name NativeMethods -MemberDefinition '[DllImport(\"user32.dll\", SetLastError=true, CharSet=CharSet.Auto)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);'; ")
+        sb.appendStr("$r = [UIntPtr]::Zero; [Win32.NativeMethods]::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$r) | Out-Null")
+        psArgs.push(sb.toString())
         bestEffortExec("powershell.exe", psArgs)
 
         println("Sibe has been uninstalled.")
         bgArgs := list.newStrList()
         bgArgs.push("-NoProfile")
         bgArgs.push("-Command")
-        bgCmd := bytes.strConcat("Start-Process cmd.exe -WindowStyle Hidden -ArgumentList '/c timeout /t 1 /nobreak > nul & rmdir /s /q \"", bytes.strConcat(sibeRoot, "\"'"))
+        bgCmd := format("Start-Process cmd.exe -WindowStyle Hidden -ArgumentList '/c timeout /t 1 /nobreak > nul & rmdir /s /q \"{}\"'", sibeRoot)
         bgArgs.push(bgCmd)
         bestEffortExec("powershell.exe", bgArgs)
         return 0

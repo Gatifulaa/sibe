@@ -29,7 +29,7 @@ func assertSemaErr(a: *mem.Arena, src: string, name: string, code: string) {
         panic("expected {} in {}, got 0 errors", code, name)
     }
     unsafe msg := __ptr_to_str(an.errors.get(0))
-    if !bytes.strContains(msg, code) {
+    if !msg.contains(code) {
         panic("expected {} in {}, got: {}", code, name, msg)
     }
 }
@@ -46,17 +46,17 @@ func assertSemaErrHasNote(a: *mem.Arena, src: string, name: string, code: string
         panic("expected {} in {}, got 0 errors", code, name)
     }
     unsafe msg := __ptr_to_str(an.errors.get(0))
-    if !bytes.strContains(msg, code) {
+    if !msg.contains(code) {
         panic("expected {} in {}, got: {}", code, name, msg)
     }
-    if !bytes.strContains(msg, "note:") {
+    if !msg.contains("note:") {
         panic("expected note: in {} ({}), got: {}", name, code, msg)
     }
 }
 
 func checkDriverFailContains(a: *mem.Arena, tag: string, src: string, wantSub: string) {
     td := os.tempDir()
-    p := os.joinPath(td, bytes.strConcat("sibe_ct_", bytes.strConcat(tag, ".sib"))).copy()
+    p := os.joinPath(td, format("sibe_ct_{}.sib", tag)).copy()
     wr := io.writeFile(p, src)
     if wr == error { panic("write temp source") }
     cfg := driver.newBuildConfig(a)
@@ -65,13 +65,13 @@ func checkDriverFailContains(a: *mem.Arena, tag: string, src: string, wantSub: s
     res := driver.loadPackageGraph(a, cfg)
     rm := os.removeFile(p)
     if rm == error { }
-    assert(!res.ok, bytes.strConcat("expected failure in ", tag))
-    assert(bytes.strContains(res.err, wantSub), bytes.strConcat(tag, bytes.strConcat(": unexpected error: ", res.err)))
+    assert(!res.ok, format("expected failure in {}", tag))
+    assert(res.err.contains(wantSub), format("{}: unexpected error: {}", tag, res.err))
 }
 
 func checkDriverOk(a: *mem.Arena, tag: string, src: string) {
     td := os.tempDir()
-    p := os.joinPath(td, bytes.strConcat("sibe_ct_ok_", bytes.strConcat(tag, ".sib"))).copy()
+    p := os.joinPath(td, format("sibe_ct_ok_{}.sib", tag)).copy()
     wr := io.writeFile(p, src)
     if wr == error { panic("write temp source") }
     cfg := driver.newBuildConfig(a)
@@ -80,7 +80,7 @@ func checkDriverOk(a: *mem.Arena, tag: string, src: string) {
     res := driver.loadPackageGraph(a, cfg)
     rm := os.removeFile(p)
     if rm == error { }
-    assert(res.ok, bytes.strConcat(tag, bytes.strConcat(": expected ok, got: ", res.err)))
+    assert(res.ok, format("{}: expected ok, got: {}", tag, res.err))
 }
 
 @test
@@ -224,14 +224,14 @@ func test_closure_multi_capture_and_thread_move_runtime() {
     progs := arena_list.newArenaList(a, 1)
     unsafe progs.push(prog as *u8)
     irH := codegen.generateAll(cg, progs, prog)
-    assert(bytes.strContains(irH, "closure.oom"), "IR must include closure.oom block")
-    assert(bytes.strContains(irH, "closure environment allocation failed"), "IR must include closure OOM panic message")
+    assert(irH.contains("closure.oom"), "IR must include closure.oom block")
+    assert(irH.contains("closure environment allocation failed"), "IR must include closure OOM panic message")
 
     let x86Tgt: target.Target = target.parseSpec(a, "windows/x86")
     thrIR := syscalls_thread.emitThreadOps(a, x86Tgt, true, "ptr", "ptr", "ptr", "ptr")
-    assert(bytes.strContains(thrIR, "load { ptr, ptr }, ptr %ctx, align 4"), "windows/x86 trampoline must use align 4 for fnval load")
-    assert(bytes.strContains(thrIR, "store { ptr, ptr } %fnval, ptr %ctx, align 4"), "windows/x86 thread_spawn must use align 4 for fnval store")
-    assert(bytes.strContains(thrIR, "store atomic i64 %ans, ptr %rslot seq_cst, align 8"), "windows/x86 trampoline must keep align 8 on atomic i64 result")
+    assert(thrIR.contains("load { ptr, ptr }, ptr %ctx, align 4"), "windows/x86 trampoline must use align 4 for fnval load")
+    assert(thrIR.contains("store { ptr, ptr } %fnval, ptr %ctx, align 4"), "windows/x86 thread_spawn must use align 4 for fnval store")
+    assert(thrIR.contains("store atomic i64 %ans, ptr %rslot seq_cst, align 8"), "windows/x86 trampoline must keep align 8 on atomic i64 result")
 
     unsafe a.destroy()
 }

@@ -73,8 +73,8 @@ pub {
 }
 
 func replaceAllSub(arena: *mem.Arena, s: string, needle: string, rep: string) string {
-    slen := bytes.strLen(s)
-    nlen := bytes.strLen(needle)
+    slen := s.len()
+    nlen := needle.len()
     if nlen == 0 || slen < nlen { return s }
     b := arena_list.newArenaBuf(arena, slen)
     let i: usize = 0
@@ -3386,17 +3386,17 @@ pub impl SyscallGen {
             syscalls_exec.appendSubst(lgOut, lgRaw, p, p32, p64, pp, "", "")
             lgStr := lgOut.toString()
             lgFinal := arena_list.newArenaBuf(g.arena, 2048)
-            nlg := bytes.strLen(lgStr)
+            nlg := lgStr.len()
             unsafe lgPtr := __str_to_ptr(lgStr)
             let li: usize = 0
             while li < nlg {
-                if li + 7 <= nlg && bytes.strSlice(lgStr, li, li + 7) == "ptr4096" {
+                if li + 7 <= nlg && lgStr.slice(li, li + 7) == "ptr4096" {
                     lgFinal.appendStr(p4096)
                     li = li + 7
-                } else if li + 4 <= nlg && bytes.strSlice(lgStr, li, li + 4) == "ptr9" {
+                } else if li + 4 <= nlg && lgStr.slice(li, li + 4) == "ptr9" {
                     lgFinal.appendStr(p9)
                     li = li + 4
-                } else if li + 4 <= nlg && bytes.strSlice(lgStr, li, li + 4) == "ptr8" {
+                } else if li + 4 <= nlg && lgStr.slice(li, li + 4) == "ptr8" {
                     lgFinal.appendStr(p8)
                     li = li + 4
                 } else {

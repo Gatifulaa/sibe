@@ -53,14 +53,14 @@ pub {
     }
 
     func arenaSlice(a: *mem.Arena, s: string, start: usize, end: usize) string {
-        slen := bytes.strLen(s)
+        slen := s.len()
         unsafe p := __str_to_ptr(s)
         arenaSlicePtr(a, p, slen, start, end)
     }
 
     func arenaConcat(a: *mem.Arena, s1: string, s2: string) string {
-        l1 := bytes.strLen(s1)
-        l2 := bytes.strLen(s2)
+        l1 := s1.len()
+        l2 := s2.len()
         p := a.alloc(l1 + l2 + 1)
         if p == null : panic("arenaConcat out of memory")
         let buf: *u8 = p
@@ -77,10 +77,10 @@ pub {
     }
 
     func arenaTrim(a: *mem.Arena, s: string) string {
-        n := bytes.strLen(s)
+        n := s.len()
         let lo: usize = 0
         while lo < n {
-            c := bytes.strByteAt(s, lo)
+            c := s.byteAt(lo)
             if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
                 lo = lo + 1
             } else {
@@ -89,7 +89,7 @@ pub {
         }
         let hi: usize = n
         while hi > lo {
-            c := bytes.strByteAt(s, hi - 1)
+            c := s.byteAt(hi - 1)
             if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
                 hi = hi - 1
             } else {

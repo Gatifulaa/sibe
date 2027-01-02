@@ -19,7 +19,7 @@ func assertStrErr(src: string, code: string, name: string) {
     assert(an.errors.len() >= 1, name)
     if an.errors.len() >= 1 {
         unsafe msg := __ptr_to_str(an.errors.get(0))
-        assert(bytes.strContains(msg, code), name)
+        assert(msg.contains(code), name)
     }
     unsafe a.destroy()
 }
@@ -337,31 +337,33 @@ func runStrCase(exePath: string, mode: string) os.ExecResult {
 }
 
 func runStrProbe(a: *mem.Arena, tag: string, optLevel: i32) {
-    src := "import { std/args }\n"
-    src = bytes.strConcat(src, "func main() {\n")
-    src = bytes.strConcat(src, "    argv := args.raw()\n")
-    src = bytes.strConcat(src, "    mode := argv.get(1)\n")
-    src = bytes.strConcat(src, "    if mode == \"neg_repeat\" { _ := \"x\".repeat(-1); return }\n")
-    src = bytes.strConcat(src, "    let i: i32 = 0\n")
-    src = bytes.strConcat(src, "    let base: string = \"  Alpha,Beta,Gamma  \".copy()\n")
-    src = bytes.strConcat(src, "    while i < 10000 {\n")
-    src = bytes.strConcat(src, "        tr := base.trim()\n")
-    src = bytes.strConcat(src, "        if !tr.toLower().contains(\"beta\".toLower()) { panic(\"contains\") }\n")
-    src = bytes.strConcat(src, "        ps := tr.split(\",\")\n")
-    src = bytes.strConcat(src, "        if ps.len() != usize(3) { panic(\"split\") }\n")
-    src = bytes.strConcat(src, "        ls := \"one\\r\\ntwo\\n\".lines()\n")
-    src = bytes.strConcat(src, "        if ls.len() != usize(2) { panic(\"lines\") }\n")
-    src = bytes.strConcat(src, "        rp := tr.replace(\"Alpha\", \"Omega\")\n")
-    src = bytes.strConcat(src, "        up := rp.toUpper()\n")
-    src = bytes.strConcat(src, "        rr := \"ab\".repeat(3)\n")
-    src = bytes.strConcat(src, "        if up.len() == usize(0) || rr.len() != usize(6) { panic(\"len\") }\n")
-    src = bytes.strConcat(src, "        i = i + 1\n")
-    src = bytes.strConcat(src, "    }\n")
-    src = bytes.strConcat(src, "}\n")
+    let sb: bytes.Bytes = bytes.withCap(1024)
+    sb.appendStr("import { std/args }\n")
+    sb.appendStr("func main() {\n")
+    sb.appendStr("    argv := args.raw()\n")
+    sb.appendStr("    mode := argv.get(1)\n")
+    sb.appendStr("    if mode == \"neg_repeat\" { _ := \"x\".repeat(-1); return }\n")
+    sb.appendStr("    let i: i32 = 0\n")
+    sb.appendStr("    let base: string = \"  Alpha,Beta,Gamma  \".copy()\n")
+    sb.appendStr("    while i < 10000 {\n")
+    sb.appendStr("        tr := base.trim()\n")
+    sb.appendStr("        if !tr.toLower().contains(\"beta\".toLower()) { panic(\"contains\") }\n")
+    sb.appendStr("        ps := tr.split(\",\")\n")
+    sb.appendStr("        if ps.len() != usize(3) { panic(\"split\") }\n")
+    sb.appendStr("        ls := \"one\\r\\ntwo\\n\".lines()\n")
+    sb.appendStr("        if ls.len() != usize(2) { panic(\"lines\") }\n")
+    sb.appendStr("        rp := tr.replace(\"Alpha\", \"Omega\")\n")
+    sb.appendStr("        up := rp.toUpper()\n")
+    sb.appendStr("        rr := \"ab\".repeat(3)\n")
+    sb.appendStr("        if up.len() == usize(0) || rr.len() != usize(6) { panic(\"len\") }\n")
+    sb.appendStr("        i = i + 1\n")
+    sb.appendStr("    }\n")
+    sb.appendStr("}\n")
+    src := sb.toString()
 
     td := os.tempDir()
-    srcName := bytes.strConcat("sibe_strm_", bytes.strConcat(tag, ".sib"))
-    exeName := bytes.strConcat("sibe_strm_", bytes.strConcat(tag, os.exeExt()))
+    srcName := format("sibe_strm_{}.sib", tag)
+    exeName := format("sibe_strm_{}{}", tag, os.exeExt())
     srcPath := os.joinPath(td, srcName)
     exePath := os.joinPath(td, exeName)
     wr := io.writeFile(srcPath, src)
@@ -380,7 +382,7 @@ func runStrProbe(a: *mem.Arena, tag: string, optLevel: i32) {
 
     rNeg := runStrCase(exePath, "neg_repeat")
     assertEq(rNeg.exitCode, i32(1))
-    assert(bytes.strContains(rNeg.stderr, "panic: string.repeat:"), "neg_repeat panic")
+    assert(rNeg.stderr.contains("panic: string.repeat:"), "neg_repeat panic")
 
     rmExe := os.removeFile(exePath)
     if rmExe == error { }
@@ -394,5 +396,42 @@ func test_string_methods_runtime_and_drop_stress_o0_and_o3() {
     let a: *mem.Arena = &raw
     runStrProbe(a, "O0", 0)
     runStrProbe(a, "O3", 3)
+    unsafe a.destroy()
+}
+
+@test
+func test_bytes_str_helpers_removed() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    td := os.tempDir()
+    calls := [
+        "bytes.strLen(\"a\")",
+        "bytes.strConcat(\"a\", \"b\")",
+        "bytes.strTrim(\" a \")",
+        "bytes.strSlice(\"abc\", 0, 2)",
+        "bytes.strSplit(\"a,b\", \",\")",
+        "bytes.strContains(\"ab\", \"a\")",
+        "bytes.strReplace(\"ab\", \"a\", \"x\")"
+    ]
+    let i: usize = 0
+    while i < 7 {
+        let sb: bytes.Bytes = bytes.withCap(96)
+        sb.appendStr("import std/bytes\nfunc main() { _ := ")
+        sb.appendStr(calls[i])
+        sb.appendStr(" }\n")
+        src := sb.toString()
+        p := os.joinPath(td, format("sibe_removed_bstr_{}.sib", i)).copy()
+        wr := io.writeFile(p, src)
+        if wr == error { panic("failed to write removed bytes.str* probe") }
+        cfg := driver.newBuildConfig(a)
+        cfg.inputFile = p.copy()
+        cfg.quiet = true
+        res := driver.loadPackageGraph(a, cfg)
+        rm := os.removeFile(p)
+        if rm == error { }
+        assert(!res.ok, format("removed helper must fail to compile: {}", calls[i]))
+        assert(res.err.contains("semantic analysis failed"), format("expected sema error for {}", calls[i]))
+        i = i + 1
+    }
     unsafe a.destroy()
 }

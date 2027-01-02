@@ -24,11 +24,11 @@ import {
 }
 
 func isTestRunnerLine(line: string) bool {
-    bytes.strStartsWith(line, "running ") ||
-    bytes.strStartsWith(line, "  [PASS] ") ||
-    bytes.strStartsWith(line, "  [FAIL] ") ||
-    bytes.strStartsWith(line, "    assertion failed") ||
-    bytes.strStartsWith(line, "test result: ")
+    line.startsWith("running ") ||
+    line.startsWith("  [PASS] ") ||
+    line.startsWith("  [FAIL] ") ||
+    line.startsWith("    assertion failed") ||
+    line.startsWith("test result: ")
 }
 
 func bestEffortWriteOut(s: string) {
@@ -82,20 +82,20 @@ func runTestCaptured(exePath: string, emptyArgs: list.StrList) i32 {
         return 1
     }
     if res.exitCode != 0 {
-        if bytes.strLen(res.stdout) > 0 {
+        if res.stdout.len() > 0 {
             bestEffortWriteOut(res.stdout)
         }
-        if bytes.strLen(res.stderr) > 0 {
+        if res.stderr.len() > 0 {
             bestEffortWriteErr(res.stderr)
         }
         return res.exitCode
     }
-    lines := bytes.strSplit(res.stdout, "\n")
+    lines := res.stdout.split("\n")
     let i: usize = 0
     while i < lines.len() {
-        ln := bytes.strTrimRight(lines.get(i))
+        ln := lines.get(i).trimEnd()
         if isTestRunnerLine(ln) {
-            if bytes.strStartsWith(ln, "test result: ") {
+            if ln.startsWith("test result: ") {
                 bestEffortWriteOut("\n")
             }
             bestEffortWriteOut(ln)
@@ -173,11 +173,11 @@ pub {
 }
 
 func normalizeSlashes(a: *mem.Arena, s: string) string {
-    n := bytes.strLen(s)
+    n := s.len()
     b := arena_list.newArenaBuf(a, n + 1)
     let i: usize = 0
     while i < n {
-        ch := bytes.strByteAt(s, i)
+        ch := s.byteAt(i)
         if ch == '\\' {
             b.push('/')
         } else {
@@ -191,11 +191,11 @@ func normalizeSlashes(a: *mem.Arena, s: string) string {
 func cleanSlashPath(a: *mem.Arena, s: string) string {
     norm := normalizeSlashes(a, s)
     segs := arena_list.newArenaList(a, 8)
-    n := bytes.strLen(norm)
+    n := norm.len()
     let start: usize = 0
     let i: usize = 0
     while i <= n {
-        if i == n || bytes.strByteAt(norm, i) == '/' {
+        if i == n || norm.byteAt(i) == '/' {
             if i > start {
                 seg := arena_list.arenaSlice(a, norm, start, i)
                 if seg == "." {
@@ -235,9 +235,9 @@ func cleanSlashPath(a: *mem.Arena, s: string) string {
 }
 
 func trimTrailingSlash(a: *mem.Arena, s: string) string {
-    let n: usize = bytes.strLen(s)
+    let n: usize = s.len()
     while n > 0 {
-        ch := bytes.strByteAt(s, n - 1)
+        ch := s.byteAt(n - 1)
         if ch != '/' && ch != '\\' { break }
         n = n - 1
     }
@@ -250,7 +250,7 @@ func hashPartsHex(a: *mem.Arena, parts: *arena_list.ArenaList) string {
     let pi: usize = 0
     while pi < parts.len() {
         unsafe p := __ptr_to_str(parts.get(pi))
-        let plen: usize = bytes.strLen(p)
+        let plen: usize = p.len()
         let i: usize = 0
         while i < plen {
             b := u64(p.byteAt(i))
@@ -267,13 +267,13 @@ func hashPartsHex(a: *mem.Arena, parts: *arena_list.ArenaList) string {
     let k: i32 = 15
     while k >= 0 {
         nib := usize((h1 >> u64(k * 4)) & 15)
-        out.push(bytes.strByteAt(hex, nib))
+        out.push(hex.byteAt(nib))
         k = k - 1
     }
     k = 15
     while k >= 0 {
         nib := usize((h2 >> u64(k * 4)) & 15)
-        out.push(bytes.strByteAt(hex, nib))
+        out.push(hex.byteAt(nib))
         k = k - 1
     }
     out.toString()
@@ -292,11 +292,11 @@ func makeAbsKey(a: *mem.Arena, cand: string) string {
 
 func stripExt(a: *mem.Arena, name: string) string {
     ext := os.extName(name)
-    if bytes.strLen(ext) == 0 {
+    if ext.len() == 0 {
         return name
     }
-    nl := bytes.strLen(name)
-    el := bytes.strLen(ext)
+    nl := name.len()
+    el := ext.len()
     if nl > el {
         return arena_list.arenaSlice(a, name, 0, nl - el)
     }
@@ -307,11 +307,12 @@ func importQualifier(a: *mem.Arena, impPath: string, depDir: string, fromDep: bo
     ti := arena_list.arenaTrim(a, impPath)
     p := trimTrailingSlash(a, ti)
     let last: string = p
-    idx := bytes.strFindLastByte(p, '/')
-    if idx >= 0 {
-        last = arena_list.arenaSlice(a, p, usize(idx) + 1, bytes.strLen(p))
+    idxOpt := p.lastIndexOf("/")
+    if idxOpt != null {
+        let idx: usize = idxOpt
+        last = arena_list.arenaSlice(a, p, idx + 1, p.len())
     }
-    if fromDep && bytes.strIndexOfByte(last, '-') >= 0 && bytes.strLen(depDir) > 0 {
+    if fromDep && last.indexOf("-") != null && depDir.len() > 0 {
         c1 := arena_list.arenaDupStr(a, os.joinPath(depDir, "sibe.gtt"))
         c2 := arena_list.arenaDupStr(a, os.joinPath(os.dirName(depDir), "sibe.gtt"))
         cands := arena_list.newArenaList(a, 2)
@@ -322,7 +323,7 @@ func importQualifier(a: *mem.Arena, impPath: string, depDir: string, fromDep: bo
             unsafe cand := __ptr_to_str(cands.get(ci))
             if io.fileExists(cand) {
                 m := gtt.loadManifest(a, cand)
-                if m.ok && bytes.strLen(m.pkg.name) > 0 && bytes.strIndexOfByte(m.pkg.name, '-') < 0 {
+                if m.ok && m.pkg.name.len() > 0 && m.pkg.name.indexOf("-") == null {
                     return arena_list.arenaDupStr(a, m.pkg.name)
                 }
             }
@@ -343,7 +344,7 @@ func collectImportPaths(a: *mem.Arena, prog: *ast.Program) *arena_list.ArenaList
                 out.push(imp.aliases.get(j))
                 j = j + 1
             }
-        } else if bytes.strLen(imp.path) > 0 {
+        } else if imp.path.len() > 0 {
             unsafe out.push(__str_to_ptr(imp.path))
         }
         i = i + 1
@@ -400,7 +401,7 @@ func printProgParseErrors(a: *mem.Arena, prog: *ast.Program) {
     let i: usize = 0
     while i < prog.errors.len() {
         pe := prog.errors.get(i)
-        code := if bytes.strLen(pe.code) > 0 : pe.code ? "E0101"
+        code := if pe.code.len() > 0 : pe.code ? "E0101"
         let spanMsg: string = ""
         if code == "E0101" && pe.msg == "cannot place the array size before the element type" {
             spanMsg = "the size must come after the type"
@@ -458,9 +459,9 @@ func tryReadCandidate(a: *mem.Arena, cand: string) ImportResolveRes {
 func resolveImportSource(a: *mem.Arena, impPath: string, fromDir: string, depRoots: *arena_map.ArenaStrMap, extraRoots: *arena_list.ArenaList) ImportResolveRes {
     trimmed := arena_list.arenaTrim(a, impPath)
     slashRaw := normalizeSlashes(a, trimmed)
-    if bytes.strLen(slashRaw) == 0 || slashRaw == "." || slashRaw == ".." ||
-       bytes.strStartsWith(slashRaw, "/") || bytes.strStartsWith(slashRaw, "~") ||
-       os.isAbsPath(trimmed) || bytes.strIndexOfByte(trimmed, ':') >= 0 {
+    if slashRaw.len() == 0 || slashRaw == "." || slashRaw == ".." ||
+       slashRaw.startsWith("/") || slashRaw.startsWith("~") ||
+       os.isAbsPath(trimmed) || trimmed.indexOf(":") != null {
         return ImportResolveRes{
             ok: false,
             err: arena_list.arenaConcat(a, "invalid import path: ", impPath),
@@ -468,7 +469,7 @@ func resolveImportSource(a: *mem.Arena, impPath: string, fromDir: string, depRoo
         }
     }
     cleaned := cleanSlashPath(a, slashRaw)
-    if cleaned == "." || cleaned == ".." || bytes.strStartsWith(cleaned, "../") {
+    if cleaned == "." || cleaned == ".." || cleaned.startsWith("../") {
         return ImportResolveRes{
             ok: false,
             err: arena_list.arenaConcat(a, "invalid import path (path traversal): ", impPath),
@@ -479,17 +480,18 @@ func resolveImportSource(a: *mem.Arena, impPath: string, fromDir: string, depRoo
     if depRoots.count > 0 {
         let firstSeg: string = cleaned
         let restSeg: string = ""
-        sidx := bytes.strIndexOfByte(cleaned, '/')
-        if sidx >= 0 {
-            firstSeg = arena_list.arenaSlice(a, cleaned, 0, usize(sidx))
-            restSeg = arena_list.arenaSlice(a, cleaned, usize(sidx) + 1, bytes.strLen(cleaned))
+        sidxOpt := cleaned.indexOf("/")
+        if sidxOpt != null {
+            let sidx: usize = sidxOpt
+            firstSeg = arena_list.arenaSlice(a, cleaned, 0, sidx)
+            restSeg = arena_list.arenaSlice(a, cleaned, sidx + 1, cleaned.len())
         }
         rPtr := depRoots.get(firstSeg)
         if rPtr != null {
             unsafe rootDir := __ptr_to_str(rPtr)
-            if bytes.strLen(rootDir) > 0 {
+            if rootDir.len() > 0 {
                 cands := arena_list.newArenaList(a, 6)
-                if bytes.strLen(restSeg) == 0 {
+                if restSeg.len() == 0 {
                     base := os.baseName(rootDir)
                     unsafe cands.push(__str_to_ptr(arena_list.arenaDupStr(a, os.joinPath(os.joinPath(rootDir, "src"), "lib.sib"))))
                     unsafe cands.push(__str_to_ptr(arena_list.arenaDupStr(a, os.joinPath(rootDir, "lib.sib"))))
@@ -507,7 +509,7 @@ func resolveImportSource(a: *mem.Arena, impPath: string, fromDir: string, depRoo
                 while ci < cands.len() {
                     unsafe cand := __ptr_to_str(cands.get(ci))
                     res := tryReadCandidate(a, cand)
-                    if res.ok || bytes.strLen(res.err) > 0 {
+                    if res.ok || res.err.len() > 0 {
                         return res
                     }
                     ci = ci + 1
@@ -518,13 +520,13 @@ func resolveImportSource(a: *mem.Arena, impPath: string, fromDir: string, depRoo
 
     base := os.baseName(cleaned)
     roots := arena_list.newArenaList(a, 12)
-    if bytes.strLen(fromDir) > 0 {
+    if fromDir.len() > 0 {
         unsafe roots.push(__str_to_ptr(fromDir))
     }
     let ei: usize = 0
     while ei < extraRoots.len() {
         unsafe er := __ptr_to_str(extraRoots.get(ei))
-        if bytes.strLen(er) > 0 {
+        if er.len() > 0 {
             unsafe roots.push(__str_to_ptr(er))
         }
         ei = ei + 1
@@ -537,7 +539,7 @@ func resolveImportSource(a: *mem.Arena, impPath: string, fromDir: string, depRoo
     stdEnv := os.getenv("SIBE_STD")
     if stdEnv != null {
         st := arena_list.arenaTrim(a, stdEnv)
-        if bytes.strLen(st) > 0 {
+        if st.len() > 0 {
             unsafe roots.push(__str_to_ptr(st))
             unsafe roots.push(__str_to_ptr(arena_list.arenaDupStr(a, os.dirName(st))))
         }
@@ -545,19 +547,19 @@ func resolveImportSource(a: *mem.Arena, impPath: string, fromDir: string, depRoo
     cliArgs := args.raw()
     if cliArgs.len() > 0 {
         exeArg := cliArgs.get(0)
-        if bytes.strLen(exeArg) > 0 {
+        if exeArg.len() > 0 {
             let resolvedExe: string = exeArg
-            if !os.isAbsPath(exeArg) && bytes.strIndexOfByte(exeArg, '/') < 0 && bytes.strIndexOfByte(exeArg, '\\') < 0 {
+            if !os.isAbsPath(exeArg) && exeArg.indexOf("/") == null && exeArg.indexOf("\\") == null {
                 lp := os.lookPath(exeArg)
                 if lp != null {
                     resolvedExe = lp.copy()
                 }
             }
             ed := arena_list.arenaDupStr(a, os.dirName(resolvedExe))
-            if bytes.strLen(ed) > 0 && ed != "." {
+            if ed.len() > 0 && ed != "." {
                 unsafe roots.push(__str_to_ptr(ed))
                 ep := arena_list.arenaDupStr(a, os.dirName(ed))
-                if bytes.strLen(ep) > 0 {
+                if ep.len() > 0 {
                     unsafe roots.push(__str_to_ptr(ep))
                     unsafe roots.push(__str_to_ptr(arena_list.arenaDupStr(a, os.dirName(ep))))
                 }
@@ -570,12 +572,12 @@ func resolveImportSource(a: *mem.Arena, impPath: string, fromDir: string, depRoo
         unsafe r := __ptr_to_str(roots.get(ri))
         c1 := arena_list.arenaDupStr(a, os.joinPath(r, arena_list.arenaConcat(a, cleaned, ".sib")))
         res1 := tryReadCandidate(a, c1)
-        if res1.ok || bytes.strLen(res1.err) > 0 {
+        if res1.ok || res1.err.len() > 0 {
             return res1
         }
         c2 := arena_list.arenaDupStr(a, os.joinPath(os.joinPath(r, cleaned), arena_list.arenaConcat(a, base, ".sib")))
         res2 := tryReadCandidate(a, c2)
-        if res2.ok || bytes.strLen(res2.err) > 0 {
+        if res2.ok || res2.err.len() > 0 {
             return res2
         }
         ri = ri + 1
@@ -639,7 +641,7 @@ func visitUnit(
         return null
     }
 
-    resolvedPkg := if bytes.strLen(pkgName) == 0 : "Main" ? pkgName
+    resolvedPkg := if pkgName.len() == 0 : "Main" ? pkgName
     prog.packageName = arena_list.arenaDupStr(a, resolvedPkg)
 
     an := sema.newAnalyzer(a, resolvedPkg)
@@ -666,9 +668,10 @@ func visitUnit(
         ti := arena_list.arenaTrim(a, impPath)
         trimmedImp := trimTrailingSlash(a, ti)
         let firstSeg: string = trimmedImp
-        sidx := bytes.strIndexOfByte(trimmedImp, '/')
-        if sidx >= 0 {
-            firstSeg = arena_list.arenaSlice(a, trimmedImp, 0, usize(sidx))
+        sidxOpt := trimmedImp.indexOf("/")
+        if sidxOpt != null {
+            let sidx: usize = sidxOpt
+            firstSeg = arena_list.arenaSlice(a, trimmedImp, 0, sidx)
         }
         fromDep := depRoots.has(firstSeg)
         qual := importQualifier(a, impPath, ir.pkgDir, fromDep)
@@ -766,9 +769,9 @@ func compilerSignature(a: *mem.Arena) string {
     cliArgs := args.raw()
     if cliArgs.len() > 0 {
         exeArg := cliArgs.get(0)
-        if bytes.strLen(exeArg) > 0 {
+        if exeArg.len() > 0 {
             let exePath: string = exeArg
-            if !os.isAbsPath(exeArg) && bytes.strIndexOfByte(exeArg, '/') < 0 && bytes.strIndexOfByte(exeArg, '\\') < 0 {
+            if !os.isAbsPath(exeArg) && exeArg.indexOf("/") == null && exeArg.indexOf("\\") == null {
                 lp := os.lookPath(exeArg)
                 if lp != null { exePath = lp.copy() }
             }
@@ -788,21 +791,21 @@ func objCacheDir(a: *mem.Arena) string {
     let base: string = ""
     if os.isWindows() {
         la := os.getenv("LOCALAPPDATA")
-        if la != null && bytes.strLen(la) > 0 {
+        if la != null && la.len() > 0 {
             base = arena_list.arenaDupStr(a, la)
         }
     } else {
         xc := os.getenv("XDG_CACHE_HOME")
-        if xc != null && bytes.strLen(xc) > 0 {
+        if xc != null && xc.len() > 0 {
             base = arena_list.arenaDupStr(a, xc)
         } else {
             hm := os.getenv("HOME")
-            if hm != null && bytes.strLen(hm) > 0 {
+            if hm != null && hm.len() > 0 {
                 base = arena_list.arenaDupStr(a, os.joinPath(hm, ".cache"))
             }
         }
     }
-    if bytes.strLen(base) == 0 {
+    if base.len() == 0 {
         base = arena_list.arenaDupStr(a, os.tempDir())
     }
     d := arena_list.arenaDupStr(a, os.joinPath(os.joinPath(base, "sibe"), "objs"))
@@ -817,7 +820,7 @@ func usesLLVMFFI(units: List<*LoadedPkg>) bool {
         let fi: usize = 0
         while fi < u.prog.funcs.len() {
             fn := u.prog.funcs.get(fi)
-            if fn.isExtern && bytes.strStartsWith(fn.name, "LLVM") {
+            if fn.isExtern && fn.name.startsWith("LLVM") {
                 return true
             }
             fi = fi + 1
@@ -845,23 +848,23 @@ func collectTestTargets(a: *mem.Arena, units: List<*LoadedPkg>, filter: string) 
     let ui: usize = 0
     while ui < units.len() {
         u := units.get(ui)
-        if !bytes.strStartsWith(u.importKey, "embed:") && !bytes.strStartsWith(u.prog.filename, "std/") && !bytes.strContains(u.prog.filename, "/std/") && !bytes.strContains(u.prog.filename, "\\std\\") {
-            let pkg: string = if bytes.strLen(u.pkgName) > 0 : u.pkgName ? u.prog.packageName
+        if !u.importKey.startsWith("embed:") && !u.prog.filename.startsWith("std/") && !u.prog.filename.contains("/std/") && !u.prog.filename.contains("\\std\\") {
+            let pkg: string = if u.pkgName.len() > 0 : u.pkgName ? u.prog.packageName
             let fi: usize = 0
             while fi < u.prog.funcs.len() {
                 fn := u.prog.funcs.get(fi)
                 if fn.isTest {
-                    display := if bytes.strLen(pkg) > 0 && pkg != "Main" : arena_list.arenaConcat(a, arena_list.arenaConcat(a, pkg, "."), fn.name) ? fn.name
+                    display := if pkg.len() > 0 && pkg != "Main" : arena_list.arenaConcat(a, arena_list.arenaConcat(a, pkg, "."), fn.name) ? fn.name
                     let matched: bool = true
-                    if bytes.strLen(fLow) > 0 {
+                    if fLow.len() > 0 {
                         dLow := target.toLowerAscii(a, display)
                         nLow := target.toLowerAscii(a, fn.name)
-                        if !bytes.strContains(dLow, fLow) && !bytes.strContains(nLow, fLow) {
+                        if !dLow.contains(fLow) && !nLow.contains(fLow) {
                             matched = false
                         }
                     }
                     if matched {
-                        mangled := if bytes.strLen(pkg) > 0 : arena_list.arenaConcat(a, arena_list.arenaConcat(a, pkg, "_"), fn.name) ? fn.name
+                        mangled := if pkg.len() > 0 : arena_list.arenaConcat(a, arena_list.arenaConcat(a, pkg, "_"), fn.name) ? fn.name
                         unsafe tt := arena_list.arenaAllocZeroed(a, sizeof(codegen_types.TestTarget)) as *codegen_types.TestTarget
                         tt.pkg = arena_list.arenaDupStr(a, pkg)
                         tt.name = arena_list.arenaDupStr(a, fn.name)
@@ -902,7 +905,7 @@ pub {
             return ""
         }
         stem := stripExt(a, os.baseName(inputFile))
-        let name: string = if bytes.strLen(stem) == 0 || stem == "." : "out" ? stem
+        let name: string = if stem.len() == 0 || stem == "." : "out" ? stem
         if emitLl {
             return arena_list.arenaConcat(a, name, ".ll")
         }
@@ -938,7 +941,7 @@ pub {
         let errMsg: string = ""
         entryOpt := visitUnit(a, absEntry, cfg.inputFile, os.dirName(absEntry), entrySrc, "Main", cfg.depRoots, roots, state, byKey, res, quietDiags, &errMsg)
         if entryOpt == null {
-            res.err = if bytes.strLen(errMsg) > 0 : errMsg ? "compilation failed"
+            res.err = if errMsg.len() > 0 : errMsg ? "compilation failed"
             return res
         }
 
@@ -963,7 +966,7 @@ pub {
                     }
                     tSrc := arena_list.arenaDupStr(a, trr)
                     stem := stripExt(a, os.baseName(absTf))
-                    basePkg := if bytes.strLen(stem) == 0 : "test_unit" ? stem
+                    basePkg := if stem.len() == 0 : "test_unit" ? stem
                     let candPkg: string = basePkg
                     let suffixIdx: i64 = 1
                     while usedPkgs.has(candPkg) {
@@ -978,7 +981,7 @@ pub {
                     let tfErr: string = ""
                     tOpt := visitUnit(a, absTf, tf, os.dirName(absTf), tSrc, candPkg, cfg.depRoots, roots, state, byKey, res, quietDiags, &tfErr)
                     if tOpt == null {
-                        res.err = if bytes.strLen(tfErr) > 0 : tfErr ? "test compilation failed"
+                        res.err = if tfErr.len() > 0 : tfErr ? "test compilation failed"
                         return res
                     }
                 }
@@ -1008,9 +1011,9 @@ pub {
         let showTimings: bool = timingsOpt != null && timingsOpt == "1"
         let tTotal0: i64 = if showTimings : time.nowMs() ? 0
         let outFile: string = cfg.outputFile
-        if bytes.strLen(outFile) == 0 {
+        if outFile.len() == 0 {
             outFile = defaultOutputPath(a, cfg.inputFile, cfg.targetSpec, cfg.emitLl, cfg.emitObj)
-            if bytes.strLen(outFile) == 0 {
+            if outFile.len() == 0 {
                 return "invalid target specification"
             }
         }
@@ -1027,7 +1030,7 @@ pub {
         graph := loadPackageGraph(a, cfg)
         let tFeMs: i64 = if showTimings : time.nowMs() - tFe0 ? 0
         if !graph.ok || graph.entry == null {
-            return if bytes.strLen(graph.err) > 0 : graph.err.copy() ? "semantic analysis failed"
+            return if graph.err.len() > 0 : graph.err.copy() ? "semantic analysis failed"
         }
         let entryUnit: *LoadedPkg = graph.entry
 
@@ -1128,13 +1131,13 @@ pub {
             }
 
             ir := codegen.generateAll(cg, programs, entryUnit.prog)
-            if bytes.strLen(arena_list.arenaTrim(a, ir)) == 0 {
+            if arena_list.arenaTrim(a, ir).len() == 0 {
                 return "code generation produced empty LLVM IR"
             }
 
             if cfg.emitLl {
                 let llPath: string = outFile
-                if !bytes.strEndsWith(llPath, ".ll") {
+                if !llPath.endsWith(".ll") {
                     llPath = arena_list.arenaConcat(a, stripExt(a, llPath), ".ll")
                 }
                 wrLl := io.writeFile(llPath, ir)
@@ -1146,10 +1149,10 @@ pub {
             }
 
             objErr := toolchain.checkObjectForTarget(tc)
-            if bytes.strLen(objErr) > 0 { return objErr }
+            if objErr.len() > 0 { return objErr }
             emitTgt := target.parseSpec(a, cfg.targetSpec)
             emitErr := toolchain.optimizeAndEmitObject(a, tc, ir, outFile, &emitTgt, opts).copy()
-            if bytes.strLen(emitErr) > 0 { return emitErr }
+            if emitErr.len() > 0 { return emitErr }
             println("Generated object ({}, -O{}): {}", tgtStr, opts.optLevel, outFile)
             return ""
         }
@@ -1157,18 +1160,18 @@ pub {
         if !tc.hasLlvmFfi {
             chkTgt := target.parseSpec(a, cfg.targetSpec)
             chkErr := toolchain.checkForTarget(tc, &chkTgt)
-            if bytes.strLen(chkErr) > 0 { return chkErr.copy() }
+            if chkErr.len() > 0 { return chkErr.copy() }
         }
 
         outDir := os.dirName(outFile)
-        if bytes.strLen(outDir) > 0 && outDir != "." {
+        if outDir.len() > 0 && outDir != "." {
             bestEffortMkdirAll(outDir)
         }
 
         compilerTag := compilerSignature(a)
         cacheDir := objCacheDir(a)
         objPaths := arena_list.newArenaList(a, graph.order.len() + 2)
-        manifestSig := if bytes.strLen(cfg.manifestHash) > 0 : cfg.manifestHash ? "none"
+        manifestSig := if cfg.manifestHash.len() > 0 : cfg.manifestHash ? "none"
         let compiledUnits: usize = 0
         let cachedUnits: usize = 0
         let rtRebuilt: bool = false
@@ -1190,7 +1193,7 @@ pub {
             }
             if cfg.testMode {
                 unsafe ltoParts.push(__str_to_ptr("test1"))
-                if bytes.strLen(cfg.testFilter) > 0 {
+                if cfg.testFilter.len() > 0 {
                     unsafe ltoParts.push(__str_to_ptr(cfg.testFilter))
                 }
                 let tti: usize = 0
@@ -1232,7 +1235,7 @@ pub {
                     if sharedZeroCapLto == null {
                         sharedZeroCapLto = pkgCG.zeroCapStrFuncs
                     }
-                    if bytes.strLen(arena_list.arenaTrim(a, pkgIr)) == 0 {
+                    if arena_list.arenaTrim(a, pkgIr).len() == 0 {
                         return arena_list.arenaConcat(a, "code generation produced empty LLVM IR for ", u.pkgName)
                     }
                     unsafe irMods.push(__str_to_ptr(pkgIr))
@@ -1241,7 +1244,7 @@ pub {
                 emitTgt := target.parseSpec(a, cfg.targetSpec)
                 ltoTmpPath := arena_list.arenaConcat(a, ltoObjPath, ".tmp")
                 ltoErr := toolchain.optimizeAndEmitLTO(a, tc, irMods, ltoTmpPath, &emitTgt, opts)
-                if bytes.strLen(ltoErr) > 0 {
+                if ltoErr.len() > 0 {
                     bestEffortRemoveFile(ltoTmpPath)
                     return ltoErr
                 }
@@ -1280,7 +1283,7 @@ pub {
                 emitTgt := target.parseSpec(rta, cfg.targetSpec)
                 rtTmpPath := arena_list.arenaConcat(rta, rtObjPath, ".tmp")
                 rtErr := toolchain.optimizeAndEmitObject(rta, tc, rtIr, rtTmpPath, &emitTgt, rtOpts).copy()
-                if bytes.strLen(rtErr) > 0 {
+                if rtErr.len() > 0 {
                     bestEffortRemoveFile(rtTmpPath)
                     unsafe rta.destroy()
                     return rtErr
@@ -1312,7 +1315,7 @@ pub {
                 if cfg.testMode {
                     unsafe pkParts.push(__str_to_ptr("test1"))
                     if isEntry {
-                        if bytes.strLen(cfg.testFilter) > 0 {
+                        if cfg.testFilter.len() > 0 {
                             unsafe pkParts.push(__str_to_ptr(cfg.testFilter))
                         }
                         let tti: usize = 0
@@ -1365,14 +1368,14 @@ pub {
                         }
                         sharedZeroCap = dstZ
                     }
-                    if bytes.strLen(arena_list.arenaTrim(pa, pkgIr)) == 0 {
+                    if arena_list.arenaTrim(pa, pkgIr).len() == 0 {
                         unsafe pa.destroy()
                         return arena_list.arenaConcat(a, "code generation produced empty LLVM IR for ", u.pkgName)
                     }
                     emitTgt := target.parseSpec(pa, cfg.targetSpec)
                     pkTmpPath := arena_list.arenaConcat(pa, pkObjPath, ".tmp")
                     pkErr := toolchain.optimizeAndEmitObject(pa, tc, pkgIr, pkTmpPath, &emitTgt, pkgOpts).copy()
-                    if bytes.strLen(pkErr) > 0 {
+                    if pkErr.len() > 0 {
                         bestEffortRemoveFile(pkTmpPath)
                         unsafe pa.destroy()
                         return pkErr
@@ -1424,13 +1427,13 @@ pub {
             if sr == error {
                 sr = ""
             }
-            if bytes.strLen(sr) > 0 && mtOpt != null {
+            if sr.len() > 0 && mtOpt != null {
                 let mt: i64 = mtOpt
                 sb := arena_list.newArenaBuf(a, 64)
                 sb.appendStr(linkKey)
                 sb.push(':')
                 sb.appendI64(mt)
-                if bytes.strTrim(sr) == sb.toString() {
+                if sr.trim() == sb.toString() {
                     if !cfg.quiet {
                         println("Successfully built (cached, {}, -O{}, {} unit(s)): {}", tgtStr, opts.optLevel, cachedUnits, outFile)
                     }
@@ -1441,7 +1444,7 @@ pub {
 
         ensureTgt := target.parseSpec(a, cfg.targetSpec)
         lChkErr := toolchain.ensureLinker(a, tc, &ensureTgt)
-        if bytes.strLen(lChkErr) > 0 {
+        if lChkErr.len() > 0 {
             return lChkErr
         }
         if libs.len() > 0 {
@@ -1457,7 +1460,7 @@ pub {
         linkTgt := target.parseSpec(a, cfg.targetSpec)
         linkErr := toolchain.linkObjectsWithOptions(a, tc, objPaths, outFile, &linkTgt, opts).copy()
         let tLinkMs: i64 = if showTimings : time.nowMs() - tLink0 ? 0
-        if bytes.strLen(linkErr) > 0 {
+        if linkErr.len() > 0 {
             return linkErr
         }
         if !cfg.testMode && io.fileExists(outFile) {
@@ -1483,7 +1486,7 @@ pub {
     func runTest(a: *mem.Arena, cfg: *BuildConfig, errOut: *string) i32 {
         cfg.testMode = true
         let tmpDir: string = ""
-        if bytes.strLen(cfg.outputFile) == 0 {
+        if cfg.outputFile.len() == 0 {
             tgt := target.parseSpec(a, cfg.targetSpec)
             if !tgt.valid {
                 *errOut = arena_list.arenaDupStr(a, tgt.errMsg)
@@ -1498,14 +1501,14 @@ pub {
             cfg.quiet = true
         }
         bErr := runBuild(a, cfg)
-        if bytes.strLen(bErr) > 0 {
-            if bytes.strLen(tmpDir) > 0 { bestEffortRemoveDirAll(tmpDir) }
+        if bErr.len() > 0 {
+            if tmpDir.len() > 0 { bestEffortRemoveDirAll(tmpDir) }
             *errOut = arena_list.arenaDupStr(a, bErr)
             return 1
         }
         let emptyArgs: list.StrList = list.newStrList()
         rc := runTestCaptured(cfg.outputFile, emptyArgs)
-        if bytes.strLen(tmpDir) > 0 {
+        if tmpDir.len() > 0 {
             bestEffortRemoveDirAll(tmpDir)
         }
         *errOut = ""

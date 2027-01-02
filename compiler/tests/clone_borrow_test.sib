@@ -17,7 +17,7 @@ func assertE0622(src: string, name: string) {
     assert(an.errors.len() >= 1, name)
     if an.errors.len() >= 1 {
         unsafe msg := __ptr_to_str(an.errors.get(0))
-        assert(bytes.strContains(msg, "E0622"), name)
+        assert(msg.contains("E0622"), name)
     }
     unsafe a.destroy()
 }

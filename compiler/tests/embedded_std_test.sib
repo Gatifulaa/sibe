@@ -7,7 +7,7 @@ import {
 }
 
 func normalizeLf(s: string) string {
-    let n: usize = bytes.strLen(s)
+    let n: usize = s.len()
     let out: bytes.Bytes = bytes.withCap(n + 1)
     let i: usize = 0
     while i < n {
@@ -27,8 +27,8 @@ func normalizeLf(s: string) string {
 }
 
 func findFirstDiff(a: string, b: string) isize {
-    let la: usize = bytes.strLen(a)
-    let lb: usize = bytes.strLen(b)
+    let la: usize = a.len()
+    let lb: usize = b.len()
     let minLen: usize = if la < lb : la ? lb
     let i: usize = 0
     while i < minLen {
@@ -47,7 +47,7 @@ func resolveStdRoot() string {
     envOpt := os.getenv("SIBE_STD")
     if envOpt != null {
         let ev: string = envOpt
-        if bytes.strLen(ev) > 0 && os.isDir(ev) {
+        if ev.len() > 0 && os.isDir(ev) {
             return ev.copy()
         }
     }
@@ -62,9 +62,14 @@ func resolveStdRoot() string {
 }
 
 func modNameFromStdPath(fullMod: string) string {
-    let n: usize = bytes.strLen(fullMod)
-    if n > 4 && bytes.strStartsWith(fullMod, "std/") {
-        return bytes.strSlice(fullMod, 4, n)
+    let n: usize = fullMod.len()
+    if n > 4 && fullMod.startsWith("std/") {
+        sOpt := fullMod.slice(4, n)
+        if sOpt == null {
+            return ""
+        }
+        let sv: string = sOpt
+        return sv.copy()
     }
     fullMod.copy()
 }
@@ -93,11 +98,11 @@ func test_embedded_std_matches_disk() {
     while i < entries.len() {
         entry := entries.get(i)
         let dirPath: string = os.joinPath(stdRoot, entry)
-        let fileName: string = bytes.strConcat(entry, ".sib")
+        let fileName: string = format("{}.sib", entry)
         let sibPath: string = os.joinPath(dirPath, fileName)
         if os.isDir(dirPath) && io.fileExists(sibPath) {
             diskCount = diskCount + 1
-            let key: string = bytes.strConcat("std/", entry)
+            let key: string = format("std/{}", entry)
             embOpt := embedded_std.lookup(key)
             if embOpt == null {
                 panic("embedded_std.sib is missing module '{}' (run tools/sync_embedded_std.ps1 or .sh)", key)
@@ -110,7 +115,7 @@ func test_embedded_std_matches_disk() {
             let embStr: string = embOpt
             let diffIdx: isize = findFirstDiff(diskNorm, embStr)
             if diffIdx >= 0 {
-                panic("embedded_std.sib diverged from '{}' at byte {} (disk={} bytes, embedded={} bytes); run tools/sync_embedded_std.ps1 or .sh", key, diffIdx, bytes.strLen(diskNorm), bytes.strLen(embStr))
+                panic("embedded_std.sib diverged from '{}' at byte {} (disk={} bytes, embedded={} bytes); run tools/sync_embedded_std.ps1 or .sh", key, diffIdx, diskNorm.len(), embStr.len())
             }
         }
         i = i + 1
@@ -118,19 +123,19 @@ func test_embedded_std_matches_disk() {
     assert(diskCount >= 15, "expected at least 15 std/ modules on disk")
 
     let csv: string = embedded_std.moduleNamesCsv()
-    let listed: list.StrList = bytes.strSplit(csv, ",")
+    let listed: List<string> = csv.split(",")
     assertEq(listed.len(), diskCount)
     let j: usize = 0
     while j < listed.len() {
         let key: string = listed.get(j)
         let modName: string = modNameFromStdPath(key)
         let modDir: string = os.joinPath(stdRoot, modName)
-        let modFile: string = bytes.strConcat(modName, ".sib")
+        let modFile: string = format("{}.sib", modName)
         let sibPath: string = os.joinPath(modDir, modFile)
         if !io.fileExists(sibPath) {
             panic("embedded_std.sib lists stale module '{}' missing at '{}'", key, sibPath)
         }
-        assert(embedded_std.lookup(key) != null, bytes.strConcat("moduleNamesCsv entry missing from lookup: ", key))
+        assert(embedded_std.lookup(key) != null, format("moduleNamesCsv entry missing from lookup: {}", key))
         j = j + 1
     }
 
@@ -139,5 +144,5 @@ func test_embedded_std_matches_disk() {
     let memOpt: ?string = embedded_std.lookup("std/mem")
     if memOpt == null { panic("std/mem must be embedded") }
     let memSrc: string = memOpt
-    assert(bytes.strContains(memSrc, "__ptr_len_to_str"), "embedded std/mem must use __ptr_len_to_str")
+    assert(memSrc.contains("__ptr_len_to_str"), "embedded std/mem must use __ptr_len_to_str")
 }

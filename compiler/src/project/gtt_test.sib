@@ -28,7 +28,7 @@ func test_project_native_deps_and_manifest_roundtrip() {
 
     rt := resolve.resolveTarget(a, ".", "")
     assert(rt.ok, "self-hosted project target resolution must succeed")
-    assert(bytes.strEndsWith(rt.entryFile, "main.sib"), "expected main.sib entry")
+    assert(rt.entryFile.endsWith("main.sib"), "expected main.sib entry")
     unsafe a.destroy()
 }
 

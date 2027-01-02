@@ -13,8 +13,8 @@ import {
 
 @test
 func test_std_bytes_and_mem_arenabuf() {
-    assertEq(bytes.strLen("hello"), usize(5))
-    assert(bytes.strContains("sibe-lang", "lang"), "strContains ok")
+    assertEq("hello".len(), usize(5))
+    assert("sibe-lang".contains("lang"), "strContains ok")
     pNeg := bytes.parseI64("-9223372036854775808")
     assert(pNeg != null, "i64 min must parse")
     if pNeg != null {
@@ -22,15 +22,15 @@ func test_std_bytes_and_mem_arenabuf() {
         assertEq(v, -9223372036854775807 - 1)
     }
 
-    assertEq(bytes.strTrimLeft("  \thi "), "hi ")
-    assertEq(bytes.strTrimRight(" hi \r\n"), " hi")
-    assertEq(bytes.strTrim(" \t sibe \n "), "sibe")
-    assertEq(bytes.strToLower("SiBe-123"), "sibe-123")
-    assertEq(bytes.strToUpper("SiBe-123"), "SIBE-123")
-    assertEq(bytes.strReplace("foo-bar-foo", "foo", "baz"), "baz-bar-baz")
-    assertEq(bytes.strReplace("abc", "", "x"), "abc")
+    assertEq("  \thi ".trimStart(), "hi ")
+    assertEq(" hi \r\n".trimEnd(), " hi")
+    assertEq(" \t sibe \n ".trim(), "sibe")
+    assertEq("SiBe-123".toLower(), "sibe-123")
+    assertEq("SiBe-123".toUpper(), "SIBE-123")
+    assertEq("foo-bar-foo".replace("foo", "baz"), "baz-bar-baz")
+    assertEq("abc".replace("", "x"), "abc")
 
-    let parts: list.StrList = bytes.strSplit("a,,b,", ",")
+    let parts: List<string> = "a,,b,".split(",")
     assertEq(parts.len(), usize(4))
     assertEq(parts.get(0), "a")
     assertEq(parts.get(1), "")
@@ -453,7 +453,7 @@ func test_std_json_rejects_u0000_in_values_and_keys() {
         rStrMsg = rStr.msg.copy()
         rStr = json.nullVal()
     }
-    assert(rStrErr && bytes.strLen(rStrMsg) > 0, "top-level string with \\u0000 must fail")
+    assert(rStrErr && rStrMsg.len() > 0, "top-level string with \\u0000 must fail")
 
     let rOnlyErr: bool = false
     rOnly := json.parse("\"\\u0000\"")
@@ -487,7 +487,7 @@ func test_std_json_rejects_u0000_in_values_and_keys() {
         rKeyMsg = rKey.msg.copy()
         rKey = json.nullVal()
     }
-    assert(rKeyErr && bytes.strLen(rKeyMsg) > 0, "object key with \\u0000 must fail instead of colliding")
+    assert(rKeyErr && rKeyMsg.len() > 0, "object key with \\u0000 must fail instead of colliding")
 
     // Non-NUL unicode escapes continue to parse cleanly
     rValid := json.parse("{\"ctrl\":\"a\\u0001b\\u0041c\"}")
@@ -496,9 +496,9 @@ func test_std_json_rejects_u0000_in_values_and_keys() {
     assert(ctrlOpt != null, "ctrl field present")
     if ctrlOpt != null {
         let cs: string = ctrlOpt
-        assertEq(bytes.strLen(cs), usize(5))
-        assertEq(bytes.strByteAt(cs, 1), u8(1))
-        assertEq(bytes.strByteAt(cs, 3), u8('A'))
+        assertEq(cs.len(), usize(5))
+        assertEq(cs.byteAt(1), u8(1))
+        assertEq(cs.byteAt(3), u8('A'))
     }
 }
 
@@ -637,7 +637,7 @@ func test_std_os_modtime_files_and_exec() {
     eres := os.exec(ecmd, eargs)
     if eres == error { panic("os.exec echo failed: {}", eres.msg) }
     assertEq(eres.exitCode, 0)
-    assert(bytes.strContains(eres.stdout, "sibe-exec-ok"), "os.exec stdout matches")
+    assert(eres.stdout.contains("sibe-exec-ok"), "os.exec stdout matches")
 
     // Non-zero exit code MUST return ExecResult normally (NOT error).
     let zargs: list.StrList = list.newStrList()
@@ -685,8 +685,8 @@ func test_std_os_exec_large_stderr_and_stdin() {
     r1 := os.exec(cmd1, args1)
     if r1 == error { panic("os.exec large stderr failed: {}", r1.msg) }
     assertEq(r1.exitCode, 0)
-    assertEq(bytes.strLen(r1.stderr), usize(1048576))
-    assert(bytes.strContains(r1.stdout, "OK-OUT"), "stdout intact after 1 MiB stderr")
+    assertEq(r1.stderr.len(), usize(1048576))
+    assert(r1.stdout.contains("OK-OUT"), "stdout intact after 1 MiB stderr")
 
     // 2. Parent sends 256 KiB via execInput while child echoes it back to stdout.
     //    Previously deadlocked when stdin pipe filled before parent started draining stdout.
@@ -708,7 +708,7 @@ func test_std_os_exec_large_stderr_and_stdin() {
     r2 := os.execInput(cmd2, args2, bigIn)
     if r2 == error { panic("os.execInput large stdin failed: {}", r2.msg) }
     assertEq(r2.exitCode, 0)
-    assert(bytes.strLen(r2.stdout) >= usize(262144), "large stdin echoed completely")
+    assert(r2.stdout.len() >= usize(262144), "large stdin echoed completely")
 }
 
 @test

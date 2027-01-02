@@ -2,6 +2,7 @@ param(
     [string]$Bootstrap = ".\sibe-0.1.1.exe",
     [string]$IntermediateOut = "",
     [string]$S3aOut = "",
+    [string]$S5Out = "",
     [string]$Stage1Out = "",
     [string]$Stage1Target = "",
     [string]$Stage1LlvmHome = "",
@@ -29,8 +30,9 @@ foreach ($line in Get-Content $EnvFile) {
 }
 $IntermediateSha = $BootstrapVars["INTERMEDIATE_SHA"]
 $S3aSha = $BootstrapVars["S3A_SHA"]
-if ([string]::IsNullOrEmpty($IntermediateSha) -or [string]::IsNullOrEmpty($S3aSha)) {
-    throw "tools\bootstrap.env must define INTERMEDIATE_SHA and S3A_SHA"
+$S5Sha = $BootstrapVars["S5_SHA"]
+if ([string]::IsNullOrEmpty($IntermediateSha) -or [string]::IsNullOrEmpty($S3aSha) -or [string]::IsNullOrEmpty($S5Sha)) {
+    throw "tools\bootstrap.env must define INTERMEDIATE_SHA, S3A_SHA, and S5_SHA"
 }
 
 if (!(Test-Path $Bootstrap)) {
@@ -40,14 +42,22 @@ if (!(Test-Path $Bootstrap)) {
 $BootstrapAbs = (Resolve-Path $Bootstrap).Path
 $WtInt = Join-Path $Root "intermediate-src"
 $WtS3a = Join-Path $Root "s3a-src"
+$WtS5 = Join-Path $Root "s5-src"
 if ([string]::IsNullOrEmpty($IntermediateOut)) { $IntermediateOut = Join-Path $Root "sibe-intermediate.exe" }
 if ([string]::IsNullOrEmpty($S3aOut)) { $S3aOut = Join-Path $Root "sibe-s3a.exe" }
+if ([string]::IsNullOrEmpty($S5Out)) { $S5Out = Join-Path $Root "sibe-s5.exe" }
 if ([string]::IsNullOrEmpty($Stage1Out)) { $Stage1Out = Join-Path $Root "sibe-stage1.exe" }
 
 git worktree add --detach $WtInt $IntermediateSha
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 git worktree add --detach $WtS3a $S3aSha
 if ($LASTEXITCODE -ne 0) {
+    git worktree remove --force $WtInt | Out-Null
+    exit $LASTEXITCODE
+}
+git worktree add --detach $WtS5 $S5Sha
+if ($LASTEXITCODE -ne 0) {
+    git worktree remove --force $WtS3a | Out-Null
     git worktree remove --force $WtInt | Out-Null
     exit $LASTEXITCODE
 }
@@ -71,6 +81,15 @@ try {
         Pop-Location
     }
 
+    $env:SIBE_STD = Join-Path $WtS5 "std"
+    Push-Location (Join-Path $WtS5 "compiler")
+    try {
+        & $S3aOut build . --verify-ir --no-cache -o $S5Out
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    } finally {
+        Pop-Location
+    }
+
     $env:SIBE_STD = Join-Path $Root "std"
     if (![string]::IsNullOrEmpty($Stage1LlvmHome)) {
         $env:LLVM_HOME = $Stage1LlvmHome
@@ -79,9 +98,9 @@ try {
     Push-Location (Join-Path $Root "compiler")
     try {
         if ([string]::IsNullOrEmpty($Stage1Target)) {
-            & $S3aOut build . --verify-ir --no-cache -o $Stage1Out
+            & $S5Out build . --verify-ir --no-cache -o $Stage1Out
         } else {
-            & $S3aOut build . --target $Stage1Target --verify-ir --no-cache -o $Stage1Out
+            & $S5Out build . --target $Stage1Target --verify-ir --no-cache -o $Stage1Out
         }
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         if (!$SkipCheck) {
@@ -92,6 +111,7 @@ try {
         Pop-Location
     }
 } finally {
+    git worktree remove --force $WtS5 | Out-Null
     git worktree remove --force $WtS3a | Out-Null
     git worktree remove --force $WtInt | Out-Null
 }

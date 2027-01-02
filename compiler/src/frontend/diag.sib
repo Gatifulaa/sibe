@@ -79,7 +79,7 @@ pub {
     }
 
     func replaceSpanInLine(a: *mem.Arena, source: string, line: usize, col: usize, len: usize, repl: string) string {
-        slen := bytes.strLen(source)
+        slen := source.len()
         if slen == 0 || line < 1 { return "" }
         unsafe srcPtr := __str_to_ptr(source)
         let ls: usize = 0
@@ -97,7 +97,7 @@ pub {
         if repStart > le { repStart = le }
         let repEnd: usize = repStart + len
         if repEnd > le { repEnd = le }
-        b := arena_list.newArenaBuf(a, (le - trimStart) + bytes.strLen(repl) + 8)
+        b := arena_list.newArenaBuf(a, (le - trimStart) + repl.len() + 8)
         if repStart > trimStart { b.appendSlice(source, trimStart, repStart) }
         b.appendStr(repl)
         if le > repEnd { b.appendSlice(source, repEnd, le) }
@@ -105,8 +105,8 @@ pub {
     }
 
     func formatDiagMultiColor(a: *mem.Arena, level: string, filename: string, code: string, line: usize, col: usize, source: string, msg: string, spans: List<*DiagSpan>, help: string, useColor: bool) string {
-        let lvl: string = if bytes.strLen(level) == 0 : "error" ? level
-        let fn: string = if bytes.strLen(filename) == 0 : "<input>" ? filename
+        let lvl: string = if level.len() == 0 : "error" ? level
+        let fn: string = if filename.len() == 0 : "<input>" ? filename
         let ln: usize = if line < 1 : usize(1) ? line
         let cl: usize = if col < 1 : usize(1) ? col
 
@@ -119,7 +119,7 @@ pub {
         b := arena_list.newArenaBuf(a, 512)
         b.appendStr(cLvl)
         b.appendStr(lvl)
-        if bytes.strLen(code) > 0 {
+        if code.len() > 0 {
             b.push('[')
             b.appendStr(code)
             b.push(']')
@@ -141,7 +141,7 @@ pub {
         b.push(':')
         b.appendU64(u64(cl))
 
-        slen := bytes.strLen(source)
+        slen := source.len()
         nSpans := spans.len()
         if slen > 0 && nSpans > 0 {
             // Sort spans in ascending (line, col) order (insertion sort)
@@ -211,7 +211,7 @@ pub {
                     numBuf := arena_list.newArenaBuf(a, 16)
                     numBuf.appendU64(u64(curLn))
                     numStr := numBuf.toString()
-                    numDigits := bytes.strLen(numStr)
+                    numDigits := numStr.len()
 
                     b.push('\n')
                     b.appendStr(cBlue)
@@ -273,7 +273,7 @@ pub {
                             drew = 1
                         }
                         b.appendStr(cReset)
-                        if bytes.strLen(sp.label) > 0 {
+                        if sp.label.len() > 0 {
                             lastSp = sp
                             lastPrimary = sp.isPrimary
                         }
@@ -291,14 +291,14 @@ pub {
             }
         }
 
-        if bytes.strLen(help) > 0 {
+        if help.len() > 0 {
             b.push('\n')
             b.appendStr("  ")
-            if bytes.strStartsWith(help, "note:") {
+            if help.startsWith("note:") {
                 b.appendStr(cCyan)
                 b.appendStr("note:")
                 b.appendStr(cReset)
-                b.appendSlice(help, 5, bytes.strLen(help))
+                b.appendSlice(help, 5, help.len())
             } else {
                 b.appendStr(cCyan)
                 b.appendStr("try: ")
@@ -314,8 +314,8 @@ pub {
     }
 
     func formatLevel(a: *mem.Arena, level: string, filename: string, code: string, category: string, line: usize, col: usize, source: string, msg: string, spanMsg: string, help: string) string {
-        let lvl: string = if bytes.strLen(level) == 0 : "error" ? level
-        let fn: string = if bytes.strLen(filename) == 0 : "<input>" ? filename
+        let lvl: string = if level.len() == 0 : "error" ? level
+        let fn: string = if filename.len() == 0 : "<input>" ? filename
         let ln: usize = if line < 1 : usize(1) ? line
         let cl: usize = if col < 1 : usize(1) ? col
 
@@ -327,11 +327,11 @@ pub {
         b.appendU64(u64(cl))
         b.appendStr(": ")
         b.appendStr(lvl)
-        if bytes.strLen(code) > 0 {
+        if code.len() > 0 {
             b.push('[')
             b.appendStr(code)
             b.push(']')
-            if bytes.strLen(category) > 0 {
+            if category.len() > 0 {
                 b.appendStr(" (")
                 b.appendStr(category)
                 b.push(')')
@@ -340,7 +340,7 @@ pub {
         b.appendStr(": ")
         b.appendStr(msg)
 
-        slen := bytes.strLen(source)
+        slen := source.len()
         if slen > 0 {
             unsafe srcPtr := __str_to_ptr(source)
             // Find the raw line `ln` (1-based)
@@ -381,7 +381,7 @@ pub {
                 numBuf := arena_list.newArenaBuf(a, 16)
                 numBuf.appendU64(u64(ln))
                 numStr := numBuf.toString()
-                numDigits := bytes.strLen(numStr)
+                numDigits := numStr.len()
 
                 b.push('\n')
                 b.push(' ')
@@ -429,14 +429,14 @@ pub {
                     b.push('^')
                     ui = ui + 1
                 }
-                if bytes.strLen(spanMsg) > 0 {
+                if spanMsg.len() > 0 {
                     b.push(' ')
                     b.appendStr(spanMsg)
                 }
             }
         }
 
-        if bytes.strLen(help) > 0 {
+        if help.len() > 0 {
             b.appendStr("\n  try: ")
             b.appendStr(help)
         }
@@ -470,8 +470,8 @@ pub {
 
     func formatLevelStyled(a: *mem.Arena, level: string, filename: string, code: string, category: string, line: usize, col: usize, source: string, msg: string, spanMsg: string, help: string) string {
         useColor := shouldUseColor()
-        let lvl: string = if bytes.strLen(level) == 0 : "error" ? level
-        let fn: string = if bytes.strLen(filename) == 0 : "<input>" ? filename
+        let lvl: string = if level.len() == 0 : "error" ? level
+        let fn: string = if filename.len() == 0 : "<input>" ? filename
         let ln: usize = if line < 1 : usize(1) ? line
         let cl: usize = if col < 1 : usize(1) ? col
 
@@ -484,7 +484,7 @@ pub {
         b := arena_list.newArenaBuf(a, 320)
         b.appendStr(cLvl)
         b.appendStr(lvl)
-        if bytes.strLen(code) > 0 {
+        if code.len() > 0 {
             b.push('[')
             b.appendStr(code)
             b.push(']')
@@ -506,7 +506,7 @@ pub {
         b.push(':')
         b.appendU64(u64(cl))
 
-        slen := bytes.strLen(source)
+        slen := source.len()
         if slen > 0 {
             unsafe srcPtr := __str_to_ptr(source)
             let curLine: usize = 1
@@ -545,7 +545,7 @@ pub {
                 numBuf := arena_list.newArenaBuf(a, 16)
                 numBuf.appendU64(u64(ln))
                 numStr := numBuf.toString()
-                numDigits := bytes.strLen(numStr)
+                numDigits := numStr.len()
 
                 b.push('\n')
                 b.appendStr(cBlue)
@@ -615,7 +615,7 @@ pub {
                     b.push('^')
                     ui = ui + 1
                 }
-                if bytes.strLen(spanMsg) > 0 && spanMsg != msg {
+                if spanMsg.len() > 0 && spanMsg != msg {
                     b.push(' ')
                     b.appendStr(spanMsg)
                 }
@@ -623,14 +623,14 @@ pub {
             }
         }
 
-        if bytes.strLen(help) > 0 {
+        if help.len() > 0 {
             b.push('\n')
             b.appendStr("  ")
-            if bytes.strStartsWith(help, "note:") {
+            if help.startsWith("note:") {
                 b.appendStr(cCyan)
                 b.appendStr("note:")
                 b.appendStr(cReset)
-                b.appendSlice(help, 5, bytes.strLen(help))
+                b.appendSlice(help, 5, help.len())
             } else {
                 b.appendStr(cCyan)
                 b.appendStr("try: ")
@@ -648,10 +648,10 @@ pub {
         cBlue := if useColor : "\x1b[1;34m" ? ""
         cCyan := if useColor : "\x1b[1;36m" ? ""
         base := formatLevelStyled(a, "error", filename, code, category, line, col, source, msg, spanMsg, "")
-        b := arena_list.newArenaBuf(a, bytes.strLen(base) + 128)
+        b := arena_list.newArenaBuf(a, base.len() + 128)
         b.appendStr(base)
 
-        slen := bytes.strLen(source)
+        slen := source.len()
         if slen > 0 && ctxLine >= 1 {
             unsafe srcPtr := __str_to_ptr(source)
             let curLine: usize = 1
@@ -684,7 +684,7 @@ pub {
                 numBuf := arena_list.newArenaBuf(a, 16)
                 numBuf.appendU64(u64(ctxLine))
                 numStr := numBuf.toString()
-                numDigits := bytes.strLen(numStr)
+                numDigits := numStr.len()
                 b.push('\n')
                 b.appendStr(cBlue)
                 b.push(' ')
@@ -730,21 +730,21 @@ pub {
                     b.push('~')
                     ui = ui + 1
                 }
-                if bytes.strLen(ctxMsg) > 0 {
+                if ctxMsg.len() > 0 {
                     b.push(' ')
                     b.appendStr(ctxMsg)
                 }
                 b.appendStr(cReset)
             }
         }
-        if bytes.strLen(help) > 0 {
+        if help.len() > 0 {
             b.push('\n')
             b.appendStr("  ")
-            if bytes.strStartsWith(help, "note:") {
+            if help.startsWith("note:") {
                 b.appendStr(cCyan)
                 b.appendStr("note:")
                 b.appendStr(cReset)
-                b.appendSlice(help, 5, bytes.strLen(help))
+                b.appendSlice(help, 5, help.len())
             } else {
                 b.appendStr(cCyan)
                 b.appendStr("try: ")

@@ -119,7 +119,7 @@ pub {
     }
 
     func appendEscaped(buf: *bytes.Bytes, s: string) {
-        slen := bytes.strLen(s)
+        slen := s.len()
         unsafe p := __str_to_ptr(s)
         buf.push('"')
         let i: usize = 0
@@ -152,7 +152,7 @@ pub {
     }
 
     func escapeString(s: string) string {
-        let buf: bytes.Bytes = bytes.withCap(bytes.strLen(s) + 8)
+        let buf: bytes.Bytes = bytes.withCap(s.len() + 8)
         appendEscaped(&buf, s)
         buf.toString()
     }
@@ -420,7 +420,7 @@ pub impl JsonValue {
         } else if v.kind == JSON_INT {
             buf.appendI64(v.intVal)
         } else if v.kind == JSON_FLOAT {
-            if bytes.strLen(v.rawNum) > 0 {
+            if v.rawNum.len() > 0 {
                 buf.appendStr(v.rawNum)
             } else {
                 buf.appendStr("0")
@@ -754,18 +754,23 @@ impl JsonParser {
             }
         }
 
-        raw := bytes.strSlice(p.src, start, p.pos)
+        rawOpt := p.src.slice(start, p.pos)
+        if rawOpt == null {
+            p.fail("invalid number slice")
+            return nullVal()
+        }
+        let raw: string = rawOpt
         if !isFloat {
             iv := bytes.parseI64(raw)
             if iv != null {
                 return intVal(iv)
             }
         }
-        floatVal(raw)
+        floatVal(raw.copy())
     }
 
     func parseLiteral(p: *JsonParser, lit: string) bool {
-        llen := bytes.strLen(lit)
+        llen := lit.len()
         if p.pos + llen > p.len {
             return false
         }
@@ -933,7 +938,7 @@ impl JsonParser {
 pub {
     func parse(src:: string) !JsonValue {
         unsafe srcPtr := __str_to_ptr(src)
-        srcLen := bytes.strLen(src)
+        srcLen := src.len()
         let p: JsonParser = JsonParser{
             src: src,
             ptr: srcPtr,
