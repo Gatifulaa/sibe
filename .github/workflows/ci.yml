@@ -56,6 +56,7 @@ jobs:
           INTERMEDIATE_OUT="${PWD}/bootstrap/sibe-intermediate" \
           S3A_OUT="${PWD}/bootstrap/sibe-s3a" \
           S5_OUT="${PWD}/bootstrap/sibe-s5" \
+          S6_OUT="${PWD}/bootstrap/sibe-s6" \
           STAGE1_OUT="${PWD}/stage1-macos-x86_64.o" \
           STAGE1_FLAGS="--target x86_64-apple-darwin --emit-obj" \
           SKIP_CHECK=1 \
@@ -364,6 +365,7 @@ jobs:
                 -IntermediateOut "${WIN_PWD}\bootstrap-x64\sibe-host-fixed.exe" \
                 -S3aOut "${WIN_PWD}\bootstrap-x64\sibe-host-s3a.exe" \
                 -S5Out "${WIN_PWD}\bootstrap-x64\sibe-host-s5.exe" \
+                -S6Out "${WIN_PWD}\bootstrap-x64\sibe-host-s6.exe" \
                 -Stage1Out "${WIN_PWD}\stage1\sibe.exe" \
                 -Stage1Target "i686-pc-windows-msvc" \
                 -Stage1LlvmHome "${LLVM_HOME}" \
@@ -397,14 +399,16 @@ jobs:
               -IntermediateOut "${WIN_PWD}\bootstrap\sibe-intermediate${{ matrix.ext }}" \
               -S3aOut "${WIN_PWD}\bootstrap\sibe-s3a${{ matrix.ext }}" \
               -S5Out "${WIN_PWD}\bootstrap\sibe-s5${{ matrix.ext }}" \
+              -S6Out "${WIN_PWD}\bootstrap\sibe-s6${{ matrix.ext }}" \
               -Stage1Out "${WIN_PWD}\stage1\sibe${{ matrix.ext }}" \
               -SkipCheck
-            rm -f "bootstrap/sibe-intermediate${{ matrix.ext }}" "bootstrap/sibe-s3a${{ matrix.ext }}" "bootstrap/sibe-s5${{ matrix.ext }}"
+            rm -f "bootstrap/sibe-intermediate${{ matrix.ext }}" "bootstrap/sibe-s3a${{ matrix.ext }}" "bootstrap/sibe-s5${{ matrix.ext }}" "bootstrap/sibe-s6${{ matrix.ext }}"
           else
             . tools/bootstrap.env
             git worktree add --detach intermediate-src "${INTERMEDIATE_SHA}"
             git worktree add --detach s3a-src "${S3A_SHA}"
             git worktree add --detach s5-src "${S5_SHA}"
+            git worktree add --detach s6-src "${S6_SHA}"
             mkdir -p intermediate
             RC=0
             "${RUNNER_TEMP}/run-target.sh" << 'EOF' || RC=$?
@@ -412,14 +416,17 @@ jobs:
           test -d intermediate-src/compiler
           test -d s3a-src/compiler
           test -d s5-src/compiler
+          test -d s6-src/compiler
           SKIP_WORKTREE=1 \
           SKIP_CHECK=1 \
           INTERMEDIATE_OUT="$(pwd)/intermediate/sibe${{ matrix.ext }}" \
           S3A_OUT="$(pwd)/intermediate/sibe-s3a${{ matrix.ext }}" \
           S5_OUT="$(pwd)/intermediate/sibe-s5${{ matrix.ext }}" \
+          S6_OUT="$(pwd)/intermediate/sibe-s6${{ matrix.ext }}" \
           STAGE1_OUT="$(pwd)/stage1/sibe${{ matrix.ext }}" \
             sh tools/bootstrap.sh "./bootstrap/sibe${{ matrix.ext }}"
           EOF
+            git worktree remove --force s6-src || true
             git worktree remove --force s5-src || true
             git worktree remove --force s3a-src || true
             git worktree remove --force intermediate-src || true

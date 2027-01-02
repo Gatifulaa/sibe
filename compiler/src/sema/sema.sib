@@ -228,9 +228,9 @@ func isUnsafeIntrinsic(name: string) bool {
     name == "__sys_open" || name == "__sys_read" || name == "__sys_write_fd" || name == "__sys_close" ||
     name == "__sys_fsize" || name == "__sys_exec" || name == "__sys_exec_io" || name == "__sys_exec_io_len" ||
     name == "__sys_setenv" || name == "__sys_chdir" || name == "__sys_mtime" || name == "__sys_mkdir" ||
-    name == "__sys_unlink" || name == "__sys_rmdir" || name == "__sys_rename" || name == "__sys_dir_open" ||
+    name == "__sys_unlink" || name == "__sys_rmdir" || name == "__sys_rename" || name == "__sys_chmod" || name == "__sys_dir_open" ||
     name == "__sys_dir_next" || name == "__sys_dir_close" || name == "__sys_isdir" || name == "__sys_entropy" ||
-    name == "__net_socket" || name == "__net_connect" || name == "__net_bind_listen" || name == "__net_accept" ||
+    name == "__net_socket" || name == "__net_connect" || name == "__net_connect_timeout" || name == "__net_bind_listen" || name == "__net_accept" ||
     name == "__net_read" || name == "__net_write" || name == "__net_close" || name == "__net_set_timeout" ||
     name == "__net_resolve_ipv4" || name == "__net_local_port" ||
     name == "__log_write" ||
@@ -3988,8 +3988,8 @@ impl Analyzer {
             ret = a.isizeType()
         }
         else if name == "__sys_close" || name == "__sys_exec" || name == "__sys_exec_io" || name == "__sys_exec_io_len" || name == "__sys_setenv" || name == "__sys_chdir" ||
-           name == "__sys_mtime" || name == "__sys_mkdir" || name == "__sys_unlink" || name == "__sys_rmdir" || name == "__sys_rename" ||
-           name == "__sys_getpid" || name == "__stdin_poll" || name == "__net_connect" || name == "__net_bind_listen" ||
+           name == "__sys_mtime" || name == "__sys_mkdir" || name == "__sys_unlink" || name == "__sys_rmdir" || name == "__sys_rename" || name == "__sys_chmod" ||
+           name == "__sys_getpid" || name == "__stdin_poll" || name == "__net_connect" || name == "__net_connect_timeout" || name == "__net_bind_listen" ||
            name == "__net_close" || name == "__net_set_timeout" || name == "__net_resolve_ipv4" || name == "__log_get_level" {
             ret = a.i32Type()
         }

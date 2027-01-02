@@ -1,4 +1,5 @@
 import std/bytes
+import std/time
 
 const MAX_NET_READ: usize = 67108864
 
@@ -67,14 +68,20 @@ pub {
         (ip << 8) | octet
     }
 
-    func connect(host: string, port: u16) !TcpStream {
+    func connect(host: string, port: u16, timeoutMs: i64 = 0) !TcpStream {
+        deadlineMs := if timeoutMs > 0 : (time.nowMs() + timeoutMs) ? i64(0)
         ip := parseIpv4(host)
         if ip != null {
             unsafe fd := __net_socket()
             if fd < 0 {
                 return error(i32(0 - fd), "failed to create socket")
             }
-            unsafe rc := __net_connect(fd, ip, port)
+            let rc: i32 = 0
+            if timeoutMs > 0 {
+                unsafe rc = __net_connect_timeout(fd, ip, port, timeoutMs)
+            } else {
+                unsafe rc = __net_connect(fd, ip, port)
+            }
             if rc != 0 {
                 unsafe _ := __net_close(fd)
                 return error(if rc < 0 : i32(0 - rc) ? rc, "failed to connect to host")
@@ -110,9 +117,22 @@ pub {
                 b3 = u32(buf[off + 3])
             }
             candIp := b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+            let remMs: i64 = 0
+            if timeoutMs > 0 {
+                remMs = deadlineMs - time.nowMs()
+                if remMs <= 0 {
+                    unsafe __free(buf)
+                    return error(if __target_os() == "windows" : i32(10060) ? (if __target_os() == "darwin" : i32(60) ? i32(110)), "connection timed out")
+                }
+            }
             unsafe fd := __net_socket()
             if fd >= 0 {
-                unsafe rc := __net_connect(fd, candIp, port)
+                let rc: i32 = 0
+                if timeoutMs > 0 {
+                    unsafe rc = __net_connect_timeout(fd, candIp, port, remMs)
+                } else {
+                    unsafe rc = __net_connect(fd, candIp, port)
+                }
                 if rc == 0 {
                     unsafe __free(buf)
                     return TcpStream{fd: fd}

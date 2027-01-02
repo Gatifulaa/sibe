@@ -250,7 +250,7 @@ pub impl SyscallGen {
                     }
                 }
             }
-            if g.needExec {
+            if g.needExec || g.needNet {
                 bP := arena_list.newArenaBuf(g.arena, 64)
                 pollDecl := if g.target.arch == "x86" : "declare i32 @poll({P}, i32, i32)" ? "declare i32 @poll({P}, i64, i32)"
                 syscalls_exec.appendSubst(bP, pollDecl, p, "", "", "", "", "")
@@ -261,6 +261,8 @@ pub impl SyscallGen {
                         decls.push(__str_to_ptr(sP))
                     }
                 }
+            }
+            if g.needExec {
                 sF := "declare i32 @fcntl(i32, i32, ...)"
                 if !seen.has(sF) {
                     unsafe {
@@ -367,11 +369,12 @@ pub impl SyscallGen {
             raw.push("declare {WCC}i32 @MoveFileExA({P}, {P}, i32)")
             raw.push("declare {WCC}i32 @GetCurrentDirectoryA(i32, {P})")
             raw.push("declare {WCC}i32 @SetCurrentDirectoryA({P})")
+            raw.push("declare {WCC}i32 @SetFileAttributesA({P}, i32)")
         }
         if g.needStat {
             raw.push("declare {WCC}i32 @GetFileAttributesExA({P}, i32, {P})")
         }
-        if g.needIsDir {
+        if g.needFS || g.needIsDir {
             raw.push("declare {WCC}i32 @GetFileAttributesA({P})")
         }
         if g.needDir {
@@ -526,6 +529,7 @@ pub impl SyscallGen {
             t.appendLine("declare i32 @__sibe_sys_unlink({P})")
             t.appendLine("declare i32 @__sibe_sys_rmdir({P})")
             t.appendLine("declare i32 @__sibe_sys_rename({P}, {P})")
+            t.appendLine("declare i32 @__sibe_sys_chmod({P}, i32)")
             t.appendLine("declare {P} @__sibe_sys_getcwd()")
             t.appendLine("declare i32 @__sibe_sys_chdir({P})")
         }
@@ -2103,6 +2107,25 @@ pub impl SyscallGen {
             t.appendLine("  ret i32 %r")
             t.appendLine("}")
             t.appendLine("")
+            t.appendLine("define internal i32 @__sibe_sys_chmod({P} %path, i32 %mode) nounwind {")
+            t.appendLine("entry:")
+            t.appendLine("  %attr = call {WCC}i32 @GetFileAttributesA({P} %path)")
+            t.appendLine("  %missing = icmp eq i32 %attr, -1")
+            t.appendLine("  br i1 %missing, label %enoent, label %upd")
+            t.appendLine("enoent:")
+            t.appendLine("  ret i32 -2")
+            t.appendLine("upd:")
+            t.appendLine("  %wbit = and i32 %mode, 128")
+            t.appendLine("  %ro = icmp eq i32 %wbit, 0")
+            t.appendLine("  %set_ro = or i32 %attr, 1")
+            t.appendLine("  %clr_ro = and i32 %attr, -2")
+            t.appendLine("  %new_attr = select i1 %ro, i32 %set_ro, i32 %clr_ro")
+            t.appendLine("  %ok = call {WCC}i32 @SetFileAttributesA({P} %path, i32 %new_attr)")
+            t.appendLine("  %is_ok = icmp ne i32 %ok, 0")
+            t.appendLine("  %r = select i1 %is_ok, i32 0, i32 -13")
+            t.appendLine("  ret i32 %r")
+            t.appendLine("}")
+            t.appendLine("")
         } else if g.target.os == "darwin" {
             isArmD := g.target.arch == "arm64"
             dAsm2 := if isArmD : "svc #0x80\\0Ab.cc 1f\\0Aneg x0, x0\\0A1:" ? "syscall\\0Ajnc 1f\\0Aneg %rax\\0A1:"
@@ -2171,6 +2194,15 @@ pub impl SyscallGen {
             t.appendLine("entry:")
             t.appendStr("  ")
             t.appendLine(syscalls_exec.emitDarwinSyscall(g.arena, isArmD, "%r", dAsm2, if isArmD : "{x0},{x1}" ? "{rdi},{rsi}", "{P} %old_p, {P} %new_p", if isArmD : "128" ? "33554560", true))
+            t.appendLine("  %r32 = trunc i64 %r to i32")
+            t.appendLine("  ret i32 %r32")
+            t.appendLine("}")
+            t.appendLine("")
+            t.appendLine("define internal i32 @__sibe_sys_chmod({P} %path, i32 %mode) nounwind {")
+            t.appendLine("entry:")
+            t.appendLine("  %m64 = zext i32 %mode to i64")
+            t.appendStr("  ")
+            t.appendLine(syscalls_exec.emitDarwinSyscall(g.arena, isArmD, "%r", dAsm2, if isArmD : "{x0},{x1}" ? "{rdi},{rsi}", "{P} %path, i64 %m64", if isArmD : "15" ? "33554447", true))
             t.appendLine("  %r32 = trunc i64 %r to i32")
             t.appendLine("  ret i32 %r32")
             t.appendLine("}")
@@ -2264,6 +2296,21 @@ pub impl SyscallGen {
                 t.appendLine("  %r = sext i32 %r32n to i64")
             } else {
                 t.appendLine("  %r = call i64 asm sideeffect \"syscall\", \"={rax},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{memory}\"(i64 264, i64 -100, {P} %old_p, i64 -100, {P} %new_p)")
+            }
+            t.appendLine("  %r32 = trunc i64 %r to i32")
+            t.appendLine("  ret i32 %r32")
+            t.appendLine("}")
+            t.appendLine("")
+            t.appendLine("define internal i32 @__sibe_sys_chmod({P} %path, i32 %mode) nounwind {")
+            t.appendLine("entry:")
+            t.appendLine("  %m64 = zext i32 %mode to i64")
+            if g.target.arch == "arm64" {
+                t.appendLine("  %r = call i64 asm sideeffect \"svc #0\", \"={x0},{x8},{x0},{x1},{x2},{x3},~{memory}\"(i64 53, i64 -100, {P} %path, i64 %m64, i64 0)")
+            } else if g.target.arch == "x86" {
+                t.appendLine("  %r32ch = call i32 asm sideeffect \"int $$0x80\", \"={eax},{eax},{ebx},{ecx},~{memory}\"(i32 15, {P} %path, i32 %mode)")
+                t.appendLine("  %r = sext i32 %r32ch to i64")
+            } else {
+                t.appendLine("  %r = call i64 asm sideeffect \"syscall\", \"={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{memory}\"(i64 90, {P} %path, i64 %m64)")
             }
             t.appendLine("  %r32 = trunc i64 %r to i32")
             t.appendLine("  ret i32 %r32")

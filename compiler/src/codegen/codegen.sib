@@ -1858,6 +1858,14 @@ pub {
             al.push(codegen_types.newIRVal(cg.arena, codegen_ops.emitStrPtr(cg, sv1), i8p, ptrU8))
             return codegen_ops.emitTypedCall(cg, "@__sibe_sys_rename", al, "i32", tI32)
         }
+        if name == "__sys_chmod" {
+            cg.sc.needFS = true
+            let al: List<*codegen_types.IRValue> = []
+            sv := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tStr)
+            al.push(codegen_types.newIRVal(cg.arena, codegen_ops.emitStrPtr(cg, sv), i8p, ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tI32), tI32))
+            return codegen_ops.emitTypedCall(cg, "@__sibe_sys_chmod", al, "i32", tI32)
+        }
         if name == "__sys_isdir" {
             cg.sc.needIsDir = true
             let al: List<*codegen_types.IRValue> = []
@@ -1989,6 +1997,15 @@ pub {
             al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tU32), tU32))
             al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tU16), tU16))
             return codegen_ops.emitTypedCall(cg, "@__sibe_net_connect", al, "i32", tI32)
+        }
+        if name == "__net_connect_timeout" {
+            cg.sc.needNet = true
+            let al: List<*codegen_types.IRValue> = []
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tI64), tI64))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tU32), tU32))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tU16), tU16))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 3), tI64), tI64))
+            return codegen_ops.emitTypedCall(cg, "@__sibe_net_connect_timeout", al, "i32", tI32)
         }
         if name == "__net_bind_listen" {
             cg.sc.needNet = true

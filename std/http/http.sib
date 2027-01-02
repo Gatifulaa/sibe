@@ -1,16 +1,23 @@
 import std/bytes
+import std/io
 import std/list
 import std/map
 import std/net
+import std/os
+import std/time
 
 const MAX_HTTP_HEADER_BYTES: usize = 65536
 const MAX_HTTP_BODY_BYTES: usize = 16777216
 const MAX_HTTP_CHUNK_LINE: usize = 256
 const DEFAULT_HTTP_TIMEOUT_MS: i64 = 5000
+const DEFAULT_DOWNLOAD_TIMEOUT_MS: i64 = 30000
+const DEFAULT_MAX_REDIRECTS: i32 = 10
+const HTTP_FD_WRONLY_CREATE_TRUNC: i32 = 1
 
 struct ParsedUrl {
     pub ok: bool,
     pub errMsg: string,
+    pub scheme: string,
     pub host: string,
     pub port: u16,
     pub target: string,
@@ -194,21 +201,29 @@ func parseHttpUrl(url: string) ParsedUrl {
     trimmed := url.trim()
     tlen := trimmed.len()
     if tlen == 0 {
-        return ParsedUrl{ok: false, errMsg: "empty URL", host: "", port: 0, target: "", path: "", query: ""}
+        return ParsedUrl{ok: false, errMsg: "empty URL", scheme: "", host: "", port: 0, target: "", path: "", query: ""}
     }
     if hasControlOrNewline(trimmed) {
-        return ParsedUrl{ok: false, errMsg: "URL contains invalid control characters", host: "", port: 0, target: "", path: "", query: ""}
+        return ParsedUrl{ok: false, errMsg: "URL contains invalid control characters", scheme: "", host: "", port: 0, target: "", path: "", query: ""}
     }
+    let scheme: string = ""
+    let prefixLen: usize = 0
+    let defaultPort: u16 = 80
     if trimmed.startsWith("https://") {
-        return ParsedUrl{ok: false, errMsg: "https:// is not supported yet (TLS deferred to std/net)", host: "", port: 0, target: "", path: "", query: ""}
+        scheme = "https"
+        prefixLen = 8
+        defaultPort = 443
+    } else if trimmed.startsWith("http://") {
+        scheme = "http"
+        prefixLen = 7
+        defaultPort = 80
+    } else {
+        return ParsedUrl{ok: false, errMsg: "URL must start with http:// or https://", scheme: "", host: "", port: 0, target: "", path: "", query: ""}
     }
-    if !trimmed.startsWith("http://") {
-        return ParsedUrl{ok: false, errMsg: "URL must start with http://", host: "", port: 0, target: "", path: "", query: ""}
-    }
-    rest := sliceStr(trimmed, 7, tlen)
+    rest := sliceStr(trimmed, prefixLen, tlen)
     rlen := rest.len()
     if rlen == 0 {
-        return ParsedUrl{ok: false, errMsg: "missing host in URL", host: "", port: 0, target: "", path: "", query: ""}
+        return ParsedUrl{ok: false, errMsg: "missing host in URL", scheme: "", host: "", port: 0, target: "", path: "", query: ""}
     }
     slashOpt := rest.indexOf("/")
     qmarkOpt := rest.indexOf("?")
@@ -223,10 +238,10 @@ func parseHttpUrl(url: string) ParsedUrl {
     authority := sliceStr(rest, 0, authEnd)
     alen := authority.len()
     if alen == 0 {
-        return ParsedUrl{ok: false, errMsg: "missing host in URL", host: "", port: 0, target: "", path: "", query: ""}
+        return ParsedUrl{ok: false, errMsg: "missing host in URL", scheme: "", host: "", port: 0, target: "", path: "", query: ""}
     }
     let host: string = authority
-    let port: u16 = 80
+    let port: u16 = defaultPort
     colonOpt := authority.indexOf(":")
     if colonOpt != null {
         let ci: usize = colonOpt
@@ -234,13 +249,13 @@ func parseHttpUrl(url: string) ParsedUrl {
         portStr := sliceStr(authority, ci + 1, alen)
         pOpt := parsePortInRange(portStr, 1)
         if pOpt == null {
-            return ParsedUrl{ok: false, errMsg: "invalid port in URL", host: "", port: 0, target: "", path: "", query: ""}
+            return ParsedUrl{ok: false, errMsg: "invalid port in URL", scheme: "", host: "", port: 0, target: "", path: "", query: ""}
         }
         let pv: u16 = pOpt
         port = pv
     }
     if host.len() == 0 {
-        return ParsedUrl{ok: false, errMsg: "empty host in URL", host: "", port: 0, target: "", path: "", query: ""}
+        return ParsedUrl{ok: false, errMsg: "empty host in URL", scheme: "", host: "", port: 0, target: "", path: "", query: ""}
     }
     let target: string = "/"
     if authEnd < rlen {
@@ -259,7 +274,346 @@ func parseHttpUrl(url: string) ParsedUrl {
         path = sliceStr(target, 0, qi)
         query = sliceStr(target, qi + 1, target.len())
     }
-    ParsedUrl{ok: true, errMsg: "", host: host.copy(), port: port, target: target.copy(), path: path.copy(), query: query.copy()}
+    ParsedUrl{ok: true, errMsg: "", scheme: scheme.copy(), host: host.copy(), port: port, target: target.copy(), path: path.copy(), query: query.copy()}
+}
+
+func isRedirectStatus(status: i32) bool {
+    status == 301 || status == 302 || status == 303 || status == 307 || status == 308
+}
+
+func isSameOrigin(aScheme: string, aHost: string, aPort: u16, bScheme: string, bHost: string, bPort: u16) bool {
+    aScheme == bScheme && aHost.toLower() == bHost.toLower() && aPort == bPort
+}
+
+func formatUrlOrigin(scheme: string, host: string, port: u16) string {
+    isDef := (scheme == "http" && port == 80) || (scheme == "https" && port == 443)
+    if isDef {
+        return format("{}://{}", scheme, host)
+    }
+    format("{}://{}:{}", scheme, host, port)
+}
+
+func resolveRedirectUrl(baseScheme: string, baseHost: string, basePort: u16, basePath: string, locRaw: string) !string {
+    loc := locRaw.trim()
+    if loc.len() == 0 {
+        return error(22, "redirect response missing Location header")
+    }
+    if hasControlOrNewline(loc) {
+        return error(22, "redirect Location contains invalid control characters")
+    }
+    locLower := loc.toLower()
+    if locLower.startsWith("http://") || locLower.startsWith("https://") {
+        if baseScheme == "https" && locLower.startsWith("http://") {
+            return error(22, "refusing insecure redirect from https:// to http://")
+        }
+        return loc.copy()
+    }
+    if loc.startsWith("//") {
+        return format("{}:{}", baseScheme, loc)
+    }
+    origin := formatUrlOrigin(baseScheme, baseHost, basePort)
+    if loc.startsWith("/") {
+        return format("{}{}", origin, loc)
+    }
+    let baseDir: string = "/"
+    lastSlash := basePath.lastIndexOf("/")
+    if lastSlash != null {
+        let ls: usize = lastSlash
+        baseDir = sliceStr(basePath, 0, ls + 1).copy()
+    }
+    format("{}{}{}", origin, baseDir, loc)
+}
+
+func copyHeadersForRequest(src: ?*map.StrMap, stripSensitive: bool) map.StrMap {
+    let out: map.StrMap = map.newStrMap()
+    if src == null {
+        return out
+    }
+    let hm: *map.StrMap = src
+    keys := hm.keysList()
+    let i: usize = 0
+    while i < keys.len() {
+        k := keys.get(i)
+        kl := k.toLower()
+        if stripSensitive && (kl == "authorization" || kl == "cookie") {
+            i = i + 1
+            continue
+        }
+        vOpt := hm.getStr(k)
+        if vOpt != null {
+            let v: string = vOpt
+            out.setStr(k.copy(), v.copy())
+        }
+        i = i + 1
+    }
+    out
+}
+
+func remainingTimeoutMs(deadlineMs: i64) !i64 {
+    rem := deadlineMs - time.nowMs()
+    if rem <= 0 {
+        return error(if os.isWindows() : i32(10060) ? (if os.isMacOS() : i32(60) ? i32(110)), "HTTP request timed out")
+    }
+    rem
+}
+
+func connectHttpTransport(scheme: string, host: string, port: u16, remMs: i64) !net.TcpStream {
+    if scheme == "https" {
+        return error(93, "https:// requires std/tls (not enabled yet)")
+    }
+    if scheme != "http" {
+        return error(22, "unsupported URL scheme")
+    }
+    net.connect(host, port, remMs)
+}
+
+func writeAllFd(fd: isize, data: *u8, total: usize) !void {
+    let off: usize = 0
+    while off < total {
+        unsafe p := __ptr_add(data, off)
+        unsafe n := __sys_write_fd(fd, p, total - off)
+        if n <= 0 {
+            return error(if n < 0 : i32(0 - n) ? 5, "failed writing downloaded data to file")
+        }
+        off = off + usize(n)
+    }
+}
+
+func isTimeoutErrCode(code: i32) bool {
+    code == 10060 || code == 11 || code == 110 || code == 60
+}
+
+func streamExactToFd(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize, contentLen: usize, fd: isize, deadlineMs: i64) !usize {
+    let written: usize = 0
+    if buf.len() > bodyStart {
+        let avail: usize = buf.len() - bodyStart
+        let take: usize = if avail > contentLen : contentLen ? avail
+        if take > 0 {
+            unsafe p0 := __ptr_add(buf.dataPtr(), bodyStart)
+            writeAllFd(fd, p0, take)
+            written = written + take
+        }
+    }
+    let tmp: bytes.Bytes = bytes.withCap(16384)
+    while written < contentLen {
+        rem := remainingTimeoutMs(deadlineMs)
+        if true {
+            trySetStreamTimeout(stream, rem)
+        }
+        let need: usize = contentLen - written
+        let ask: usize = if need > 16384 : usize(16384) ? need
+        tmp.clear()
+        chunk := stream.readInto(&tmp, ask)
+        if chunk == error {
+            if isTimeoutErrCode(chunk.code) {
+                return error(chunk.code, "HTTP download timed out")
+            }
+            return error(chunk.code, "socket read error during download")
+        }
+        if chunk == null {
+            return error(5, "truncated HTTP download body")
+        }
+        if tmp.len() > 0 {
+            writeAllFd(fd, tmp.dataPtr(), tmp.len())
+            written = written + tmp.len()
+        }
+    }
+    written
+}
+
+func streamUntilEofToFd(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize, fd: isize, deadlineMs: i64) !usize {
+    let written: usize = 0
+    if buf.len() > bodyStart {
+        let avail: usize = buf.len() - bodyStart
+        unsafe p0 := __ptr_add(buf.dataPtr(), bodyStart)
+        writeAllFd(fd, p0, avail)
+        written = written + avail
+    }
+    let tmp: bytes.Bytes = bytes.withCap(16384)
+    while true {
+        rem := remainingTimeoutMs(deadlineMs)
+        if true {
+            trySetStreamTimeout(stream, rem)
+        }
+        tmp.clear()
+        chunk := stream.readInto(&tmp, 16384)
+        if chunk == error {
+            if isTimeoutErrCode(chunk.code) {
+                return error(chunk.code, "HTTP download timed out")
+            }
+            return error(chunk.code, "socket read error during download")
+        }
+        if chunk == null {
+            break
+        }
+        if tmp.len() > 0 {
+            writeAllFd(fd, tmp.dataPtr(), tmp.len())
+            written = written + tmp.len()
+        }
+    }
+    written
+}
+
+func streamChunkedToFd(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize, fd: isize, deadlineMs: i64) !usize {
+    let written: usize = 0
+    let cursor: usize = bodyStart
+    while true {
+        let lineEnd: isize = -1
+        while lineEnd < 0 {
+            raw := buf.dataPtr()
+            blen := buf.len()
+            let i: usize = cursor
+            while i < blen && (i - cursor) < MAX_HTTP_CHUNK_LINE {
+                unsafe ch := raw[i]
+                if ch == '\n' {
+                    lineEnd = isize(i)
+                    break
+                }
+                i = i + 1
+            }
+            if lineEnd >= 0 {
+                break
+            }
+            if (blen - cursor) >= MAX_HTTP_CHUNK_LINE {
+                return error(22, "chunk size line too long")
+            }
+            rem := remainingTimeoutMs(deadlineMs)
+            if true {
+                trySetStreamTimeout(stream, rem)
+            }
+            chunk := stream.readInto(buf, 4096)
+            if chunk == error {
+                if isTimeoutErrCode(chunk.code) {
+                    return error(chunk.code, "HTTP download timed out")
+                }
+                return error(chunk.code, "socket read error during chunked download")
+            }
+            if chunk == null {
+                return error(5, "unexpected EOF in chunked HTTP download")
+            }
+        }
+        le := usize(lineEnd)
+        let sizeLineEnd: usize = le
+        if sizeLineEnd > cursor && buf.at(sizeLineEnd - 1) == '\r' {
+            sizeLineEnd = sizeLineEnd - 1
+        }
+        if hasNulInRange(buf.dataPtr(), cursor, sizeLineEnd) {
+            return error(22, "NUL byte in HTTP chunk size line")
+        }
+        sizeLine := buf.sliceToString(cursor, sizeLineEnd)
+        cszOpt := parseHexSize(sizeLine)
+        if cszOpt == null {
+            return error(22, "malformed chunk size in HTTP download")
+        }
+        let csz: usize = cszOpt
+        cursor = le + 1
+        if csz == 0 {
+            break
+        }
+        // Stream available bytes for this chunk first, then drain remainder straight to fd
+        let chunkRem: usize = csz
+        if buf.len() > cursor {
+            let avail: usize = buf.len() - cursor
+            let take: usize = if avail > chunkRem : chunkRem ? avail
+            unsafe srcPtr := __ptr_add(buf.dataPtr(), cursor)
+            writeAllFd(fd, srcPtr, take)
+            cursor = cursor + take
+            chunkRem = chunkRem - take
+            written = written + take
+        }
+        if chunkRem > 0 {
+            let tmp: bytes.Bytes = bytes.withCap(16384)
+            while chunkRem > 0 {
+                rem := remainingTimeoutMs(deadlineMs)
+                if true {
+                    trySetStreamTimeout(stream, rem)
+                }
+                let ask: usize = if chunkRem > 16384 : usize(16384) ? chunkRem
+                tmp.clear()
+                chunk := stream.readInto(&tmp, ask)
+                if chunk == error {
+                    if isTimeoutErrCode(chunk.code) {
+                        return error(chunk.code, "HTTP download timed out")
+                    }
+                    return error(chunk.code, "socket read error during chunked download")
+                }
+                if chunk == null {
+                    return error(5, "unexpected EOF inside HTTP chunk")
+                }
+                if tmp.len() > 0 {
+                    writeAllFd(fd, tmp.dataPtr(), tmp.len())
+                    chunkRem = chunkRem - tmp.len()
+                    written = written + tmp.len()
+                }
+            }
+        }
+        // Discard trailing CRLF after chunk payload
+        if cursor >= buf.len() {
+            buf.clear()
+            cursor = 0
+        }
+        let skipLf: bool = false
+        while true {
+            if cursor >= buf.len() {
+                rem := remainingTimeoutMs(deadlineMs)
+                if true {
+                    trySetStreamTimeout(stream, rem)
+                }
+                buf.clear()
+                cursor = 0
+                c2 := stream.readInto(buf, 4096)
+                if c2 == error {
+                    if isTimeoutErrCode(c2.code) {
+                        return error(c2.code, "HTTP download timed out")
+                    }
+                    return error(c2.code, "socket read error after HTTP chunk")
+                }
+                if c2 == null {
+                    break
+                }
+            }
+            let b: u8 = buf.at(cursor)
+            if !skipLf && b == '\r' {
+                cursor = cursor + 1
+                skipLf = true
+                continue
+            }
+            if b == '\n' {
+                cursor = cursor + 1
+            }
+            break
+        }
+        // Compact consumed prefix periodically to keep RAM bounded on huge chunked downloads
+        if cursor > 0 && cursor >= buf.len() {
+            buf.clear()
+            cursor = 0
+        } else if cursor >= 8192 {
+            let tailLen: usize = buf.len() - cursor
+            let nb: bytes.Bytes = bytes.withCap(tailLen + 256)
+            unsafe tp := __ptr_add(buf.dataPtr(), cursor)
+            nb.appendRaw(tp, tailLen)
+            *buf = nb
+            cursor = 0
+        }
+    }
+    written
+}
+
+func streamBodyByHeadersToFd(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize, hdrs: *map.StrMap, fd: isize, deadlineMs: i64) !usize {
+    teOpt := hdrs.getStr("transfer-encoding")
+    clOpt := hdrs.getStr("content-length")
+    if teOpt != null && teOpt.toLower().contains("chunked") {
+        return streamChunkedToFd(stream, buf, bodyStart, fd, deadlineMs)
+    }
+    if clOpt != null {
+        clParsed := bytes.parseU64(clOpt)
+        if clParsed == null {
+            return error(22, "invalid Content-Length header")
+        }
+        let clVal: u64 = clParsed
+        return streamExactToFd(stream, buf, bodyStart, usize(clVal), fd, deadlineMs)
+    }
+    streamUntilEofToFd(stream, buf, bodyStart, fd, deadlineMs)
 }
 
 func findHeaderBoundary(raw: *u8, len: usize, bodyStartOut: *usize) isize {
@@ -464,6 +818,9 @@ func readUntilEofBody(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usiz
     while buf.len() - bodyStart <= MAX_HTTP_BODY_BYTES {
         chunk := stream.readInto(buf, 8192)
         if chunk == error {
+            if isTimeoutErrCode(chunk.code) {
+                return null
+            }
             if buf.len() > bodyStart {
                 return sliceBytes(buf, bodyStart, buf.len())
             }
@@ -519,7 +876,10 @@ pub {
         if status == 204 { return "No Content" }
         if status == 301 { return "Moved Permanently" }
         if status == 302 { return "Found" }
+        if status == 303 { return "See Other" }
         if status == 304 { return "Not Modified" }
+        if status == 307 { return "Temporary Redirect" }
+        if status == 308 { return "Permanent Redirect" }
         if status == 400 { return "Bad Request" }
         if status == 401 { return "Unauthorized" }
         if status == 403 { return "Forbidden" }
@@ -562,47 +922,61 @@ pub {
         response(status, body, "application/json; charset=utf-8")
     }
 
-    func requestBytes(method: string, url: string, body: *bytes.Bytes, contentType: string = "", headers: ?*map.StrMap = null, timeoutMs: i64 = 5000) !Response {
-        mUpper := method.trim().toUpper()
-        if mUpper.len() == 0 || hasControlOrNewline(mUpper) {
+    func requestBytes(method: string, url: string, body: *bytes.Bytes, contentType: string = "", headers: ?*map.StrMap = null, timeoutMs: i64 = 5000, maxRedirects: i32 = 10) !Response {
+        let curMethod: string = method.trim().toUpper()
+        if curMethod.len() == 0 || hasControlOrNewline(curMethod) {
             return error(22, "invalid HTTP method")
         }
-        u := parseHttpUrl(url)
-        if !u.ok {
-            return error(22, u.errMsg.copy())
-        }
-        if hasControlOrNewline(u.target) {
-            return error(22, "invalid request target")
-        }
+        let curUrl: string = url.copy()
+        let curContentType: string = contentType.copy()
+        let curHeaders: map.StrMap = copyHeadersForRequest(headers, false)
+        let useEmptyBody: bool = false
+        let emptyBuf: bytes.Bytes = bytes.withCap(1)
+        let tmo: i64 = if timeoutMs <= 0 : DEFAULT_HTTP_TIMEOUT_MS ? timeoutMs
+        let deadlineMs: i64 = time.nowMs() + tmo
+        let redirects: i32 = 0
 
-        sRes := net.connect(u.host, u.port)
-        if sRes == error {
-            return error(sRes.code, format("failed to connect to {}", u.host))
-        }
-        let stream: net.TcpStream = sRes
-        tmo := if timeoutMs <= 0 : DEFAULT_HTTP_TIMEOUT_MS ? timeoutMs
-        if true {
-            trySetStreamTimeout(&stream, tmo)
-        }
+        while true {
+            u := parseHttpUrl(curUrl)
+            if !u.ok {
+                return error(22, u.errMsg.copy())
+            }
+            if hasControlOrNewline(u.target) {
+                return error(22, "invalid request target")
+            }
 
-        blen := body.len()
-        let reqBuf: bytes.Bytes = bytes.withCap(256 + blen)
-        reqBuf.appendStr(mUpper)
-        reqBuf.push(' ')
-        reqBuf.appendStr(u.target)
-        reqBuf.appendStr(" HTTP/1.1\r\nHost: ")
-        reqBuf.appendStr(u.host)
-        if u.port != 80 {
-            reqBuf.push(':')
-            reqBuf.appendU64(u64(u.port))
-        }
-        reqBuf.appendStr("\r\nConnection: close\r\nUser-Agent: sibe-http/1.0\r\n")
+            remConn := remainingTimeoutMs(deadlineMs)
+            sRes := connectHttpTransport(u.scheme, u.host, u.port, remConn)
+            if sRes == error {
+                if sRes.code == 93 {
+                    return error(sRes.code, sRes.msg.copy())
+                }
+                return error(sRes.code, format("failed to connect to {}", u.host))
+            }
+            let stream: net.TcpStream = sRes
+            remIo := remainingTimeoutMs(deadlineMs)
+            if true {
+                trySetStreamTimeout(&stream, remIo)
+            }
 
-        let hasContentType: bool = false
-        let hasContentLength: bool = false
-        if headers != null {
-            let hm: *map.StrMap = headers
-            keys := hm.keysList()
+            let activeBody: *bytes.Bytes = if useEmptyBody : &emptyBuf ? body
+            blen := activeBody.len()
+            let reqBuf: bytes.Bytes = bytes.withCap(256 + blen)
+            reqBuf.appendStr(curMethod)
+            reqBuf.push(' ')
+            reqBuf.appendStr(u.target)
+            reqBuf.appendStr(" HTTP/1.1\r\nHost: ")
+            reqBuf.appendStr(u.host)
+            isDefPort := (u.scheme == "http" && u.port == 80) || (u.scheme == "https" && u.port == 443)
+            if !isDefPort {
+                reqBuf.push(':')
+                reqBuf.appendU64(u64(u.port))
+            }
+            reqBuf.appendStr("\r\nConnection: close\r\nUser-Agent: sibe-http/1.0\r\n")
+
+            let hasContentType: bool = false
+            let hasContentLength: bool = false
+            keys := curHeaders.keysList()
             let ki: usize = 0
             while ki < keys.len() {
                 k := keys.get(ki)
@@ -610,7 +984,7 @@ pub {
                     stream.close()
                     return error(22, "header name contains CR/LF or NUL")
                 }
-                vOpt := hm.getStr(k)
+                vOpt := curHeaders.getStr(k)
                 if vOpt != null {
                     let v: string = vOpt
                     if hasControlOrNewline(v) {
@@ -629,131 +1003,387 @@ pub {
                 }
                 ki = ki + 1
             }
-        }
-        if contentType.len() > 0 && !hasContentType {
-            if hasControlOrNewline(contentType) {
+            if curContentType.len() > 0 && !hasContentType {
+                if hasControlOrNewline(curContentType) {
+                    stream.close()
+                    return error(22, "content-type contains CR/LF or NUL")
+                }
+                reqBuf.appendStr("Content-Type: ")
+                reqBuf.appendStr(curContentType)
+                reqBuf.appendStr("\r\n")
+            }
+            if (blen > 0 || curMethod == "POST" || curMethod == "PUT" || curMethod == "PATCH") && !hasContentLength {
+                reqBuf.appendStr("Content-Length: ")
+                reqBuf.appendU64(u64(blen))
+                reqBuf.appendStr("\r\n")
+            }
+            reqBuf.appendStr("\r\n")
+            if blen > 0 {
+                reqBuf.appendBytes(activeBody)
+            }
+
+            wr := stream.writeBytes(&reqBuf)
+            if wr == error {
                 stream.close()
-                return error(22, "content-type contains CR/LF or NUL")
+                return error(32, "failed writing HTTP request to socket")
             }
-            reqBuf.appendStr("Content-Type: ")
-            reqBuf.appendStr(contentType)
-            reqBuf.appendStr("\r\n")
-        }
-        if (blen > 0 || mUpper == "POST" || mUpper == "PUT" || mUpper == "PATCH") && !hasContentLength {
-            reqBuf.appendStr("Content-Length: ")
-            reqBuf.appendU64(u64(blen))
-            reqBuf.appendStr("\r\n")
-        }
-        reqBuf.appendStr("\r\n")
-        if blen > 0 {
-            reqBuf.appendBytes(body)
-        }
 
-        wr := stream.writeBytes(&reqBuf)
-        if wr == error {
-            stream.close()
-            return error(32, "failed writing HTTP request to socket")
-        }
+            remHdr := remainingTimeoutMs(deadlineMs)
+            if true {
+                trySetStreamTimeout(&stream, remHdr)
+            }
+            let recvBuf: bytes.Bytes = bytes.withCap(4096)
+            let head: ParsedHead = ParsedHead{ok: false, errMsg: "", headerEnd: 0, bodyStart: 0, rawHead: ""}
+            {
+                head = readUntilHeaders(&stream, &recvBuf)
+            }
+            if !head.ok {
+                stream.close()
+                return error(5, head.errMsg.copy())
+            }
 
-        let recvBuf: bytes.Bytes = bytes.withCap(4096)
-        let head: ParsedHead = ParsedHead{ok: false, errMsg: "", headerEnd: 0, bodyStart: 0, rawHead: ""}
-        {
-            head = readUntilHeaders(&stream, &recvBuf)
-        }
-        if !head.ok {
-            stream.close()
-            return error(5, head.errMsg.copy())
-        }
+            let lines: List<string> = head.rawHead.split("\n")
+            if lines.len() == 0 {
+                stream.close()
+                return error(22, "empty HTTP response")
+            }
+            statusLine := lines.get(0).trimEnd()
+            if !statusLine.startsWith("HTTP/1.") {
+                stream.close()
+                return error(22, "invalid HTTP status line")
+            }
+            sp1Opt := statusLine.indexOf(" ")
+            if sp1Opt == null {
+                stream.close()
+                return error(22, "malformed HTTP status line")
+            }
+            let sp1: usize = sp1Opt
+            afterVerRaw := sliceStr(statusLine, sp1 + 1, statusLine.len())
+            afterVer := afterVerRaw.trimStart()
+            let codeStr: string = afterVer
+            let reason: string = ""
+            sp2Opt := afterVer.indexOf(" ")
+            if sp2Opt != null {
+                let sp2: usize = sp2Opt
+                codeStr = sliceStr(afterVer, 0, sp2)
+                reasonRaw := sliceStr(afterVer, sp2 + 1, afterVer.len())
+                reason = reasonRaw.trim().copy()
+            }
+            codeOpt := bytes.parseU64(codeStr)
+            if codeOpt == null {
+                stream.close()
+                return error(22, "invalid HTTP status code")
+            }
+            let statusCode64: u64 = codeOpt
+            if statusCode64 < 100 || statusCode64 > 599 {
+                stream.close()
+                return error(22, "HTTP status code out of range")
+            }
+            statusCode := i32(statusCode64)
 
-        let lines: List<string> = head.rawHead.split("\n")
-        if lines.len() == 0 {
-            stream.close()
-            return error(22, "empty HTTP response")
-        }
-        statusLine := lines.get(0).trimEnd()
-        if !statusLine.startsWith("HTTP/1.") {
-            stream.close()
-            return error(22, "invalid HTTP status line")
-        }
-        sp1Opt := statusLine.indexOf(" ")
-        if sp1Opt == null {
-            stream.close()
-            return error(22, "malformed HTTP status line")
-        }
-        let sp1: usize = sp1Opt
-        afterVerRaw := sliceStr(statusLine, sp1 + 1, statusLine.len())
-        afterVer := afterVerRaw.trimStart()
-        let codeStr: string = afterVer
-        let reason: string = ""
-        sp2Opt := afterVer.indexOf(" ")
-        if sp2Opt != null {
-            let sp2: usize = sp2Opt
-            codeStr = sliceStr(afterVer, 0, sp2)
-            reasonRaw := sliceStr(afterVer, sp2 + 1, afterVer.len())
-            reason = reasonRaw.trim().copy()
-        }
-        codeOpt := bytes.parseU64(codeStr)
-        if codeOpt == null {
-            stream.close()
-            return error(22, "invalid HTTP status code")
-        }
-        let statusCode64: u64 = codeOpt
-        if statusCode64 < 100 || statusCode64 > 599 {
-            stream.close()
-            return error(22, "HTTP status code out of range")
-        }
+            let respHeaders: map.StrMap = map.newStrMap()
+            let hdrOk: bool = false
+            {
+                hdrOk = parseHeaderLines(&lines, 1, &respHeaders)
+            }
+            if !hdrOk {
+                stream.close()
+                return error(22, "malformed HTTP response header")
+            }
 
-        let respHeaders: map.StrMap = map.newStrMap()
-        let hdrOk: bool = false
-        {
-            hdrOk = parseHeaderLines(&lines, 1, &respHeaders)
-        }
-        if !hdrOk {
-            stream.close()
-            return error(22, "malformed HTTP response header")
-        }
+            if isRedirectStatus(statusCode) && maxRedirects > 0 {
+                locOpt := respHeaders.getStr("location")
+                stream.close()
+                if locOpt == null {
+                    return error(22, "redirect response missing Location header")
+                }
+                if redirects >= maxRedirects {
+                    return error(31, "too many HTTP redirects")
+                }
+                let locVal: string = locOpt
+                nextUrl := resolveRedirectUrl(u.scheme, u.host, u.port, u.path, locVal)
+                nextParsed := parseHttpUrl(nextUrl)
+                if !nextParsed.ok {
+                    return error(22, nextParsed.errMsg.copy())
+                }
+                if !isSameOrigin(u.scheme, u.host, u.port, nextParsed.scheme, nextParsed.host, nextParsed.port) {
+                    let stripped: map.StrMap = map.newStrMap()
+                    if true {
+                        stripped = copyHeadersForRequest(&curHeaders, true)
+                    }
+                    curHeaders = stripped
+                }
+                if statusCode == 303 || ((statusCode == 301 || statusCode == 302) && curMethod == "POST") {
+                    curMethod = "GET"
+                    curContentType = ""
+                    useEmptyBody = true
+                }
+                curUrl = nextUrl.copy()
+                redirects = redirects + 1
+                continue
+            }
 
-        let respBody: bytes.Bytes = bytes.withCap(16)
-        let bodyErr: string = ""
-        let bodyOk: bool = false
-        {
-            bOpt := readBodyByHeaders(&stream, &recvBuf, head.bodyStart, &respHeaders, true, &bodyErr)
-            if bOpt != null {
-                let b: bytes.Bytes = bOpt
-                respBody = b
-                bodyOk = true
+            remBody := remainingTimeoutMs(deadlineMs)
+            if true {
+                trySetStreamTimeout(&stream, remBody)
+            }
+            let respBody: bytes.Bytes = bytes.withCap(16)
+            let bodyErr: string = ""
+            let bodyOk: bool = false
+            {
+                bOpt := readBodyByHeaders(&stream, &recvBuf, head.bodyStart, &respHeaders, true, &bodyErr)
+                if bOpt != null {
+                    let b: bytes.Bytes = bOpt
+                    respBody = b
+                    bodyOk = true
+                }
+            }
+            if !bodyOk {
+                stream.close()
+                return error(22, bodyErr)
+            }
+
+            stream.close()
+            finalReason := if reason.len() > 0 : reason.copy() ? reasonPhrase(statusCode)
+            return Response{
+                status: statusCode,
+                reason: finalReason,
+                headers: respHeaders,
+                body: respBody
             }
         }
-        if !bodyOk {
-            stream.close()
-            return error(22, bodyErr)
-        }
-
-        stream.close()
-        finalReason := if reason.len() > 0 : reason.copy() ? reasonPhrase(i32(statusCode64))
-        Response{
-            status: i32(statusCode64),
-            reason: finalReason,
-            headers: respHeaders,
-            body: respBody
-        }
+        error(5, "HTTP request loop terminated unexpectedly")
     }
 
-    func request(method: string, url: string, body: string = "", contentType: string = "", headers: ?*map.StrMap = null, timeoutMs: i64 = 5000) !Response {
+    func request(method: string, url: string, body: string = "", contentType: string = "", headers: ?*map.StrMap = null, timeoutMs: i64 = 5000, maxRedirects: i32 = 10) !Response {
         let rawBody: bytes.Bytes = bytes.fromString(body)
-        requestBytes(method, url, &rawBody, contentType, headers, timeoutMs)
+        requestBytes(method, url, &rawBody, contentType, headers, timeoutMs, maxRedirects)
     }
 
-    func get(url: string, timeoutMs: i64 = 5000) !Response {
-        request("GET", url, "", "", null, timeoutMs)
+    func get(url: string, timeoutMs: i64 = 5000, maxRedirects: i32 = 10) !Response {
+        request("GET", url, "", "", null, timeoutMs, maxRedirects)
     }
 
-    func postBytes(url: string, body: *bytes.Bytes, contentType: string = "application/octet-stream", timeoutMs: i64 = 5000) !Response {
-        requestBytes("POST", url, body, contentType, null, timeoutMs)
+    func postBytes(url: string, body: *bytes.Bytes, contentType: string = "application/octet-stream", timeoutMs: i64 = 5000, maxRedirects: i32 = 10) !Response {
+        requestBytes("POST", url, body, contentType, null, timeoutMs, maxRedirects)
     }
 
-    func post(url: string, body: string, contentType: string = "application/json", timeoutMs: i64 = 5000) !Response {
-        request("POST", url, body, contentType, null, timeoutMs)
+    func post(url: string, body: string, contentType: string = "application/json", timeoutMs: i64 = 5000, maxRedirects: i32 = 10) !Response {
+        request("POST", url, body, contentType, null, timeoutMs, maxRedirects)
+    }
+
+    func download(url: string, destPath: string, headers: ?*map.StrMap = null, timeoutMs: i64 = 30000, maxRedirects: i32 = 10) !usize {
+        if destPath.len() == 0 {
+            return error(22, "empty download destination path")
+        }
+        if destPath.indexOf("\0") != null {
+            return error(22, "download destination path contains NUL byte")
+        }
+        let curUrl: string = url.copy()
+        let curHeaders: map.StrMap = copyHeadersForRequest(headers, false)
+        let tmo: i64 = if timeoutMs <= 0 : DEFAULT_DOWNLOAD_TIMEOUT_MS ? timeoutMs
+        let deadlineMs: i64 = time.nowMs() + tmo
+        let redirects: i32 = 0
+
+        while true {
+            u := parseHttpUrl(curUrl)
+            if !u.ok {
+                return error(22, u.errMsg.copy())
+            }
+            if hasControlOrNewline(u.target) {
+                return error(22, "invalid request target")
+            }
+
+            remConn := remainingTimeoutMs(deadlineMs)
+            sRes := connectHttpTransport(u.scheme, u.host, u.port, remConn)
+            if sRes == error {
+                if sRes.code == 93 {
+                    return error(sRes.code, sRes.msg.copy())
+                }
+                return error(sRes.code, format("failed to connect to {}", u.host))
+            }
+            let stream: net.TcpStream = sRes
+            remIo := remainingTimeoutMs(deadlineMs)
+            if true {
+                trySetStreamTimeout(&stream, remIo)
+            }
+
+            let reqBuf: bytes.Bytes = bytes.withCap(256)
+            reqBuf.appendStr("GET ")
+            reqBuf.appendStr(u.target)
+            reqBuf.appendStr(" HTTP/1.1\r\nHost: ")
+            reqBuf.appendStr(u.host)
+            isDefPort := (u.scheme == "http" && u.port == 80) || (u.scheme == "https" && u.port == 443)
+            if !isDefPort {
+                reqBuf.push(':')
+                reqBuf.appendU64(u64(u.port))
+            }
+            reqBuf.appendStr("\r\nConnection: close\r\nUser-Agent: sibe-http/1.0\r\n")
+
+            keys := curHeaders.keysList()
+            let ki: usize = 0
+            while ki < keys.len() {
+                k := keys.get(ki)
+                if hasControlOrNewline(k) {
+                    stream.close()
+                    return error(22, "header name contains CR/LF or NUL")
+                }
+                vOpt := curHeaders.getStr(k)
+                if vOpt != null {
+                    let v: string = vOpt
+                    if hasControlOrNewline(v) {
+                        stream.close()
+                        return error(22, "header value contains CR/LF or NUL")
+                    }
+                    kl := k.toLower()
+                    if kl != "host" && kl != "connection" {
+                        reqBuf.appendStr(k)
+                        reqBuf.appendStr(": ")
+                        reqBuf.appendStr(v)
+                        reqBuf.appendStr("\r\n")
+                    }
+                }
+                ki = ki + 1
+            }
+            reqBuf.appendStr("\r\n")
+
+            wr := stream.writeBytes(&reqBuf)
+            if wr == error {
+                stream.close()
+                return error(32, "failed writing HTTP request to socket")
+            }
+
+            remHdr := remainingTimeoutMs(deadlineMs)
+            if true {
+                trySetStreamTimeout(&stream, remHdr)
+            }
+            let recvBuf: bytes.Bytes = bytes.withCap(4096)
+            let head: ParsedHead = ParsedHead{ok: false, errMsg: "", headerEnd: 0, bodyStart: 0, rawHead: ""}
+            {
+                head = readUntilHeaders(&stream, &recvBuf)
+            }
+            if !head.ok {
+                stream.close()
+                return error(5, head.errMsg.copy())
+            }
+
+            let lines: List<string> = head.rawHead.split("\n")
+            if lines.len() == 0 {
+                stream.close()
+                return error(22, "empty HTTP response")
+            }
+            statusLine := lines.get(0).trimEnd()
+            if !statusLine.startsWith("HTTP/1.") {
+                stream.close()
+                return error(22, "invalid HTTP status line")
+            }
+            sp1Opt := statusLine.indexOf(" ")
+            if sp1Opt == null {
+                stream.close()
+                return error(22, "malformed HTTP status line")
+            }
+            let sp1: usize = sp1Opt
+            afterVerRaw := sliceStr(statusLine, sp1 + 1, statusLine.len())
+            afterVer := afterVerRaw.trimStart()
+            let codeStr: string = afterVer
+            sp2Opt := afterVer.indexOf(" ")
+            if sp2Opt != null {
+                let sp2: usize = sp2Opt
+                codeStr = sliceStr(afterVer, 0, sp2)
+            }
+            codeOpt := bytes.parseU64(codeStr)
+            if codeOpt == null {
+                stream.close()
+                return error(22, "invalid HTTP status code")
+            }
+            let statusCode64: u64 = codeOpt
+            if statusCode64 < 100 || statusCode64 > 599 {
+                stream.close()
+                return error(22, "HTTP status code out of range")
+            }
+            statusCode := i32(statusCode64)
+
+            let respHeaders: map.StrMap = map.newStrMap()
+            let hdrOk: bool = false
+            {
+                hdrOk = parseHeaderLines(&lines, 1, &respHeaders)
+            }
+            if !hdrOk {
+                stream.close()
+                return error(22, "malformed HTTP response header")
+            }
+
+            if isRedirectStatus(statusCode) && maxRedirects > 0 {
+                locOpt := respHeaders.getStr("location")
+                stream.close()
+                if locOpt == null {
+                    return error(22, "redirect response missing Location header")
+                }
+                if redirects >= maxRedirects {
+                    return error(31, "too many HTTP redirects")
+                }
+                let locVal: string = locOpt
+                nextUrl := resolveRedirectUrl(u.scheme, u.host, u.port, u.path, locVal)
+                nextParsed := parseHttpUrl(nextUrl)
+                if !nextParsed.ok {
+                    return error(22, nextParsed.errMsg.copy())
+                }
+                if !isSameOrigin(u.scheme, u.host, u.port, nextParsed.scheme, nextParsed.host, nextParsed.port) {
+                    let stripped: map.StrMap = map.newStrMap()
+                    if true {
+                        stripped = copyHeadersForRequest(&curHeaders, true)
+                    }
+                    curHeaders = stripped
+                }
+                curUrl = nextUrl.copy()
+                redirects = redirects + 1
+                continue
+            }
+
+            if statusCode < 200 || statusCode >= 300 {
+                stream.close()
+                return error(statusCode, format("HTTP download failed with status {}", statusCode))
+            }
+
+            tmpPath := format("{}.sibe-dl-{}-{}.tmp", destPath, os.getPid(), time.nowNs())
+            unsafe fd := __sys_open(tmpPath, HTTP_FD_WRONLY_CREATE_TRUNC, 0o644)
+            if fd < 0 {
+                stream.close()
+                return error(i32(0 - fd), "failed to create temporary download file")
+            }
+
+            let written: usize = 0
+            let dlErrCode: i32 = 0
+            let dlErrMsg: string = ""
+            if true {
+                wrRes := streamBodyByHeadersToFd(&stream, &recvBuf, head.bodyStart, &respHeaders, fd, deadlineMs)
+                if wrRes == error {
+                    dlErrCode = wrRes.code
+                    dlErrMsg = wrRes.msg.copy()
+                    wrRes = 0
+                }
+                if dlErrCode == 0 {
+                    written = wrRes
+                }
+            }
+            unsafe _ := __sys_close(fd)
+            stream.close()
+
+            if dlErrCode != 0 {
+                rmTmp := os.removeFile(tmpPath)
+                if rmTmp == error { }
+                return error(dlErrCode, dlErrMsg)
+            }
+
+            rn := os.rename(tmpPath, destPath)
+            if rn == error {
+                rmTmp := os.removeFile(tmpPath)
+                if rmTmp == error { }
+                return error(rn.code, rn.msg.copy())
+            }
+            return written
+        }
+        error(5, "HTTP download loop terminated unexpectedly")
     }
 
     func listen(addr:: string, backlog: i32 = 64) !Server {
