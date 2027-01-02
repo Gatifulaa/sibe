@@ -2058,6 +2058,159 @@ pub {
             al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tI64), tI64))
             return codegen_ops.emitTypedCall(cg, "@__sibe_net_local_port", al, "i16", tU16)
         }
+        if name == "__win_sch_acquire" {
+            cg.sc.needTls = true
+            let al: List<*codegen_types.IRValue> = []
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tI32), tI32))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrU8), ptrU8))
+            return codegen_ops.emitTypedCall(cg, "@__sibe_win_sch_acquire", al, "i32", tI32)
+        }
+        if name == "__win_sch_init_ctx" {
+            cg.sc.needTls = true
+            let al: List<*codegen_types.IRValue> = []
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tI32), tI32))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 3), tI32), tI32))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 4), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 5), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 6), tUSize), tUSize))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 7), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 8), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 9), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 10), ptrU8), ptrU8))
+            return codegen_ops.emitTypedCall(cg, "@__sibe_win_sch_init_ctx", al, "i32", tI32)
+        }
+        if name == "__win_sch_query_sizes" {
+            cg.sc.needTls = true
+            let al: List<*codegen_types.IRValue> = []
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 3), ptrU8), ptrU8))
+            return codegen_ops.emitTypedCall(cg, "@__sibe_win_sch_query_sizes", al, "i32", tI32)
+        }
+        if name == "__win_sch_encrypt" {
+            cg.sc.needTls = true
+            let al: List<*codegen_types.IRValue> = []
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tI32), tI32))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tI32), tI32))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 3), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 4), tI32), tI32))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 5), ptrU8), ptrU8))
+            return codegen_ops.emitTypedCall(cg, "@__sibe_win_sch_encrypt", al, "i32", tI32)
+        }
+        if name == "__win_sch_decrypt" {
+            cg.sc.needTls = true
+            let al: List<*codegen_types.IRValue> = []
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tI32), tI32))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 3), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 4), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 5), ptrU8), ptrU8))
+            return codegen_ops.emitTypedCall(cg, "@__sibe_win_sch_decrypt", al, "i32", tI32)
+        }
+        if name == "__win_sch_shutdown_token" {
+            cg.sc.needTls = true
+            let al: List<*codegen_types.IRValue> = []
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 3), ptrU8), ptrU8))
+            return codegen_ops.emitTypedCall(cg, "@__sibe_win_sch_shutdown_token", al, "i32", tI32)
+        }
+        if name == "__win_sch_free_buf" {
+            cg.sc.needTls = true
+            let al: List<*codegen_types.IRValue> = []
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8), ptrU8))
+            return codegen_ops.emitTypedCall(cg, "@__sibe_win_sch_free_buf", al, "void", codegen_ops.tyVoid(cg.arena))
+        }
+        if name == "__win_sch_close" {
+            cg.sc.needTls = true
+            let al: List<*codegen_types.IRValue> = []
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tI32), tI32))
+            return codegen_ops.emitTypedCall(cg, "@__sibe_win_sch_close", al, "void", codegen_ops.tyVoid(cg.arena))
+        }
+        if name == "__tls_ossl_connect" {
+            cg.sc.needTls = true
+            let al: List<*codegen_types.IRValue> = []
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), tI64), tI64))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tI32), tI32))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 3), tI32), tI32))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 4), ptrU8), ptrU8))
+            return codegen_ops.emitTypedCall(cg, "@__sibe_tls_ossl_connect", al, "ptr", ptrU8)
+        }
+        if name == "__tls_ossl_read" {
+            cg.sc.needTls = true
+            tlsU := if cg.sc.target.arch == "x86" : "i32" ? "i64"
+            let al: List<*codegen_types.IRValue> = []
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tUSize), tUSize))
+            return codegen_ops.emitTypedCall(cg, "@__sibe_tls_ossl_read", al, tlsU, tISize)
+        }
+        if name == "__tls_ossl_write" {
+            cg.sc.needTls = true
+            tlsU := if cg.sc.target.arch == "x86" : "i32" ? "i64"
+            let al: List<*codegen_types.IRValue> = []
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tUSize), tUSize))
+            return codegen_ops.emitTypedCall(cg, "@__sibe_tls_ossl_write", al, tlsU, tISize)
+        }
+        if name == "__tls_ossl_close" {
+            cg.sc.needTls = true
+            let al: List<*codegen_types.IRValue> = []
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8), ptrU8))
+            return codegen_ops.emitTypedCall(cg, "@__sibe_tls_ossl_close", al, "i32", tI32)
+        }
+        if name == "__tls_nw_connect" {
+            cg.sc.needTls = true
+            let al: List<*codegen_types.IRValue> = []
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tU16), tU16))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tI64), tI64))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 3), tI32), tI32))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 4), tI32), tI32))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 5), ptrU8), ptrU8))
+            return codegen_ops.emitTypedCall(cg, "@__sibe_tls_nw_connect", al, "ptr", ptrU8)
+        }
+        if name == "__tls_nw_read" {
+            cg.sc.needTls = true
+            tlsU := if cg.sc.target.arch == "x86" : "i32" ? "i64"
+            let al: List<*codegen_types.IRValue> = []
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tUSize), tUSize))
+            return codegen_ops.emitTypedCall(cg, "@__sibe_tls_nw_read", al, tlsU, tISize)
+        }
+        if name == "__tls_nw_write" {
+            cg.sc.needTls = true
+            tlsU := if cg.sc.target.arch == "x86" : "i32" ? "i64"
+            let al: List<*codegen_types.IRValue> = []
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 2), tUSize), tUSize))
+            return codegen_ops.emitTypedCall(cg, "@__sibe_tls_nw_write", al, tlsU, tISize)
+        }
+        if name == "__tls_nw_set_timeout" {
+            cg.sc.needTls = true
+            let al: List<*codegen_types.IRValue> = []
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8), ptrU8))
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 1), tI64), tI64))
+            return codegen_ops.emitTypedCall(cg, "@__sibe_tls_nw_set_timeout", al, "i32", tI32)
+        }
+        if name == "__tls_nw_close" {
+            cg.sc.needTls = true
+            let al: List<*codegen_types.IRValue> = []
+            al.push(codegen_ops.coerceValue(cg, generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8), ptrU8))
+            return codegen_ops.emitTypedCall(cg, "@__sibe_tls_nw_close", al, "i32", tI32)
+        }
         if name == "__atomic_load_i64" {
             ptrV := generateExpressionWithTarget(cg, ast.getExprId(rawArgs, 0), ptrU8)
             emitAtomicAlignCheck(cg, ptrV.reg)

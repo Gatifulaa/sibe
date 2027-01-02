@@ -19,6 +19,7 @@ pub {
         pub staticCrt: bool,
         pub hasMain: bool,
         pub needMath: bool,
+        pub needTls: bool,
         pub extraLinkInputs: *arena_list.ArenaList
     }
 
@@ -57,6 +58,7 @@ pub {
         o.staticCrt = false
         o.hasMain = true
         o.needMath = false
+        o.needTls = false
         o.extraLinkInputs = arena_list.newArenaList(a, 4)
         o
     }
@@ -1453,6 +1455,9 @@ pub {
                 pushStr(args, "ws2_32.lib")
                 pushStr(args, "ntdll.lib")
                 pushStr(args, "bcrypt.lib")
+                if opts.needTls {
+                    pushStr(args, "secur32.lib")
+                }
                 pushStr(args, "version.lib")
             } else {
                 pushStr(args, "msvcrt.lib")
@@ -1462,6 +1467,9 @@ pub {
                 pushStr(args, "kernel32.lib")
                 pushStr(args, "ws2_32.lib")
                 pushStr(args, "bcrypt.lib")
+                if opts.needTls {
+                    pushStr(args, "secur32.lib")
+                }
             }
 
             let cmd: string = ""
@@ -1575,6 +1583,9 @@ pub {
         }
         if opts.needMath {
             pushStr(args, "-lm")
+        }
+        if opts.needTls {
+            pushStr(args, "-ldl")
         }
         pushStr(args, "-lpthread")
         pushStr(args, "-lc")

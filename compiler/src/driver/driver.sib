@@ -1067,7 +1067,9 @@ pub {
             mu := graph.order.get(mi)
             if mu.analyzer.usesMath {
                 opts.needMath = true
-                break
+            }
+            if mu.analyzer.usesTls {
+                opts.needTls = true
             }
             mi = mi + 1
         }
@@ -1208,7 +1210,9 @@ pub {
             ltoMiss := cfg.forceRebuild || opts.verifyIr || !io.fileExists(ltoObjPath)
             if ltoMiss {
                 irMods := arena_list.newArenaList(a, graph.order.len() + 2)
-                rtIr := syscalls.newSyscallGen(a, target.parseSpec(a, cfg.targetSpec), opaque).emitRuntimeModule()
+                let rtSgLto: *syscalls.SyscallGen = syscalls.newSyscallGen(a, target.parseSpec(a, cfg.targetSpec), opaque)
+                rtSgLto.needTls = opts.needTls
+                rtIr := rtSgLto.emitRuntimeModule()
                 unsafe irMods.push(__str_to_ptr(rtIr))
                 let sharedZeroCapLto: ?*arena_map.ArenaStrMap = null
                 ui = 0
@@ -1260,11 +1264,12 @@ pub {
             unsafe objPaths.push(__str_to_ptr(ltoObjPath))
         } else {
             // 1. Shared runtime object
-            rtParts := arena_list.newArenaList(a, 5)
+            rtParts := arena_list.newArenaList(a, 6)
             unsafe rtParts.push(__str_to_ptr(compilerTag))
             unsafe rtParts.push(__str_to_ptr("sibe_rt"))
             unsafe rtParts.push(__str_to_ptr(tgtTriple))
             unsafe rtParts.push(__str_to_ptr(formatOptTag(a, opts, tc.llvmMajorVersion, false, false)))
+            unsafe rtParts.push(__str_to_ptr(if opts.needTls : "tls1" ? "tls0"))
             rtKey := hashPartsHex(a, rtParts)
             rtObjPath := arena_list.arenaConcat(a, os.joinPath(cacheDir, rtKey), tgtObjExt)
             if cfg.forceRebuild || opts.verifyIr || !io.fileExists(rtObjPath) {
@@ -1279,7 +1284,9 @@ pub {
                 rtOpts.staticCrt = opts.staticCrt
                 rtOpts.hasMain = false
 
-                rtIr := syscalls.newSyscallGen(rta, target.parseSpec(rta, cfg.targetSpec), opaque).emitRuntimeModule()
+                let rtSg: *syscalls.SyscallGen = syscalls.newSyscallGen(rta, target.parseSpec(rta, cfg.targetSpec), opaque)
+                rtSg.needTls = opts.needTls
+                rtIr := rtSg.emitRuntimeModule()
                 emitTgt := target.parseSpec(rta, cfg.targetSpec)
                 rtTmpPath := arena_list.arenaConcat(rta, rtObjPath, ".tmp")
                 rtErr := toolchain.optimizeAndEmitObject(rta, tc, rtIr, rtTmpPath, &emitTgt, rtOpts).copy()
@@ -1403,6 +1410,7 @@ pub {
         unsafe linkParts.push(__str_to_ptr(manifestSig))
         unsafe linkParts.push(__str_to_ptr(formatOptTag(a, opts, tc.llvmMajorVersion, hasMain, true)))
         unsafe linkParts.push(__str_to_ptr(if opts.needMath : "math1" ? "math0"))
+        unsafe linkParts.push(__str_to_ptr(if opts.needTls : "tls1" ? "tls0"))
         let li0: usize = 0
         while li0 < objPaths.len() {
             linkParts.push(objPaths.get(li0))
