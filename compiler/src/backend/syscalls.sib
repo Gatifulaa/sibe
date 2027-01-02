@@ -97,6 +97,13 @@ func replaceAllSub(arena: *mem.Arena, s: string, needle: string, rep: string) st
 
 pub impl SyscallGen {
     func resolveDependencies(g: *SyscallGen) {
+        // Core helpers emitted unconditionally (arena counter, panic helpers,
+        // string concat, and SipHash) reference these runtime primitives.
+        g.needWrite = true
+        g.needExit = true
+        g.needAlloc = true
+        g.needMemcpy = true
+        g.needStrLen = true
         if g.needWriteCStr {
             g.needStrLen = true
             g.needWrite = true

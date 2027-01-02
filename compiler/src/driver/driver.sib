@@ -113,6 +113,7 @@ pub {
         pub inputFile: string,
         pub outputFile: string,
         pub targetSpec: string,
+        pub sysroot: string,
         pub emitLl: bool,
         pub emitObj: bool,
         pub optLevel: i32,
@@ -1010,17 +1011,16 @@ pub {
         timingsOpt := os.getenv("SIBE_TIMINGS")
         let showTimings: bool = timingsOpt != null && timingsOpt == "1"
         let tTotal0: i64 = if showTimings : time.nowMs() ? 0
+        tgtCheck := target.parseSpec(a, cfg.targetSpec)
+        if !tgtCheck.valid {
+            return tgtCheck.errMsg.copy()
+        }
         let outFile: string = cfg.outputFile
         if outFile.len() == 0 {
             outFile = defaultOutputPath(a, cfg.inputFile, cfg.targetSpec, cfg.emitLl, cfg.emitObj)
             if outFile.len() == 0 {
                 return "invalid target specification"
             }
-        }
-
-        tgtCheck := target.parseSpec(a, cfg.targetSpec)
-        if !tgtCheck.valid {
-            return tgtCheck.errMsg.copy()
         }
         tgtTriple := tgtCheck.triple
         tgtObjExt := tgtCheck.objExt
@@ -1061,6 +1061,7 @@ pub {
         opts.nativeCpu = cfg.nativeCpu
         opts.strip = cfg.strip
         opts.verifyIr = cfg.verifyIr
+        opts.sysroot = cfg.sysroot.copy()
         opts.hasMain = hasMain
         let mi: usize = 0
         while mi < graph.order.len() {
@@ -1118,6 +1119,7 @@ pub {
             cgTgt := target.parseSpec(a, cfg.targetSpec)
             useOp := !cfg.emitLl && opaque
             cg := codegen_types.newCodeGenForTarget(a, entryUnit.pkgName, cgTgt, useOp)
+            cg.sc.needTls = opts.needTls
             cg.testMode = cfg.testMode
             cg.testTargets = testTargets.copy()
             ui = 0
@@ -1137,6 +1139,10 @@ pub {
                 return "code generation produced empty LLVM IR"
             }
 
+            outDir := os.dirName(outFile)
+            if outDir.len() > 0 && outDir != "." {
+                bestEffortMkdirAll(outDir)
+            }
             if cfg.emitLl {
                 let llPath: string = outFile
                 if !llPath.endsWith(".ll") {

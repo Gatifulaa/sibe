@@ -20,6 +20,7 @@ pub {
         pub hasMain: bool,
         pub needMath: bool,
         pub needTls: bool,
+        pub sysroot: string,
         pub extraLinkInputs: *arena_list.ArenaList
     }
 
@@ -59,6 +60,7 @@ pub {
         o.hasMain = true
         o.needMath = false
         o.needTls = false
+        o.sysroot = ""
         o.extraLinkInputs = arena_list.newArenaList(a, 4)
         o
     }
@@ -780,9 +782,41 @@ pub {
         ""
     }
 
-    func findWindowsCRTPaths(a: *mem.Arena, arch: string) WinCRTResult {
+    func resolveSysroot(a: *mem.Arena, sysroot: string) string {
+        t := arena_list.arenaTrim(a, sysroot)
+        if t.len() > 0 {
+            return t.copy()
+        }
+        sr := os.getenv("SIBE_SYSROOT")
+        if sr != null {
+            t2 := arena_list.arenaTrim(a, sr)
+            if t2.len() > 0 {
+                return t2.copy()
+            }
+        }
+        ""
+    }
+
+    func findWindowsCRTPaths(a: *mem.Arena, arch: string, sysroot: string) WinCRTResult {
         msvcArch := if arch == "arm64" : "arm64" ? if arch == "x86" : "x86" ? "x64"
         libDirs := arena_list.newArenaList(a, 16)
+
+        sr := resolveSysroot(a, sysroot)
+        if sr.len() > 0 {
+            s1 := arena_list.arenaDupStr(a, os.joinPath(os.joinPath(os.joinPath(sr, "crt"), "lib"), msvcArch))
+            s2 := arena_list.arenaDupStr(a, os.joinPath(os.joinPath(os.joinPath(os.joinPath(sr, "sdk"), "lib"), "ucrt"), msvcArch))
+            s3 := arena_list.arenaDupStr(a, os.joinPath(os.joinPath(os.joinPath(os.joinPath(sr, "sdk"), "lib"), "um"), msvcArch))
+            s4 := arena_list.arenaDupStr(a, os.joinPath(os.joinPath(sr, "lib"), msvcArch))
+            s5 := arena_list.arenaDupStr(a, os.joinPath(os.joinPath(sr, "ucrt"), msvcArch))
+            s6 := arena_list.arenaDupStr(a, os.joinPath(os.joinPath(sr, "um"), msvcArch))
+            if os.isDir(s1) { pushStr(libDirs, s1) }
+            if os.isDir(s2) { pushStr(libDirs, s2) }
+            if os.isDir(s3) { pushStr(libDirs, s3) }
+            if os.isDir(s4) { pushStr(libDirs, s4) }
+            if os.isDir(s5) { pushStr(libDirs, s5) }
+            if os.isDir(s6) { pushStr(libDirs, s6) }
+            if os.isDir(sr) { pushStr(libDirs, sr) }
+        }
 
         envLib := os.getenv("LIB")
         if envLib != null {
@@ -857,27 +891,37 @@ pub {
         pushStr(req, "kernel32.lib")
         missing := checkMissingWinLibs(a, libDirs, req)
         if missing.len() > 0 {
-            errMsg := arena_list.arenaConcat(a, "missing Windows CRT/SDK import libraries: ", missing)
+            let errMsg: string = arena_list.arenaConcat(a, "missing Windows CRT/SDK import libraries: ", missing)
+            if __target_os() != "windows" || sr.len() > 0 {
+                errMsg = arena_list.arenaConcat(a, errMsg, " (pass --sysroot <path>, set LIB/SIBE_SYSROOT, or use --emit-obj)")
+            }
             return WinCRTResult{libDirs: libDirs, err: errMsg}
         }
         WinCRTResult{libDirs: libDirs, err: ""}
     }
 
-    func findLinuxCRTFiles(a: *mem.Arena, tgt: *target.Target) LinuxCRTResult {
+    func findLinuxCRTFiles(a: *mem.Arena, tgt: *target.Target, sysroot: string) LinuxCRTResult {
         cands := arena_list.newArenaList(a, 16)
-        sr := os.getenv("SIBE_SYSROOT")
-        if sr != null {
-            t := arena_list.arenaTrim(a, sr)
-            if t.len() > 0 {
-                if tgt.arch == "arm64" {
-                    pushStr(cands, arena_list.arenaDupStr(a, os.joinPath(t, "usr/lib/aarch64-linux-gnu")))
-                    pushStr(cands, arena_list.arenaDupStr(a, os.joinPath(t, "lib/aarch64-linux-gnu")))
-                } else {
-                    pushStr(cands, arena_list.arenaDupStr(a, os.joinPath(t, "usr/lib/x86_64-linux-gnu")))
-                    pushStr(cands, arena_list.arenaDupStr(a, os.joinPath(t, "lib/x86_64-linux-gnu")))
-                }
-                pushStr(cands, arena_list.arenaDupStr(a, os.joinPath(t, "usr/lib64")))
-                pushStr(cands, arena_list.arenaDupStr(a, os.joinPath(t, "usr/lib")))
+        sr := resolveSysroot(a, sysroot)
+        if sr.len() > 0 {
+            if tgt.arch == "arm64" {
+                pushStr(cands, arena_list.arenaDupStr(a, os.joinPath(sr, "usr/lib/aarch64-linux-gnu")))
+                pushStr(cands, arena_list.arenaDupStr(a, os.joinPath(sr, "lib/aarch64-linux-gnu")))
+                pushStr(cands, arena_list.arenaDupStr(a, os.joinPath(sr, "usr/aarch64-linux-gnu/lib")))
+                pushStr(cands, arena_list.arenaDupStr(a, os.joinPath(sr, "usr/lib64")))
+                pushStr(cands, arena_list.arenaDupStr(a, os.joinPath(sr, "usr/lib")))
+            } else if tgt.arch == "x86" {
+                pushStr(cands, arena_list.arenaDupStr(a, os.joinPath(sr, "usr/lib/i386-linux-gnu")))
+                pushStr(cands, arena_list.arenaDupStr(a, os.joinPath(sr, "lib/i386-linux-gnu")))
+                pushStr(cands, arena_list.arenaDupStr(a, os.joinPath(sr, "usr/i686-linux-gnu/lib")))
+                pushStr(cands, arena_list.arenaDupStr(a, os.joinPath(sr, "usr/lib32")))
+                pushStr(cands, arena_list.arenaDupStr(a, os.joinPath(sr, "usr/lib")))
+            } else {
+                pushStr(cands, arena_list.arenaDupStr(a, os.joinPath(sr, "usr/lib/x86_64-linux-gnu")))
+                pushStr(cands, arena_list.arenaDupStr(a, os.joinPath(sr, "lib/x86_64-linux-gnu")))
+                pushStr(cands, arena_list.arenaDupStr(a, os.joinPath(sr, "usr/x86_64-linux-gnu/lib")))
+                pushStr(cands, arena_list.arenaDupStr(a, os.joinPath(sr, "usr/lib64")))
+                pushStr(cands, arena_list.arenaDupStr(a, os.joinPath(sr, "usr/lib")))
             }
         }
         if tgt.arch == "arm64" {
@@ -952,16 +996,15 @@ pub {
             i = i + 1
         }
         if crt1.len() == 0 || crti.len() == 0 || crtn.len() == 0 {
-            return LinuxCRTResult{crt1: "", crti: "", crtn: "", libDirs: libDirs, err: "missing Linux C runtime startup objects (crt1.o/crti.o/crtn.o)"}
+            return LinuxCRTResult{crt1: "", crti: "", crtn: "", libDirs: libDirs, err: "missing Linux C runtime startup objects (crt1.o/crti.o/crtn.o); pass --sysroot <path>, set SIBE_SYSROOT, or use --emit-obj"}
         }
         LinuxCRTResult{crt1: crt1, crti: crti, crtn: crtn, libDirs: libDirs, err: ""}
     }
 
-    func findMacOSSDK(a: *mem.Arena) string {
-        sr := os.getenv("SIBE_SYSROOT")
-        if sr != null {
-            t := arena_list.arenaTrim(a, sr)
-            if t.len() > 0 { return t.copy() }
+    func findMacOSSDK(a: *mem.Arena, sysroot: string) string {
+        sr := resolveSysroot(a, sysroot)
+        if sr.len() > 0 {
+            return sr
         }
         sr2 := os.getenv("SDKROOT")
         if sr2 != null {
@@ -1214,41 +1257,54 @@ pub {
             return out
         }
 
-        if tgt.os == "darwin" {
-            dyn := resolveLLVMCLinkInputs(a, tc, tgt)
-            if dyn.len() > 1 {
-                return dyn
+        let llvmCfg: string = ""
+        let c0: usize = 0
+        while c0 < cands.len() {
+            cd := getStr(cands, c0)
+            candA := os.joinPath(os.joinPath(cd, "bin"), "llvm-config")
+            if io.fileExists(candA) && !os.isDir(candA) {
+                llvmCfg = arena_list.arenaDupStr(a, candA)
+                break
+            }
+            candB := os.joinPath(os.joinPath(os.dirName(cd), "bin"), "llvm-config")
+            if io.fileExists(candB) && !os.isDir(candB) {
+                llvmCfg = arena_list.arenaDupStr(a, candB)
+                break
+            }
+            c0 = c0 + 1
+        }
+        if llvmCfg.len() == 0 {
+            lcFound := os.lookPath("llvm-config")
+            if lcFound != null && lcFound.len() > 0 {
+                llvmCfg = arena_list.arenaDupStr(a, lcFound)
             }
         }
-        lcFound := os.lookPath("llvm-config")
-        if lcFound != null {
-            if lcFound.len() > 0 {
-                let cargs: list.StrList = list.newStrList()
-                cargs.push("--ldflags")
-                cargs.push("--libs")
-                cargs.push("core")
-                cargs.push("irreader")
-                cargs.push("passes")
-                cargs.push("target")
-                cargs.push("linker")
-                cargs.push("x86")
-                cargs.push("aarch64")
-                cargs.push("--system-libs")
-                cres := os.exec(arena_list.arenaDupStr(a, lcFound), cargs)
-                if cres == error {
-                    cres = os.ExecResult{exitCode: -1, stdout: "", stderr: ""}
-                }
-                if cres.exitCode == 0 {
-                    appendRawLinkerFlagsSplit(a, cres.stdout, out)
-                    if out.len() > 0 {
-                        if tgt.os == "darwin" {
-                            pushStr(out, "-lc++")
-                            pushStr(out, "-lc++abi")
-                        } else {
-                            pushStr(out, "-lstdc++")
-                        }
-                        return out
+        if llvmCfg.len() > 0 {
+            let cargs: list.StrList = list.newStrList()
+            cargs.push("--ldflags")
+            cargs.push("--libs")
+            cargs.push("core")
+            cargs.push("irreader")
+            cargs.push("passes")
+            cargs.push("target")
+            cargs.push("linker")
+            cargs.push("x86")
+            cargs.push("aarch64")
+            cargs.push("--system-libs")
+            cres := os.exec(llvmCfg, cargs)
+            if cres == error {
+                cres = os.ExecResult{exitCode: -1, stdout: "", stderr: ""}
+            }
+            if cres.exitCode == 0 {
+                appendRawLinkerFlagsSplit(a, cres.stdout, out)
+                if out.len() > 0 {
+                    if tgt.os == "darwin" {
+                        pushStr(out, "-lc++")
+                        pushStr(out, "-lc++abi")
+                    } else {
+                        pushStr(out, "-lstdc++")
                     }
+                    return out
                 }
             }
         }
@@ -1406,7 +1462,7 @@ pub {
             return lErr
         }
         if tgt.os == "windows" {
-            wres := findWindowsCRTPaths(a, tgt.arch)
+            wres := findWindowsCRTPaths(a, tgt.arch, opts.sysroot)
             if wres.err.len() > 0 {
                 return wres.err.copy()
             }
@@ -1508,7 +1564,10 @@ pub {
             if opts.strip {
                 pushStr(args, "-S")
             }
-            sdk := findMacOSSDK(a)
+            sdk := findMacOSSDK(a, opts.sysroot)
+            if sdk.len() == 0 && __target_os() != "darwin" {
+                return "missing macOS SDK sysroot; pass --sysroot <path>, set SDKROOT/SIBE_SYSROOT, or use --emit-obj"
+            }
             if sdk.len() > 0 {
                 pushStr(args, "-syslibroot")
                 pushStr(args, sdk)
@@ -1544,7 +1603,7 @@ pub {
         }
 
         // Linux ELF
-        lres := findLinuxCRTFiles(a, tgt)
+        lres := findLinuxCRTFiles(a, tgt, opts.sysroot)
         if lres.err.len() > 0 {
             return lres.err.copy()
         }

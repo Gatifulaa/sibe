@@ -460,6 +460,7 @@ func cmdBuildOrRun(ws: *mem.Arena, cmd: string, args: *list.StrList) i32 {
     let targetArg: string = ""
     let outputFile: string = ""
     let targetSpec: string = ""
+    let sysroot: string = ""
     let profile: string = "dev"
     let optOverride: i32 = -1
     let verifyIr: bool = false
@@ -503,6 +504,15 @@ func cmdBuildOrRun(ws: *mem.Arena, cmd: string, args: *list.StrList) i32 {
             targetSpec = args.get(i)
         } else if a.startsWith("--target=") {
             targetSpec = arena_list.arenaSlice(ws, a, 9, a.len())
+        } else if a == "--sysroot" {
+            if i + 1 >= args.len() {
+                println("error: missing value after --sysroot")
+                return 1
+            }
+            i = i + 1
+            sysroot = args.get(i)
+        } else if a.startsWith("--sysroot=") {
+            sysroot = arena_list.arenaSlice(ws, a, 10, a.len())
         } else if a == "--release" {
             profile = "release"
             strip = true
@@ -595,6 +605,7 @@ func cmdBuildOrRun(ws: *mem.Arena, cmd: string, args: *list.StrList) i32 {
         cfg.inputFile = arena_list.arenaDupStr(ws, rt.entryFile)
         cfg.outputFile = arena_list.arenaDupStr(ws, outputFile)
         cfg.targetSpec = arena_list.arenaDupStr(ws, targetSpec)
+        cfg.sysroot = arena_list.arenaDupStr(ws, sysroot)
         cfg.emitLl = emitLl
         cfg.emitObj = emitObj
         cfg.nativeCpu = nativeCpu
