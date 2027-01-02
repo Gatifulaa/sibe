@@ -245,12 +245,14 @@ func test_args_raw_and_os_args_removed() {
     src := "import { std/os }\nfunc main() { _ := os.args() }\n"
     let tmpDir: string = os.tempDir()
     srcPath := os.joinPath(tmpDir, "sibe_no_os_args.sib")
-    assert(io.writeFile(srcPath, src), "failed to write no_os_args probe")
+    wr := io.writeFile(srcPath, src)
+    if wr == error { panic("failed to write no_os_args probe") }
     cfg := driver.newBuildConfig(a)
     cfg.inputFile = srcPath.copy()
     cfg.quiet = true
     res := driver.runCheck(a, cfg)
     assert(!res.ok, "os.args() must fail to compile after removal")
-    _ := os.removeFile(srcPath)
+    rm := os.removeFile(srcPath)
+    if rm == error { }
     unsafe a.destroy()
 }

@@ -154,7 +154,8 @@ func runTinyPanicCase(a: *mem.Arena, tag: string, src: string, expectedMsg: stri
     exeName := bytes.strConcat("sibe_rng_panic_", bytes.strConcat(tag, os.exeExt()))
     srcPath := os.joinPath(td, srcName)
     exePath := os.joinPath(td, exeName)
-    assert(io.writeFile(srcPath, src), "failed to write temp panic test source")
+    wr := io.writeFile(srcPath, src)
+    if wr == error { panic("failed to write temp panic test source") }
 
     cfg := driver.newBuildConfig(a)
     cfg.inputFile = srcPath.copy()
@@ -167,8 +168,17 @@ func runTinyPanicCase(a: *mem.Arena, tag: string, src: string, expectedMsg: stri
 
     emptyArgs := list.newStrList()
     res := os.exec(exePath, emptyArgs)
-    _ := os.removeFile(exePath)
-    _ := os.removeFile(srcPath)
+    if res == error {
+        rmExe := os.removeFile(exePath)
+        if rmExe == error { }
+        rmSrc := os.removeFile(srcPath)
+        if rmSrc == error { }
+        panic("failed to exec panic test binary: {}", res.msg)
+    }
+    rmExe := os.removeFile(exePath)
+    if rmExe == error { }
+    rmSrc := os.removeFile(srcPath)
+    if rmSrc == error { }
 
     assertEq(res.exitCode, i32(1))
     assert(bytes.strContains(res.stderr, expectedMsg), bytes.strConcat("unexpected panic stderr for ", tag))

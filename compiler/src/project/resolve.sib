@@ -57,6 +57,16 @@ func getSibeCacheDir(a: *mem.Arena) string {
     os.joinPath(d1, "cache").copy()
 }
 
+func bestEffortMkdir(p: string) {
+    r := os.makeDirAll(p)
+    if r == error { return }
+}
+
+func bestEffortRmDir(p: string) {
+    r := os.removeDirAll(p)
+    if r == error { return }
+}
+
 func resolveGithubDep(a: *mem.Arena, d: *gtt.DepSpec, roots: *arena_list.ArenaList, errOut: *string) bool {
     parts := bytes.strSplit(d.name, "/")
     if parts.len() != 3 || parts.get(0) != "github" || bytes.strLen(parts.get(1)) == 0 || bytes.strLen(parts.get(2)) == 0 {
@@ -81,6 +91,9 @@ func resolveGithubDep(a: *mem.Arena, d: *gtt.DepSpec, roots: *arena_list.ArenaLi
 
     if os.isDir(cacheBase) {
         entries := os.readDir(cacheBase)
+        if entries == error {
+            entries = list.newStrList()
+        }
         let ei: usize = 0
         while ei < entries.len() {
             verName := entries.get(ei)
@@ -112,21 +125,29 @@ func resolveGithubDep(a: *mem.Arena, d: *gtt.DepSpec, roots: *arena_list.ArenaLi
         apiArgs.push("User-Agent: sibe-cli")
         apiArgs.push(apiUrl)
         apiRes := os.exec(curlCmd, apiArgs)
+        if apiRes == error {
+            *errOut = arena_list.arenaConcat(a, "failed to fetch tags for ", d.name)
+            return false
+        }
         if apiRes.exitCode != 0 || bytes.strLen(apiRes.stdout) == 0 {
             *errOut = arena_list.arenaConcat(a, "failed to fetch tags for ", d.name)
             return false
         }
         jp := json.parse(apiRes.stdout.copy())
-        if !jp.ok || !jp.value.isArray() {
+        if jp == error {
+            *errOut = arena_list.arenaConcat(a, "invalid GitHub tags response for ", d.name)
+            return false
+        }
+        if !jp.isArray() {
             *errOut = arena_list.arenaConcat(a, "invalid GitHub tags response for ", d.name)
             return false
         }
 
         let bestTag: string = ""
         let ti: usize = 0
-        tlen := jp.value.arrLen()
+        tlen := jp.arrLen()
         while ti < tlen {
-            itemOpt := jp.value.arrGet(ti)
+            itemOpt := jp.arrGet(ti)
             if itemOpt != null {
                 let item: *json.JsonValue = itemOpt
                 nameOpt := item.getStr("name")
@@ -169,12 +190,17 @@ func resolveGithubDep(a: *mem.Arena, d: *gtt.DepSpec, roots: *arena_list.ArenaLi
             dlArgs.push(tarPath.copy())
             dlArgs.push(tarUrl.copy())
             dlRes := os.exec(curlCmd, dlArgs)
-            if dlRes.exitCode != 0 || !io.fileExists(tarPath) {
-                _ := os.removeDirAll(tmpDir)
+            if dlRes == error {
+                bestEffortRmDir(tmpDir)
                 *errOut = arena_list.arenaConcat(a, "failed to download ", tarUrl)
                 return false
             }
-            _ := os.makeDirAll(destDir)
+            if dlRes.exitCode != 0 || !io.fileExists(tarPath) {
+                bestEffortRmDir(tmpDir)
+                *errOut = arena_list.arenaConcat(a, "failed to download ", tarUrl)
+                return false
+            }
+            bestEffortMkdir(destDir)
             tarCmd := if os.isWindows() : "tar.exe" ? "tar"
             tarArgs := list.newStrList()
             tarArgs.push("-xf")
@@ -183,9 +209,15 @@ func resolveGithubDep(a: *mem.Arena, d: *gtt.DepSpec, roots: *arena_list.ArenaLi
             tarArgs.push("-C")
             tarArgs.push(destDir.copy())
             tarRes := os.exec(tarCmd, tarArgs)
-            _ := os.removeDirAll(tmpDir)
+            if tarRes == error {
+                bestEffortRmDir(tmpDir)
+                bestEffortRmDir(destDir)
+                *errOut = arena_list.arenaConcat(a, "failed to extract ", d.name)
+                return false
+            }
+            bestEffortRmDir(tmpDir)
             if tarRes.exitCode != 0 {
-                _ := os.removeDirAll(destDir)
+                bestEffortRmDir(destDir)
                 *errOut = arena_list.arenaConcat(a, "failed to extract ", d.name)
                 return false
             }

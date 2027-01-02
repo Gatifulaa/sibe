@@ -329,7 +329,11 @@ func test_string_ownership_and_borrow_rules() {
 func runStrCase(exePath: string, mode: string) os.ExecResult {
     args := list.newStrList()
     args.push(mode.copy())
-    os.exec(exePath, args)
+    res := os.exec(exePath, args)
+    if res == error {
+        panic("os.exec failed for string methods probe: {}", res.msg)
+    }
+    res
 }
 
 func runStrProbe(a: *mem.Arena, tag: string, optLevel: i32) {
@@ -360,7 +364,8 @@ func runStrProbe(a: *mem.Arena, tag: string, optLevel: i32) {
     exeName := bytes.strConcat("sibe_strm_", bytes.strConcat(tag, os.exeExt()))
     srcPath := os.joinPath(td, srcName)
     exePath := os.joinPath(td, exeName)
-    assert(io.writeFile(srcPath, src), "failed to write string methods probe")
+    wr := io.writeFile(srcPath, src)
+    if wr == error { panic("failed to write string methods probe") }
 
     cfg := driver.newBuildConfig(a)
     cfg.inputFile = srcPath.copy()
@@ -377,8 +382,10 @@ func runStrProbe(a: *mem.Arena, tag: string, optLevel: i32) {
     assertEq(rNeg.exitCode, i32(1))
     assert(bytes.strContains(rNeg.stderr, "panic: string.repeat:"), "neg_repeat panic")
 
-    _ := os.removeFile(exePath)
-    _ := os.removeFile(srcPath)
+    rmExe := os.removeFile(exePath)
+    if rmExe == error { }
+    rmSrc := os.removeFile(srcPath)
+    if rmSrc == error { }
 }
 
 @test

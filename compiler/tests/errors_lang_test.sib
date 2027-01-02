@@ -1,6 +1,9 @@
 import {
     std/bytes
+    std/io
     std/mem
+    std/os
+    driver/driver
     frontend/parser
     sema/sema
 }
@@ -344,5 +347,87 @@ func test_w0001_trailing_return_warning() {
         i = i + 1
     }
     assert(sawW0001, "expected W0001 code in warnings")
+    unsafe a.destroy()
+}
+
+func tailVoidIfErr(fail: bool) !void {
+    r := mightFailVoid(fail)
+    if r == error {
+        return error(r.code, r.msg.copy())
+    }
+}
+
+@test
+func test_void_non_terminating_and_tail_if_error() {
+    let handled: bool = false
+    r1 := mightFailVoid(true)
+    if r1 == error {
+        handled = true
+    }
+    assert(handled, "expected non-terminating !void error handler to run")
+
+    let handledOk: bool = false
+    r2 := mightFailVoid(false)
+    if r2 == error {
+        handledOk = true
+    }
+    assert(!handledOk, "expected non-terminating !void error handler to skip on ok")
+
+    tOk := tailVoidIfErr(false)
+    if tOk == error {
+        assert(false, "tailVoidIfErr(false) must succeed")
+    }
+
+    let tSawErr: bool = false
+    let tCode: i32 = 0
+    tErr := tailVoidIfErr(true)
+    if tErr == error {
+        tSawErr = true
+        tCode = tErr.code
+    }
+    assert(tSawErr && tCode == 7, "tailVoidIfErr(true) must propagate error code 7")
+}
+
+@test
+func test_removed_legacy_std_result_structs() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+    td := os.tempDir()
+
+    names := [
+        "io.IoResult",
+        "io.IoBytesResult",
+        "http.HttpResult",
+        "json.JsonParseResult",
+        "net.NetReadResult",
+        "net.NetBytesResult",
+        "net.NetIntoResult"
+    ]
+    mods := [
+        "std/io",
+        "std/io",
+        "std/http",
+        "std/json",
+        "std/net",
+        "std/net",
+        "std/net"
+    ]
+    let i: usize = 0
+    while i < 7 {
+        let src: string = bytes.strConcat("import ", bytes.strConcat(mods[i], bytes.strConcat("\nfunc f(x: ", bytes.strConcat(names[i], ") {}\nfunc main() {}\n"))))
+        let p: string = os.joinPath(td, format("sibe_removed_res_{}.sib", i)).copy()
+        wr := io.writeFile(p, src)
+        if wr == error { panic("failed to write removed struct probe") }
+        cfg := driver.newBuildConfig(a)
+        cfg.inputFile = p.copy()
+        cfg.quiet = true
+        res := driver.loadPackageGraph(a, cfg)
+        rm := os.removeFile(p)
+        if rm == error { }
+        assert(!res.ok, format("legacy struct {} must be rejected", names[i]))
+        assert(bytes.strContains(res.err, "semantic analysis failed"), format("expected sema error for {}", names[i]))
+        i = i + 1
+    }
+
     unsafe a.destroy()
 }

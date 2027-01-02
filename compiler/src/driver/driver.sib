@@ -31,14 +31,62 @@ func isTestRunnerLine(line: string) bool {
     bytes.strStartsWith(line, "test result: ")
 }
 
+func bestEffortWriteOut(s: string) {
+    r := io.writeStdout(s)
+    if r == error { return }
+}
+
+func bestEffortWriteErr(s: string) {
+    r := io.writeStderr(s)
+    if r == error { return }
+}
+
+func bestEffortMkdirAll(p: string) {
+    r := os.makeDirAll(p)
+    if r == error { return }
+}
+
+func bestEffortRemoveFile(p: string) {
+    r := os.removeFile(p)
+    if r == error { return }
+}
+
+func bestEffortRemoveDirAll(p: string) {
+    r := os.removeDirAll(p)
+    if r == error { return }
+}
+
+func bestEffortWriteFile(p: string, content: string) {
+    r := io.writeFile(p, content)
+    if r == error { return }
+}
+
+func bestEffortRemoveDirAllCount(p: string) usize {
+    r := os.removeDirAll(p)
+    if r == error { return 0 }
+    1
+}
+
+func bestEffortRemoveFileCount(p: string) usize {
+    r := os.removeFile(p)
+    if r == error { return 0 }
+    1
+}
+
 func runTestCaptured(exePath: string, emptyArgs: list.StrList) i32 {
     res := os.exec(exePath, emptyArgs)
+    if res == error {
+        bestEffortWriteErr("error: failed to execute test binary: ")
+        bestEffortWriteErr(res.msg)
+        bestEffortWriteErr("\n")
+        return 1
+    }
     if res.exitCode != 0 {
         if bytes.strLen(res.stdout) > 0 {
-            _ := io.writeStdout(res.stdout)
+            bestEffortWriteOut(res.stdout)
         }
         if bytes.strLen(res.stderr) > 0 {
-            _ := io.writeStderr(res.stderr)
+            bestEffortWriteErr(res.stderr)
         }
         return res.exitCode
     }
@@ -48,10 +96,10 @@ func runTestCaptured(exePath: string, emptyArgs: list.StrList) i32 {
         ln := bytes.strTrimRight(lines.get(i))
         if isTestRunnerLine(ln) {
             if bytes.strStartsWith(ln, "test result: ") {
-                _ := io.writeStdout("\n")
+                bestEffortWriteOut("\n")
             }
-            _ := io.writeStdout(ln)
-            _ := io.writeStdout("\n")
+            bestEffortWriteOut(ln)
+            bestEffortWriteOut("\n")
         }
         i = i + 1
     }
@@ -358,8 +406,8 @@ func printProgParseErrors(a: *mem.Arena, prog: *ast.Program) {
             spanMsg = "the size must come after the type"
         }
         msg := diag.formatStyledError(a, pe.filename, code, "syntax", pe.line, pe.col, prog.source, pe.msg, spanMsg, pe.help)
-        io.writeStderr(msg)
-        io.writeStderr("\n")
+        bestEffortWriteErr(msg)
+        bestEffortWriteErr("\n")
         i = i + 1
     }
 }
@@ -368,15 +416,15 @@ func printAnalyzerDiagnostics(an: *sema.Analyzer) {
     let wi: usize = 0
     while wi < an.warnings.len() {
         unsafe w := __ptr_to_str(an.warnings.get(wi))
-        io.writeStderr(w)
-        io.writeStderr("\n")
+        bestEffortWriteErr(w)
+        bestEffortWriteErr("\n")
         wi = wi + 1
     }
     let ei: usize = 0
     while ei < an.errors.len() {
         unsafe e := __ptr_to_str(an.errors.get(ei))
-        io.writeStderr(e)
-        io.writeStderr("\n")
+        bestEffortWriteErr(e)
+        bestEffortWriteErr("\n")
         ei = ei + 1
     }
 }
@@ -384,7 +432,7 @@ func printAnalyzerDiagnostics(an: *sema.Analyzer) {
 func tryReadCandidate(a: *mem.Arena, cand: string) ImportResolveRes {
     if io.fileExists(cand) && !os.isDir(cand) {
         rr := io.readFile(cand)
-        if !rr.ok {
+        if rr == error {
             return ImportResolveRes{
                 ok: false,
                 err: arena_list.arenaConcat(a, "failed to read ", cand),
@@ -401,7 +449,7 @@ func tryReadCandidate(a: *mem.Arena, cand: string) ImportResolveRes {
             key: arena_list.arenaDupStr(a, abs),
             displayPath: arena_list.arenaDupStr(a, cand),
             pkgDir: arena_list.arenaDupStr(a, os.dirName(abs)),
-            src: arena_list.arenaDupStr(a, rr.text)
+            src: arena_list.arenaDupStr(a, rr)
         }
     }
     ImportResolveRes{ok: false, err: "", key: "", displayPath: "", pkgDir: "", src: ""}
@@ -758,7 +806,7 @@ func objCacheDir(a: *mem.Arena) string {
         base = arena_list.arenaDupStr(a, os.tempDir())
     }
     d := arena_list.arenaDupStr(a, os.joinPath(os.joinPath(base, "sibe"), "objs"))
-    _ := os.makeDirAll(d)
+    bestEffortMkdirAll(d)
     d
 }
 
@@ -870,11 +918,11 @@ pub {
         res.order = initOrder
         absEntry := makeAbsKey(a, cfg.inputFile)
         rr := io.readFile(absEntry)
-        if !rr.ok {
+        if rr == error {
             res.err = arena_list.arenaConcat(a, "failed to read input file ", cfg.inputFile)
             return res
         }
-        entrySrc := arena_list.arenaDupStr(a, rr.text)
+        entrySrc := arena_list.arenaDupStr(a, rr)
 
         state := arena_map.newArenaStrMap(a, 32)
         byKey := arena_map.newArenaStrMap(a, 32)
@@ -909,11 +957,11 @@ pub {
                 absTf := makeAbsKey(a, tf)
                 if !state.has(absTf) {
                     trr := io.readFile(absTf)
-                    if !trr.ok {
+                    if trr == error {
                         res.err = arena_list.arenaConcat(a, "failed to read test file ", tf)
                         return res
                     }
-                    tSrc := arena_list.arenaDupStr(a, trr.text)
+                    tSrc := arena_list.arenaDupStr(a, trr)
                     stem := stripExt(a, os.baseName(absTf))
                     basePkg := if bytes.strLen(stem) == 0 : "test_unit" ? stem
                     let candPkg: string = basePkg
@@ -1089,7 +1137,8 @@ pub {
                 if !bytes.strEndsWith(llPath, ".ll") {
                     llPath = arena_list.arenaConcat(a, stripExt(a, llPath), ".ll")
                 }
-                if !io.writeFile(llPath, ir) {
+                wrLl := io.writeFile(llPath, ir)
+                if wrLl == error {
                     return arena_list.arenaConcat(a, "failed to write LLVM IR: ", llPath)
                 }
                 println("Generated LLVM IR: {}", llPath)
@@ -1113,7 +1162,7 @@ pub {
 
         outDir := os.dirName(outFile)
         if bytes.strLen(outDir) > 0 && outDir != "." {
-            _ := os.makeDirAll(outDir)
+            bestEffortMkdirAll(outDir)
         }
 
         compilerTag := compilerSignature(a)
@@ -1193,11 +1242,12 @@ pub {
                 ltoTmpPath := arena_list.arenaConcat(a, ltoObjPath, ".tmp")
                 ltoErr := toolchain.optimizeAndEmitLTO(a, tc, irMods, ltoTmpPath, &emitTgt, opts)
                 if bytes.strLen(ltoErr) > 0 {
-                    _ := os.removeFile(ltoTmpPath)
+                    bestEffortRemoveFile(ltoTmpPath)
                     return ltoErr
                 }
-                if !os.moveFile(ltoTmpPath, ltoObjPath) {
-                    _ := os.removeFile(ltoTmpPath)
+                mvLto := os.moveFile(ltoTmpPath, ltoObjPath)
+                if mvLto == error {
+                    bestEffortRemoveFile(ltoTmpPath)
                     return arena_list.arenaConcat(a, "failed to commit cached object ", ltoObjPath)
                 }
                 compiledUnits = graph.order.len()
@@ -1231,12 +1281,13 @@ pub {
                 rtTmpPath := arena_list.arenaConcat(rta, rtObjPath, ".tmp")
                 rtErr := toolchain.optimizeAndEmitObject(rta, tc, rtIr, rtTmpPath, &emitTgt, rtOpts).copy()
                 if bytes.strLen(rtErr) > 0 {
-                    _ := os.removeFile(rtTmpPath)
+                    bestEffortRemoveFile(rtTmpPath)
                     unsafe rta.destroy()
                     return rtErr
                 }
-                if !os.moveFile(rtTmpPath, rtObjPath) {
-                    _ := os.removeFile(rtTmpPath)
+                mvRt := os.moveFile(rtTmpPath, rtObjPath)
+                if mvRt == error {
+                    bestEffortRemoveFile(rtTmpPath)
                     unsafe rta.destroy()
                     return arena_list.arenaConcat(a, "failed to commit cached object ", rtObjPath)
                 }
@@ -1322,12 +1373,13 @@ pub {
                     pkTmpPath := arena_list.arenaConcat(pa, pkObjPath, ".tmp")
                     pkErr := toolchain.optimizeAndEmitObject(pa, tc, pkgIr, pkTmpPath, &emitTgt, pkgOpts).copy()
                     if bytes.strLen(pkErr) > 0 {
-                        _ := os.removeFile(pkTmpPath)
+                        bestEffortRemoveFile(pkTmpPath)
                         unsafe pa.destroy()
                         return pkErr
                     }
-                    if !os.moveFile(pkTmpPath, pkObjPath) {
-                        _ := os.removeFile(pkTmpPath)
+                    mvPk := os.moveFile(pkTmpPath, pkObjPath)
+                    if mvPk == error {
+                        bestEffortRemoveFile(pkTmpPath)
                         unsafe pa.destroy()
                         return arena_list.arenaConcat(a, "failed to commit cached object ", pkObjPath)
                     }
@@ -1369,13 +1421,16 @@ pub {
         if !cfg.forceRebuild && !cfg.testMode && compiledUnits == 0 && !rtRebuilt && io.fileExists(outFile) && io.fileExists(linkStampPath) {
             mtOpt := os.modTime(outFile)
             sr := io.readFile(linkStampPath)
-            if sr.ok && mtOpt != null {
+            if sr == error {
+                sr = ""
+            }
+            if bytes.strLen(sr) > 0 && mtOpt != null {
                 let mt: i64 = mtOpt
                 sb := arena_list.newArenaBuf(a, 64)
                 sb.appendStr(linkKey)
                 sb.push(':')
                 sb.appendI64(mt)
-                if bytes.strTrim(sr.text) == sb.toString() {
+                if bytes.strTrim(sr) == sb.toString() {
                     if !cfg.quiet {
                         println("Successfully built (cached, {}, -O{}, {} unit(s)): {}", tgtStr, opts.optLevel, cachedUnits, outFile)
                     }
@@ -1413,7 +1468,7 @@ pub {
                 sb.appendStr(linkKey)
                 sb.push(':')
                 sb.appendI64(mt)
-                _ := io.writeFile(linkStampPath, sb.toString())
+                bestEffortWriteFile(linkStampPath, sb.toString())
             }
         }
         if showTimings {
@@ -1438,20 +1493,20 @@ pub {
             pidBuf.appendStr("sibe-test-")
             pidBuf.appendI64(i64(os.getPid()))
             tmpDir = arena_list.arenaDupStr(a, os.joinPath(os.tempDir(), pidBuf.toString()))
-            _ := os.makeDirAll(tmpDir)
+            bestEffortMkdirAll(tmpDir)
             cfg.outputFile = arena_list.arenaDupStr(a, os.joinPath(tmpDir, arena_list.arenaConcat(a, "sibe-test", tgt.exeExt)))
             cfg.quiet = true
         }
         bErr := runBuild(a, cfg)
         if bytes.strLen(bErr) > 0 {
-            if bytes.strLen(tmpDir) > 0 { _ := os.removeDirAll(tmpDir) }
+            if bytes.strLen(tmpDir) > 0 { bestEffortRemoveDirAll(tmpDir) }
             *errOut = arena_list.arenaDupStr(a, bErr)
             return 1
         }
         let emptyArgs: list.StrList = list.newStrList()
         rc := runTestCaptured(cfg.outputFile, emptyArgs)
         if bytes.strLen(tmpDir) > 0 {
-            _ := os.removeDirAll(tmpDir)
+            bestEffortRemoveDirAll(tmpDir)
         }
         *errOut = ""
         rc
@@ -1479,15 +1534,18 @@ pub {
         cdir := objCacheDir(a)
         if os.isDir(cdir) {
             entries := os.readDir(cdir)
+            if entries == error {
+                entries = list.newStrList()
+            }
             let i: usize = 0
             while i < entries.len() {
                 nm := entries.get(i)
                 if nm != "." && nm != ".." {
                     p := os.joinPath(cdir, nm)
                     if os.isDir(p) {
-                        if os.removeDirAll(p) { removed = removed + 1 }
+                        removed = removed + bestEffortRemoveDirAllCount(p)
                     } else {
-                        if os.removeFile(p) { removed = removed + 1 }
+                        removed = removed + bestEffortRemoveFileCount(p)
                     }
                 }
                 i = i + 1
@@ -1498,11 +1556,11 @@ pub {
             wd := arena_list.arenaDupStr(a, wdOpt)
             p1 := os.joinPath(os.joinPath(wd, ".sibe"), "tmp")
             if os.isDir(p1) {
-                if os.removeDirAll(p1) { removed = removed + 1 }
+                removed = removed + bestEffortRemoveDirAllCount(p1)
             }
             p2 := os.joinPath(wd, "target")
             if os.isDir(p2) {
-                if os.removeDirAll(p2) { removed = removed + 1 }
+                removed = removed + bestEffortRemoveDirAllCount(p2)
             }
         }
         removed

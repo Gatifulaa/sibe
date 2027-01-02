@@ -10,44 +10,81 @@ func testStatusHandler(req: http.Request) http.Response {
 
 @test
 func test_std_http_client_validation_and_refused_conn() {
+    let r1Err: bool = false
+    let r1Msg: string = ""
     r1 := http.get("")
-    assert(!r1.isOk() && r1.isErr(), "empty url must fail cleanly")
-    assert(bytes.strLen(r1.error()) > 0, "expected error message on empty url")
+    if r1 == error {
+        r1Err = true
+        r1Msg = r1.msg.copy()
+        r1 = http.response(0, "")
+    }
+    assert(r1Err, "empty url must fail cleanly")
+    assert(bytes.strLen(r1Msg) > 0, "expected error message on empty url")
 
+    let r2Err: bool = false
     r2 := http.get("https://127.0.0.1/secure", timeoutMs: 500)
-    assert(r2.isErr(), "https must fail cleanly until std/net TLS")
+    if r2 == error {
+        r2Err = true
+        r2 = http.response(0, "")
+    }
+    assert(r2Err, "https must fail cleanly until std/net TLS")
 
+    let r3Err: bool = false
     r3 := http.request("BAD\r\n", "http://127.0.0.1:1/x")
-    assert(r3.isErr(), "CRLF in method must be rejected")
+    if r3 == error {
+        r3Err = true
+        r3 = http.response(0, "")
+    }
+    assert(r3Err, "CRLF in method must be rejected")
 
     let hm: map.StrMap = map.newStrMap()
     hm.setStr("X-Bad", "ok\r\nInjected: 1")
     {
+        let r4Err: bool = false
         r4 := http.request("GET", "http://127.0.0.1:1/x", headers: &hm, timeoutMs: 300)
-        assert(r4.isErr(), "CRLF in header value must be rejected")
+        if r4 == error {
+            r4Err = true
+            r4 = http.response(0, "")
+        }
+        assert(r4Err, "CRLF in header value must be rejected")
     }
 
-    // Unbound port or invalid addr on server listen never panics
-    badSrv := http.listen("not_an_addr")
-    assert(!badSrv.isOk(), "invalid bind addr must return !isOk()")
-    assert(bytes.strLen(badSrv.error()) > 0, "expected listen error message")
-
     // Connect to closed ephemeral port fails cleanly without panic
-    tmpSrv := http.listen("127.0.0.1:0")
-    assert(tmpSrv.isOk(), "ephemeral server bind failed")
+    tmpSrvRes := http.listen("127.0.0.1:0")
+    if tmpSrvRes == error { panic("ephemeral server bind failed") }
+    let tmpSrv: http.Server = tmpSrvRes
     closedPort := tmpSrv.port()
     tmpSrv.close()
     let ubuf: bytes.Bytes = bytes.fromString("http://127.0.0.1:")
     ubuf.appendU64(u64(closedPort))
     ubuf.appendStr("/health")
-    res :== http.get(ubuf.toString(), timeoutMs: 500)
-    assert(res.isErr(), "closed port request should return clean error")
+    let resErr: bool = false
+    res := http.get(ubuf.toString(), timeoutMs: 500)
+    if res == error {
+        resErr = true
+        res = http.response(0, "")
+    }
+    assert(resErr, "closed port request should return clean error")
+
+    // Unbound port or invalid addr on server listen never panics
+    let badSrvErr: bool = false
+    let badSrvMsg: string = ""
+    badSrv := http.listen("not_an_addr")
+    if badSrv == error {
+        badSrvErr = true
+        badSrvMsg = badSrv.msg.copy()
+        assert(badSrvErr, "invalid bind addr must return error")
+        assert(bytes.strLen(badSrvMsg) > 0, "expected listen error message")
+        return
+    }
+    assert(false, "invalid bind addr must return error")
 }
 
 @test
 func test_std_http_server_loopback_and_closures() {
-    srv :== http.listen("127.0.0.1:0")
-    assert(srv.isOk(), "expected loopback HTTP server to bind")
+    srvRes :== http.listen("127.0.0.1:0")
+    if srvRes == error { panic("expected loopback HTTP server to bind") }
+    let srv: http.Server = srvRes
     port := srv.port()
     assert(port > 0, "expected assigned ephemeral port")
 
@@ -66,66 +103,86 @@ func test_std_http_server_loopback_and_closures() {
     srv.handle("GET", "/fnref", testStatusHandler)
 
     // 1. Live TCP HTTP/1.1 GET /ping -> closure capturing `tag`
-    c1Opt := net.connect("127.0.0.1", port)
-    assert(c1Opt != null, "client1 connect failed")
-    if c1Opt != null {
-        let c1: net.TcpStream = c1Opt
-        _ :== c1.setTimeout(2000)
-        _ :== c1.write("GET /ping?ok=1 HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
-        assert(srv.acceptOnce(), "server acceptOnce GET /ping failed")
-        resp1 := c1.read(4096)
+    c1Res := net.connect("127.0.0.1", port)
+    if c1Res == error { panic("client1 connect failed") }
+    let c1: net.TcpStream = c1Res
+    st1 := c1.setTimeout(2000)
+    if st1 == error { panic("client1 setTimeout failed") }
+    w1 := c1.write("GET /ping?ok=1 HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+    if w1 == error { panic("client1 write failed") }
+    assert(srv.acceptOnce(), "server acceptOnce GET /ping failed")
+    resp1Res := c1.read(4096)
+    if resp1Res == error {
         c1.close()
-        assert(resp1.ok, "client1 read failed")
-        assert(bytes.strContains(resp1.data, "HTTP/1.1 200 OK"), "expected 200 OK")
-        assert(bytes.strContains(resp1.data, "pong:sibe-v1"), "expected captured tag in closure response")
+        panic("client1 read failed")
+    }
+    c1.close()
+    assert(resp1Res != null, "client1 read eof")
+    if resp1Res != null {
+        let resp1: string = resp1Res
+        assert(bytes.strContains(resp1, "HTTP/1.1 200 OK"), "expected 200 OK")
+        assert(bytes.strContains(resp1, "pong:sibe-v1"), "expected captured tag in closure response")
     }
 
     // 2. Live TCP HTTP/1.1 POST /echo with body + header lookup
-    c2Opt := net.connect("127.0.0.1", port)
-    assert(c2Opt != null, "client2 connect failed")
-    if c2Opt != null {
-        let c2: net.TcpStream = c2Opt
-        _ :== c2.setTimeout(2000)
-        _ :== c2.write("POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 9\r\n\r\n{\"a\":123}")
-        assert(srv.acceptOnce(), "server acceptOnce POST /echo failed")
-        resp2 := c2.read(4096)
+    c2Res := net.connect("127.0.0.1", port)
+    if c2Res == error { panic("client2 connect failed") }
+    let c2: net.TcpStream = c2Res
+    st2 := c2.setTimeout(2000)
+    if st2 == error { panic("client2 setTimeout failed") }
+    w2 := c2.write("POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 9\r\n\r\n{\"a\":123}")
+    if w2 == error { panic("client2 write failed") }
+    assert(srv.acceptOnce(), "server acceptOnce POST /echo failed")
+    resp2Res := c2.read(4096)
+    if resp2Res == error {
         c2.close()
-        assert(resp2.ok && bytes.strContains(resp2.data, "application/json|{\"a\":123}"), "expected POST echo body")
+        panic("client2 read failed")
     }
+    c2.close()
+    assert(resp2Res != null && bytes.strContains(resp2Res, "application/json|{\"a\":123}"), "expected POST echo body")
 
     // 3. Function-pointer reference handler + 404 + 405
-    c3Opt := net.connect("127.0.0.1", port)
-    assert(c3Opt != null, "client3 connect failed")
-    if c3Opt != null {
-        let c3: net.TcpStream = c3Opt
-        _ :== c3.write("GET /fnref HTTP/1.1\r\nHost: localhost\r\n\r\n")
-        assert(srv.acceptOnce(), "server acceptOnce /fnref failed")
-        resp3 := c3.read(4096)
+    c3Res := net.connect("127.0.0.1", port)
+    if c3Res == error { panic("client3 connect failed") }
+    let c3: net.TcpStream = c3Res
+    w3 := c3.write("GET /fnref HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    if w3 == error { panic("client3 write failed") }
+    assert(srv.acceptOnce(), "server acceptOnce /fnref failed")
+    resp3Res := c3.read(4096)
+    if resp3Res == error {
         c3.close()
-        assert(resp3.ok && bytes.strContains(resp3.data, "201 Created") && bytes.strContains(resp3.data, "\"method\":\"GET\""), "expected 201 JSON from named fn handler")
+        panic("client3 read failed")
     }
+    c3.close()
+    assert(resp3Res != null && bytes.strContains(resp3Res, "201 Created") && bytes.strContains(resp3Res, "\"method\":\"GET\""), "expected 201 JSON from named fn handler")
 
-    c4Opt := net.connect("127.0.0.1", port)
-    assert(c4Opt != null, "client4 connect failed")
-    if c4Opt != null {
-        let c4: net.TcpStream = c4Opt
-        _ :== c4.write("DELETE /ping HTTP/1.1\r\nHost: localhost\r\n\r\n")
-        assert(srv.acceptOnce(), "server acceptOnce 405 failed")
-        resp4 := c4.read(4096)
+    c4Res := net.connect("127.0.0.1", port)
+    if c4Res == error { panic("client4 connect failed") }
+    let c4: net.TcpStream = c4Res
+    w4 := c4.write("DELETE /ping HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    if w4 == error { panic("client4 write failed") }
+    assert(srv.acceptOnce(), "server acceptOnce 405 failed")
+    resp4Res := c4.read(4096)
+    if resp4Res == error {
         c4.close()
-        assert(resp4.ok && bytes.strContains(resp4.data, "405 Method Not Allowed"), "expected 405")
+        panic("client4 read failed")
     }
+    c4.close()
+    assert(resp4Res != null && bytes.strContains(resp4Res, "405 Method Not Allowed"), "expected 405")
 
-    c5Opt := net.connect("127.0.0.1", port)
-    assert(c5Opt != null, "client5 connect failed")
-    if c5Opt != null {
-        let c5: net.TcpStream = c5Opt
-        _ :== c5.write("GET /missing HTTP/1.1\r\nHost: localhost\r\n\r\n")
-        assert(srv.acceptOnce(), "server acceptOnce 404 failed")
-        resp5 := c5.read(4096)
+    c5Res := net.connect("127.0.0.1", port)
+    if c5Res == error { panic("client5 connect failed") }
+    let c5: net.TcpStream = c5Res
+    w5 := c5.write("GET /missing HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    if w5 == error { panic("client5 write failed") }
+    assert(srv.acceptOnce(), "server acceptOnce 404 failed")
+    resp5Res := c5.read(4096)
+    if resp5Res == error {
         c5.close()
-        assert(resp5.ok && bytes.strContains(resp5.data, "404 Not Found"), "expected 404")
+        panic("client5 read failed")
     }
+    c5.close()
+    assert(resp5Res != null && bytes.strContains(resp5Res, "404 Not Found"), "expected 404")
 
     srv.close()
 }
@@ -133,8 +190,9 @@ func test_std_http_server_loopback_and_closures() {
 @test
 func test_std_http_binary_nul_bodies_and_header_rejection() {
     // 1. End-to-end binary POST + binary response with interior NUL bytes (server <-> client)
-    srv := http.listen("127.0.0.1:0")
-    assert(srv.isOk(), "binary server listen failed")
+    srvRes := http.listen("127.0.0.1:0")
+    if srvRes == error { panic("binary server listen failed") }
+    let srv: http.Server = srvRes
     port := srv.port()
 
     srv.handle("POST", "/bin", func(req: http.Request) http.Response {
@@ -182,106 +240,125 @@ func test_std_http_binary_nul_bodies_and_header_rejection() {
     payload.push('D')
 
     binRes := http.postBytes(bytes.strConcat(baseUrl, "/bin"), &payload, timeoutMs: 1500)
-    assert(binRes.isOk(), "http.postBytes with interior NUL must succeed")
-    if binRes.isOk() {
-        let resp: http.Response = binRes.unwrap()
-        assertEq(resp.status, i32(200))
-        assertEq(resp.body.len(), usize(7))
-        assertEq(resp.body.at(0), u8(0))
-        assertEq(resp.body.at(1), u8('A'))
-        assertEq(resp.body.at(2), u8('B'))
-        assertEq(resp.body.at(3), u8(0))
-        assertEq(resp.body.at(4), u8('C'))
-        assertEq(resp.body.at(5), u8('D'))
-        assertEq(resp.body.at(6), u8(0))
-        assert(resp.bodyText() == null, "Response.bodyText() must reject NUL bytes")
-    }
+    if binRes == error { panic("http.postBytes with interior NUL must succeed: {}", binRes.msg) }
+    let resp: http.Response = binRes
+    assertEq(resp.status, i32(200))
+    assertEq(resp.body.len(), usize(7))
+    assertEq(resp.body.at(0), u8(0))
+    assertEq(resp.body.at(1), u8('A'))
+    assertEq(resp.body.at(2), u8('B'))
+    assertEq(resp.body.at(3), u8(0))
+    assertEq(resp.body.at(4), u8('C'))
+    assertEq(resp.body.at(5), u8('D'))
+    assertEq(resp.body.at(6), u8(0))
+    assert(resp.bodyText() == null, "Response.bodyText() must reject NUL bytes")
 
     // 2. Clean text bodyText() returns exact string
     txtRes := http.get(bytes.strConcat(baseUrl, "/txt"), timeoutMs: 1500)
-    assert(txtRes.isOk(), "http.get /txt must succeed")
-    if txtRes.isOk() {
-        let tr: http.Response = txtRes.unwrap()
-        tOpt := tr.bodyText()
-        assert(tOpt != null, "clean text bodyText() must be non-null")
-        if tOpt != null {
-            let tv: string = tOpt
-            assertEq(tv, "clean-text")
-        }
+    if txtRes == error { panic("http.get /txt must succeed: {}", txtRes.msg) }
+    let tr: http.Response = txtRes
+    tOpt := tr.bodyText()
+    assert(tOpt != null, "clean text bodyText() must be non-null")
+    if tOpt != null {
+        let tv: string = tOpt
+        assertEq(tv, "clean-text")
     }
 
     // 3. NUL byte inside HTTP request header value must return 400 Bad Request
-    cHdrOpt := net.connect("127.0.0.1", port)
-    assert(cHdrOpt != null, "connect for NUL header value test")
-    if cHdrOpt != null {
-        let cHdr: net.TcpStream = cHdrOpt
-        _ :== cHdr.setTimeout(1500)
-        let badHdr: bytes.Bytes = bytes.fromString("GET /txt HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Evil: foo")
-        badHdr.push(0)
-        badHdr.appendStr("bar\r\nConnection: close\r\n\r\n")
-        _ :== cHdr.writeBytes(&badHdr)
-        hdrResp := cHdr.read(4096)
+    cHdrRes := net.connect("127.0.0.1", port)
+    if cHdrRes == error { panic("connect for NUL header value test") }
+    let cHdr: net.TcpStream = cHdrRes
+    sth := cHdr.setTimeout(1500)
+    if sth == error { panic("setTimeout hdr failed") }
+    let badHdr: bytes.Bytes = bytes.fromString("GET /txt HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Evil: foo")
+    badHdr.push(0)
+    badHdr.appendStr("bar\r\nConnection: close\r\n\r\n")
+    wh := cHdr.writeBytes(&badHdr)
+    if wh == error { panic("writeBytes hdr failed") }
+    hdrRespRes := cHdr.read(4096)
+    if hdrRespRes == error {
         cHdr.close()
-        assert(hdrResp.ok && bytes.strContains(hdrResp.data, "400 Bad Request"), "NUL in HTTP header value must return 400")
+        panic("read hdr response failed")
     }
+    cHdr.close()
+    assert(hdrRespRes != null && bytes.strContains(hdrRespRes, "400 Bad Request"), "NUL in HTTP header value must return 400")
 
     // 4. NUL byte inside HTTP request line / header name must return 400 Bad Request
-    cLineOpt := net.connect("127.0.0.1", port)
-    assert(cLineOpt != null, "connect for NUL request line test")
-    if cLineOpt != null {
-        let cLine: net.TcpStream = cLineOpt
-        _ :== cLine.setTimeout(1500)
-        let badLine: bytes.Bytes = bytes.fromString("GET /txt")
-        badLine.push(0)
-        badLine.appendStr(" HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
-        _ :== cLine.writeBytes(&badLine)
-        lineResp := cLine.read(4096)
+    cLineRes := net.connect("127.0.0.1", port)
+    if cLineRes == error { panic("connect for NUL request line test") }
+    let cLine: net.TcpStream = cLineRes
+    stl := cLine.setTimeout(1500)
+    if stl == error { panic("setTimeout line failed") }
+    let badLine: bytes.Bytes = bytes.fromString("GET /txt")
+    badLine.push(0)
+    badLine.appendStr(" HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+    wl := cLine.writeBytes(&badLine)
+    if wl == error { panic("writeBytes line failed") }
+    lineRespRes := cLine.read(4096)
+    if lineRespRes == error {
         cLine.close()
-        assert(lineResp.ok && bytes.strContains(lineResp.data, "400 Bad Request"), "NUL in HTTP request target must return 400")
+        panic("read line response failed")
     }
+    cLine.close()
+    assert(lineRespRes != null && bytes.strContains(lineRespRes, "400 Bad Request"), "NUL in HTTP request target must return 400")
 
     _ :== worker.join()
 
     // 5. Chunked HTTP response containing interior NUL bytes preserves exact payload
-    lnOpt := net.listen("127.0.0.1", 0, 4)
-    assert(lnOpt != null, "chunked listener failed")
-    if lnOpt != null {
-        let ln: net.TcpListener = lnOpt
-        cPort := ln.localPort()
-        chunkWorker := thread.spawn(func() i64 {
-            cliOpt := ln.accept()
-            if cliOpt != null {
-                let cli: net.TcpStream = cliOpt
-                _ :== cli.setTimeout(1500)
-                _ :== cli.readBytes(1024)
-                let cw: bytes.Bytes = bytes.fromString("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nA")
-                cw.push(0)
-                cw.appendStr("B\r\n2\r\n")
-                cw.push(0)
-                cw.appendStr("Z\r\n0\r\n\r\n")
-                _ :== cli.writeBytes(&cw)
-                cli.close()
-            }
+    lnRes := net.listen("127.0.0.1", 0, 4)
+    if lnRes == error { panic("chunked listener failed") }
+    let ln: net.TcpListener = lnRes
+    cPort := ln.localPort()
+    chunkWorker := thread.spawn(func() i64 {
+        cliRes := ln.accept()
+        if cliRes == error {
             ln.close()
-            0
-        })
-
-        let chunkUrl: bytes.Bytes = bytes.fromString("http://127.0.0.1:")
-        chunkUrl.appendU64(u64(cPort))
-        chunkUrl.appendStr("/chunked")
-        cRes := http.get(chunkUrl.toString(), timeoutMs: 1500)
-        _ :== chunkWorker.join()
-
-        assert(cRes.isOk(), "chunked response with NUL bytes must succeed")
-        if cRes.isOk() {
-            let cr: http.Response = cRes.unwrap()
-            assertEq(cr.body.len(), usize(5))
-            assertEq(cr.body.at(0), u8('A'))
-            assertEq(cr.body.at(1), u8(0))
-            assertEq(cr.body.at(2), u8('B'))
-            assertEq(cr.body.at(3), u8(0))
-            assertEq(cr.body.at(4), u8('Z'))
-            assert(cr.bodyText() == null, "chunked binary response bodyText() must return null")
+            return 0
         }
+        let cli: net.TcpStream = cliRes
+        st := cli.setTimeout(1500)
+        if st == error {
+            cli.close()
+            ln.close()
+            return 0
+        }
+        rb := cli.readBytes(1024)
+        if rb == error {
+            cli.close()
+            ln.close()
+            return 0
+        }
+        let cw: bytes.Bytes = bytes.fromString("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nA")
+        cw.push(0)
+        cw.appendStr("B\r\n2\r\n")
+        cw.push(0)
+        cw.appendStr("Z\r\n0\r\n\r\n")
+        wc := cli.writeBytes(&cw)
+        if wc == error {
+            cli.close()
+            ln.close()
+            return 0
+        }
+        cli.close()
+        ln.close()
+        0
+    })
+
+    let chunkUrl: bytes.Bytes = bytes.fromString("http://127.0.0.1:")
+    chunkUrl.appendU64(u64(cPort))
+    chunkUrl.appendStr("/chunked")
+    cRes := http.get(chunkUrl.toString(), timeoutMs: 1500)
+    if cRes == error {
+        _ :== chunkWorker.join()
+        panic("chunked response with NUL bytes must succeed: {}", cRes.msg)
     }
+    _ :== chunkWorker.join()
+    let cr: http.Response = cRes
+    assertEq(cr.body.len(), usize(5))
+    assertEq(cr.body.at(0), u8('A'))
+    assertEq(cr.body.at(1), u8(0))
+    assertEq(cr.body.at(2), u8('B'))
+    assertEq(cr.body.at(3), u8(0))
+    assertEq(cr.body.at(4), u8('Z'))
+    assert(cr.bodyText() == null, "chunked binary response bodyText() must return null")
 }

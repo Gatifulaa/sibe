@@ -6442,7 +6442,8 @@ impl Analyzer {
             let assignsFallback: bool = a.stmtAssignsIdent(st.body, errVar)
             a.errNarrowSym = prevErrNarrow
 
-            if !thenTerm && !assignsFallback {
+            let isVoidFallible: bool = origTyOpt != null && (origTyOpt as *types.Type).kind == types.KIND_VOID
+            if !thenTerm && !assignsFallback && !isVoidFallible {
                 a.addDiag(st.line, st.col, "E0611", "error-safety", arena_list.arenaConcat(a.arena, "error check block for '", arena_list.arenaConcat(a.arena, errVar, "' must exit or assign a fallback value")), "incomplete error handler", "return/break/continue or assign to the variable")
             }
             if !ast.isNoStmt(st.elseBody) {

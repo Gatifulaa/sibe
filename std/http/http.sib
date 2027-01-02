@@ -40,8 +40,6 @@ struct Route {
 }
 
 struct ServerInner {
-    pub ok: bool,
-    pub errMsg: string,
     pub addr: string,
     pub boundPort: u16,
     pub listener: ?net.TcpListener,
@@ -78,13 +76,6 @@ pub {
         pub reason: string,
         pub headers: map.StrMap,
         pub body: bytes.Bytes
-    }
-
-    struct HttpResult {
-        pub ok: bool,
-        pub errMsg: string,
-        pub errCode: i32,
-        pub value: Response
     }
 
     struct Server {
@@ -136,21 +127,17 @@ func hasControlOrNewline(s: string) bool {
     false
 }
 
-func emptyResponse() Response {
-    Response{
-        status: 0,
-        reason: "",
-        headers: map.newStrMap(),
-        body: bytes.withCap(16)
+func trySetStreamTimeout(s: *net.TcpStream, timeoutMs: i64) {
+    r := s.setTimeout(timeoutMs)
+    if r == error {
+        return
     }
 }
 
-func failResult(code: i32, msg:: string) HttpResult {
-    HttpResult{
-        ok: false,
-        errMsg: msg,
-        errCode: code,
-        value: emptyResponse()
+func tryWriteStreamBytes(s: *net.TcpStream, buf: *bytes.Bytes) {
+    r := s.writeBytes(buf)
+    if r == error {
+        return
     }
 }
 
@@ -304,13 +291,13 @@ func readUntilHeaders(stream: *net.TcpStream, buf: *bytes.Bytes) ParsedHead {
             }
         }
         chunk := stream.readInto(buf, 4096)
-        if !chunk.ok {
-            if chunk.errCode == 10060 || chunk.errCode == 11 || chunk.errCode == 110 {
+        if chunk == error {
+            if chunk.code == 10060 || chunk.code == 11 || chunk.code == 110 {
                 return ParsedHead{ok: false, errMsg: "HTTP header read timed out", headerEnd: 0, bodyStart: 0, rawHead: ""}
             }
             return ParsedHead{ok: false, errMsg: "socket read error while reading headers", headerEnd: 0, bodyStart: 0, rawHead: ""}
         }
-        if chunk.eof {
+        if chunk == null {
             return ParsedHead{ok: false, errMsg: "unexpected EOF while reading headers", headerEnd: 0, bodyStart: 0, rawHead: ""}
         }
     }
@@ -348,7 +335,10 @@ func readExactBody(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize, 
     needTotal := bodyStart + contentLen
     while buf.len() < needTotal {
         chunk := stream.readInto(buf, 8192)
-        if !chunk.ok || chunk.eof {
+        if chunk == error {
+            return null
+        }
+        if chunk == null {
             return null
         }
     }
@@ -406,7 +396,10 @@ func readChunkedBody(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize
                 return null
             }
             chunk := stream.readInto(buf, 4096)
-            if !chunk.ok || chunk.eof {
+            if chunk == error {
+                return null
+            }
+            if chunk == null {
                 return null
             }
         }
@@ -433,7 +426,10 @@ func readChunkedBody(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize
         }
         while buf.len() < cursor + csz + 1 {
             chunk := stream.readInto(buf, 8192)
-            if !chunk.ok || chunk.eof {
+            if chunk == error {
+                return null
+            }
+            if chunk == null {
                 return null
             }
         }
@@ -453,13 +449,13 @@ func readChunkedBody(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize
 func readUntilEofBody(stream: *net.TcpStream, buf: *bytes.Bytes, bodyStart: usize) ?bytes.Bytes {
     while buf.len() - bodyStart <= MAX_HTTP_BODY_BYTES {
         chunk := stream.readInto(buf, 8192)
-        if !chunk.ok {
+        if chunk == error {
             if buf.len() > bodyStart {
                 return sliceBytes(buf, bodyStart, buf.len())
             }
             return bytes.withCap(16)
         }
-        if chunk.eof {
+        if chunk == null {
             return sliceBytes(buf, bodyStart, buf.len())
         }
     }
@@ -552,26 +548,28 @@ pub {
         response(status, body, "application/json; charset=utf-8")
     }
 
-    func requestBytes(method: string, url: string, body: *bytes.Bytes, contentType: string = "", headers: ?*map.StrMap = null, timeoutMs: i64 = 5000) HttpResult {
+    func requestBytes(method: string, url: string, body: *bytes.Bytes, contentType: string = "", headers: ?*map.StrMap = null, timeoutMs: i64 = 5000) !Response {
         mUpper := bytes.strToUpper(bytes.strTrim(method))
         if bytes.strLen(mUpper) == 0 || hasControlOrNewline(mUpper) {
-            return failResult(22, "invalid HTTP method")
+            return error(22, "invalid HTTP method")
         }
         u := parseHttpUrl(url)
         if !u.ok {
-            return failResult(22, u.errMsg.copy())
+            return error(22, u.errMsg.copy())
         }
         if hasControlOrNewline(u.target) {
-            return failResult(22, "invalid request target")
+            return error(22, "invalid request target")
         }
 
-        sOpt := net.connect(u.host, u.port)
-        if sOpt == null {
-            return failResult(111, bytes.strConcat("failed to connect to ", u.host))
+        sRes := net.connect(u.host, u.port)
+        if sRes == error {
+            return error(sRes.code, bytes.strConcat("failed to connect to ", u.host))
         }
-        let stream: net.TcpStream = sOpt
+        let stream: net.TcpStream = sRes
         tmo := if timeoutMs <= 0 : DEFAULT_HTTP_TIMEOUT_MS ? timeoutMs
-        _ :== stream.setTimeout(tmo)
+        if true {
+            trySetStreamTimeout(&stream, tmo)
+        }
 
         blen := body.len()
         let reqBuf: bytes.Bytes = bytes.withCap(256 + blen)
@@ -596,14 +594,14 @@ pub {
                 k := keys.get(ki)
                 if hasControlOrNewline(k) {
                     stream.close()
-                    return failResult(22, "header name contains CR/LF or NUL")
+                    return error(22, "header name contains CR/LF or NUL")
                 }
                 vOpt := hm.getStr(k)
                 if vOpt != null {
                     let v: string = vOpt
                     if hasControlOrNewline(v) {
                         stream.close()
-                        return failResult(22, "header value contains CR/LF or NUL")
+                        return error(22, "header value contains CR/LF or NUL")
                     }
                     kl := bytes.strToLower(k)
                     if kl == "content-type" { hasContentType = true }
@@ -621,7 +619,7 @@ pub {
         if bytes.strLen(contentType) > 0 && !hasContentType {
             if hasControlOrNewline(contentType) {
                 stream.close()
-                return failResult(22, "content-type contains CR/LF or NUL")
+                return error(22, "content-type contains CR/LF or NUL")
             }
             reqBuf.appendStr("Content-Type: ")
             reqBuf.appendStr(contentType)
@@ -637,13 +635,10 @@ pub {
             reqBuf.appendBytes(body)
         }
 
-        let sent: isize = 0
-        {
-            sent = stream.writeBytes(&reqBuf)
-        }
-        if sent < 0 {
+        wr := stream.writeBytes(&reqBuf)
+        if wr == error {
             stream.close()
-            return failResult(32, "failed writing HTTP request to socket")
+            return error(32, "failed writing HTTP request to socket")
         }
 
         let recvBuf: bytes.Bytes = bytes.withCap(4096)
@@ -653,23 +648,23 @@ pub {
         }
         if !head.ok {
             stream.close()
-            return failResult(5, head.errMsg.copy())
+            return error(5, head.errMsg.copy())
         }
 
         let lines: list.StrList = bytes.strSplit(head.rawHead, "\n")
         if lines.len() == 0 {
             stream.close()
-            return failResult(22, "empty HTTP response")
+            return error(22, "empty HTTP response")
         }
         statusLine := bytes.strTrimRight(lines.get(0))
         if !bytes.strStartsWith(statusLine, "HTTP/1.") {
             stream.close()
-            return failResult(22, "invalid HTTP status line")
+            return error(22, "invalid HTTP status line")
         }
         sp1 := bytes.strIndexOfByte(statusLine, ' ')
         if sp1 < 0 {
             stream.close()
-            return failResult(22, "malformed HTTP status line")
+            return error(22, "malformed HTTP status line")
         }
         afterVerRaw := bytes.strSlice(statusLine, usize(sp1) + 1, bytes.strLen(statusLine))
         afterVer := bytes.strTrimLeft(afterVerRaw)
@@ -684,12 +679,12 @@ pub {
         codeOpt := bytes.parseU64(codeStr)
         if codeOpt == null {
             stream.close()
-            return failResult(22, "invalid HTTP status code")
+            return error(22, "invalid HTTP status code")
         }
         let statusCode64: u64 = codeOpt
         if statusCode64 < 100 || statusCode64 > 599 {
             stream.close()
-            return failResult(22, "HTTP status code out of range")
+            return error(22, "HTTP status code out of range")
         }
 
         let respHeaders: map.StrMap = map.newStrMap()
@@ -699,7 +694,7 @@ pub {
         }
         if !hdrOk {
             stream.close()
-            return failResult(22, "malformed HTTP response header")
+            return error(22, "malformed HTTP response header")
         }
 
         let respBody: bytes.Bytes = bytes.withCap(16)
@@ -715,73 +710,44 @@ pub {
         }
         if !bodyOk {
             stream.close()
-            return failResult(22, bodyErr)
+            return error(22, bodyErr)
         }
 
         stream.close()
         finalReason := if bytes.strLen(reason) > 0 : reason.copy() ? reasonPhrase(i32(statusCode64))
-        HttpResult{
-            ok: true,
-            errMsg: "",
-            errCode: 0,
-            value: Response{
-                status: i32(statusCode64),
-                reason: finalReason,
-                headers: respHeaders,
-                body: respBody
-            }
+        Response{
+            status: i32(statusCode64),
+            reason: finalReason,
+            headers: respHeaders,
+            body: respBody
         }
     }
 
-    func request(method: string, url: string, body: string = "", contentType: string = "", headers: ?*map.StrMap = null, timeoutMs: i64 = 5000) HttpResult {
+    func request(method: string, url: string, body: string = "", contentType: string = "", headers: ?*map.StrMap = null, timeoutMs: i64 = 5000) !Response {
         let rawBody: bytes.Bytes = bytes.fromString(body)
         requestBytes(method, url, &rawBody, contentType, headers, timeoutMs)
     }
 
-    func get(url: string, timeoutMs: i64 = 5000) HttpResult {
+    func get(url: string, timeoutMs: i64 = 5000) !Response {
         request("GET", url, "", "", null, timeoutMs)
     }
 
-    func postBytes(url: string, body: *bytes.Bytes, contentType: string = "application/octet-stream", timeoutMs: i64 = 5000) HttpResult {
+    func postBytes(url: string, body: *bytes.Bytes, contentType: string = "application/octet-stream", timeoutMs: i64 = 5000) !Response {
         requestBytes("POST", url, body, contentType, null, timeoutMs)
     }
 
-    func post(url: string, body: string, contentType: string = "application/json", timeoutMs: i64 = 5000) HttpResult {
+    func post(url: string, body: string, contentType: string = "application/json", timeoutMs: i64 = 5000) !Response {
         request("POST", url, body, contentType, null, timeoutMs)
     }
 
-    func listen(addr:: string, backlog: i32 = 64) Server {
+    func listen(addr:: string, backlog: i32 = 64) !Server {
         pa := parseBindAddr(addr)
         if !pa.ok {
-            unsafe innerP := box(ServerInner{
-                ok: false,
-                errMsg: pa.errMsg.copy(),
-                addr: addr,
-                boundPort: 0,
-                listener: null,
-                routes: list.newPtrList(),
-                readTimeoutMs: DEFAULT_HTTP_TIMEOUT_MS
-            })
-            return Server{ inner: innerP }
+            return error(22, pa.errMsg.copy())
         }
-        lOpt := net.listen(pa.host, pa.port, backlog)
-        if lOpt == null {
-            unsafe innerP := box(ServerInner{
-                ok: false,
-                errMsg: bytes.strConcat("failed to listen on ", addr),
-                addr: addr,
-                boundPort: 0,
-                listener: null,
-                routes: list.newPtrList(),
-                readTimeoutMs: DEFAULT_HTTP_TIMEOUT_MS
-            })
-            return Server{ inner: innerP }
-        }
-        let l: net.TcpListener = lOpt
+        l := net.listen(pa.host, pa.port, backlog)
         bp := l.localPort()
         unsafe innerP := box(ServerInner{
-            ok: true,
-            errMsg: "",
             addr: addr,
             boundPort: bp,
             listener: l,
@@ -820,32 +786,6 @@ pub impl Response {
     // (avoiding silent NUL-termination truncation).
     func bodyText(self: *Response) ?string {
         bytesToTextChecked(&self.body)
-    }
-}
-
-pub impl HttpResult {
-    func isOk(self: *HttpResult) bool {
-        self.ok
-    }
-
-    func isErr(self: *HttpResult) bool {
-        !self.ok
-    }
-
-    func unwrap(self: *HttpResult) Response {
-        if !self.ok {
-            panic("http: called unwrap() on error: {}", self.errMsg)
-        }
-        Response {
-            status: self.value.status,
-            reason: self.value.reason.copy(),
-            headers: self.value.headers.clone(),
-            body: sliceBytes(&self.value.body, 0, self.value.body.len())
-        }
-    }
-
-    func error(self: *HttpResult) string {
-        self.errMsg
     }
 }
 
@@ -965,14 +905,6 @@ func readServerRequest(stream: *net.TcpStream) ?Request {
 }
 
 pub impl Server {
-    func isOk(self: *Server) bool {
-        self.inner.ok && self.inner.listener != null
-    }
-
-    func error(self: *Server) string {
-        self.inner.errMsg
-    }
-
     func port(self: *Server) u16 {
         self.inner.boundPort
     }
@@ -1016,12 +948,14 @@ pub impl Server {
         if inn.listener == null {
             return false
         }
-        cOpt := inn.listener.accept()
-        if cOpt == null {
+        cRes := inn.listener.accept()
+        if cRes == error {
             return false
         }
-        let client: net.TcpStream = cOpt
-        _ :== client.setTimeout(inn.readTimeoutMs)
+        let client: net.TcpStream = cRes
+        if true {
+            trySetStreamTimeout(&client, inn.readTimeoutMs)
+        }
         let reqOpt: ?Request = null
         {
             reqOpt = readServerRequest(&client)
@@ -1029,14 +963,14 @@ pub impl Server {
         let resp: Response = if reqOpt != null : self.dispatch(reqOpt) ? text(400, "Bad Request")
         wire := formatHttpResponse(&resp)
         {
-            _ :== client.writeBytes(&wire)
+            tryWriteStreamBytes(&client, &wire)
         }
         client.close()
         true
     }
 
     func serve(self: *Server) {
-        while self.isOk() {
+        while self.inner.listener != null {
             if !self.acceptOnce() {
                 break
             }
@@ -1049,7 +983,6 @@ pub impl Server {
             inn.listener.close()
             inn.listener = null
         }
-        inn.ok = false
     }
 
     func drop(self: *Server) {

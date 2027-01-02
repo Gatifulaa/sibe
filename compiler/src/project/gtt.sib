@@ -471,10 +471,10 @@ pub {
 
     func loadManifest(a: *mem.Arena, path: string) *Manifest {
         res := io.readFile(path)
-        if !res.ok {
+        if res == error {
             return makeErrManifest(a, path, 0, "failed to read manifest file")
         }
-        parseGtt(a, res.text, path)
+        parseGtt(a, res, path)
     }
 
     func setDependency(a: *mem.Arena, m: *Manifest, name: string, spec: string) string {

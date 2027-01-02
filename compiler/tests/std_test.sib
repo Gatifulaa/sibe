@@ -182,24 +182,58 @@ func test_std_os_paths_files_and_walkdir() {
     assert(os.isDir(d1) && os.isDir(d2), "temp dirs created")
 
     sub := os.joinPath(d1, "sub")
-    assert(os.makeDirAll(sub), "makeDirAll ok")
+    mk := os.makeDirAll(sub)
+    if mk == error { panic("makeDirAll ok: {}", mk.msg) }
     srcFile := os.joinPath(d1, "a.txt")
     copyDst := os.joinPath(sub, "b.txt")
     movedDst := os.joinPath(sub, "c.txt")
-    assert(io.writeFile(srcFile, "line1\r\nline2\n"), "writeFile ok")
-    assert(io.copyFile(srcFile, copyDst), "copyFile ok")
-    let lines: list.StrList = io.readLines(copyDst)
+    wf := io.writeFile(srcFile, "line1\r\nline2\n")
+    if wf == error { panic("writeFile ok: {}", wf.msg) }
+    cf := io.copyFile(srcFile, copyDst)
+    if cf == error { panic("copyFile ok: {}", cf.msg) }
+    linesRes := io.readLines(copyDst)
+    if linesRes == error { panic("readLines ok: {}", linesRes.msg) }
+    let lines: list.StrList = linesRes
     assertEq(lines.len(), usize(2))
     assertEq(lines.get(0), "line1")
     assertEq(lines.get(1), "line2")
 
-    assert(os.moveFile(copyDst, movedDst), "moveFile ok")
+    // Verify io.readLine returns line1, line2, then null at EOF (never "" or error),
+    // and returns error on an invalid fd.
+    unsafe rfd := __sys_open(copyDst, 0, 0)
+    assert(rfd >= 0, "open copyDst for readLine EOF test")
+    if rfd >= 0 {
+        rl1 := io.readLine(rfd)
+        if rl1 == error { panic("readLine 1 unexpected error: {}", rl1.msg) }
+        assert(rl1 != null && rl1 == "line1", "readLine 1 mismatch")
+        rl2 := io.readLine(rfd)
+        if rl2 == error { panic("readLine 2 unexpected error: {}", rl2.msg) }
+        assert(rl2 != null && rl2 == "line2", "readLine 2 mismatch")
+        rlEof := io.readLine(rfd)
+        if rlEof == error { panic("readLine EOF must return null, not error: {}", rlEof.msg) }
+        assert(rlEof == null, "readLine EOF must return null")
+        unsafe _ :== __sys_close(rfd)
+    }
+    let rlBadErr: bool = false
+    rlBad := io.readLine(-1)
+    if rlBad == error {
+        rlBadErr = true
+        rlBad = null
+    }
+    assert(rlBadErr, "readLine(-1) must return error")
+
+    mv := os.moveFile(copyDst, movedDst)
+    if mv == error { panic("moveFile ok: {}", mv.msg) }
     assert(!io.fileExists(copyDst) && io.fileExists(movedDst), "moved destination exists")
-    let walked: list.StrList = os.walkDir(d1)
+    walkedRes := os.walkDir(d1)
+    if walkedRes == error { panic("walkDir ok: {}", walkedRes.msg) }
+    let walked: list.StrList = walkedRes
     assert(walked.contains(movedDst), "walkDir discovers nested files")
 
-    assert(os.removeDirAll(d1), "cleanup d1")
-    assert(os.removeDirAll(d2), "cleanup d2")
+    rm1 := os.removeDirAll(d1)
+    if rm1 == error { panic("cleanup d1: {}", rm1.msg) }
+    rm2 := os.removeDirAll(d2)
+    if rm2 == error { panic("cleanup d2: {}", rm2.msg) }
 }
 
 @test
@@ -220,20 +254,50 @@ func test_std_nonexistent_file_and_dir_handles() {
     assert(!os.isDir(missingFile), "non-existent file must report isDir == false")
     assert(!os.isDir(missingDir), "non-existent directory must report isDir == false")
 
+    let rfErr: bool = false
     rf := io.readFile(missingFile)
-    assert(!rf.ok, "readFile on non-existent file must fail")
-    assertEq(io.readLines(missingFile).len(), usize(0))
+    if rf == error {
+        rfErr = true
+        rf = ""
+    }
+    assert(rfErr, "readFile on non-existent file must fail")
+
+    let rlErr: bool = false
+    rl := io.readLines(missingFile)
+    if rl == error {
+        rlErr = true
+        rl = list.newStrList()
+    }
+    assert(rlErr, "readLines on non-existent file must fail")
     assert(os.modTime(missingFile) == null, "modTime on non-existent file must be null")
 
+    let dirErr: bool = false
     dirEntries := os.readDir(missingDir)
-    assertEq(dirEntries.len(), usize(0))
-    walkEntries := os.walkDir(missingDir)
-    assertEq(walkEntries.len(), usize(0))
+    if dirEntries == error {
+        dirErr = true
+        dirEntries = list.newStrList()
+    }
+    assert(dirErr, "readDir on non-existent dir must fail")
 
-    assert(os.removeDirAll(tmp), "cleanup temp dir")
+    let walkErr: bool = false
+    walkEntries := os.walkDir(missingDir)
+    if walkEntries == error {
+        walkErr = true
+        walkEntries = list.newStrList()
+    }
+    assert(walkErr, "walkDir on non-existent dir must fail")
+
+    rmTmp := os.removeDirAll(tmp)
+    if rmTmp == error { panic("cleanup temp dir: {}", rmTmp.msg) }
     assert(!os.isDir(tmp), "removed temp dir must report isDir == false")
     assert(!io.fileExists(tmp), "removed temp dir must report fileExists == false")
-    assertEq(os.readDir(tmp).len(), usize(0))
+    let rdGoneErr: bool = false
+    rdGone := os.readDir(tmp)
+    if rdGone == error {
+        rdGoneErr = true
+        rdGone = list.newStrList()
+    }
+    assert(rdGoneErr, "readDir on removed temp dir must fail")
 }
 
 @test
@@ -250,77 +314,107 @@ func test_std_io_nul_bytes_and_read_bytes() {
     raw.push('D')
     raw.push('\n')
     assertEq(raw.len(), usize(7))
-    assert(io.writeBytes(binPath, &raw), "writeBytes with NULs ok")
+    wb := io.writeBytes(binPath, &raw)
+    if wb == error { panic("writeBytes with NULs ok: {}", wb.msg) }
 
     // Binary read preserves full payload and exact length
     rb := io.readBytes(binPath)
-    assert(rb.ok && rb.errCode == io.ERR_NONE, "io.readBytes must succeed")
-    assertEq(rb.data.len(), usize(7))
-    assertEq(rb.data.at(0), u8(0))
-    assertEq(rb.data.at(1), u8('A'))
-    assertEq(rb.data.at(2), u8('B'))
-    assertEq(rb.data.at(3), u8(0))
-    assertEq(rb.data.at(4), u8('C'))
-    assertEq(rb.data.at(5), u8('D'))
-    assertEq(rb.data.at(6), u8('\n'))
+    if rb == error { panic("io.readBytes must succeed: {}", rb.msg) }
+    assertEq(rb.len(), usize(7))
+    assertEq(rb.at(0), u8(0))
+    assertEq(rb.at(1), u8('A'))
+    assertEq(rb.at(2), u8('B'))
+    assertEq(rb.at(3), u8(0))
+    assertEq(rb.at(4), u8('C'))
+    assertEq(rb.at(5), u8('D'))
+    assertEq(rb.at(6), u8('\n'))
 
     // Text readFile must fail with ERR_INVALID instead of silently truncating
+    let rfCode: i32 = 0
+    let rfErr: bool = false
     rf := io.readFile(binPath)
-    assert(!rf.ok && rf.errCode == io.ERR_INVALID, "io.readFile must reject interior NUL bytes")
-    assertEq(bytes.strLen(rf.text), usize(0))
+    if rf == error {
+        rfErr = true
+        rfCode = rf.code
+        rf = ""
+    }
+    assert(rfErr && rfCode == io.ERR_INVALID, "io.readFile must reject interior NUL bytes")
 
     // appendBytes preserves interior NUL bytes
     let extra: bytes.Bytes = bytes.newBytes()
     extra.push(0)
     extra.push('Z')
-    assert(io.appendBytes(binPath, &extra), "appendBytes with NUL ok")
+    ab := io.appendBytes(binPath, &extra)
+    if ab == error { panic("appendBytes with NUL ok: {}", ab.msg) }
     rb2 := io.readBytes(binPath)
-    assert(rb2.ok, "readBytes after appendBytes ok")
-    assertEq(rb2.data.len(), usize(9))
-    assertEq(rb2.data.at(7), u8(0))
-    assertEq(rb2.data.at(8), u8('Z'))
+    if rb2 == error { panic("readBytes after appendBytes ok: {}", rb2.msg) }
+    assertEq(rb2.len(), usize(9))
+    assertEq(rb2.at(7), u8(0))
+    assertEq(rb2.at(8), u8('Z'))
 
     // readExactBytes succeeds while readExact and readLine reject NUL bytes
     unsafe fd1 := __sys_open(binPath, 0, 0)
     assert(fd1 >= 0, "open binPath for readExactBytes")
     if fd1 >= 0 {
         reb := io.readExactBytes(fd1, 6)
+        if reb == error {
+            unsafe _ :== __sys_close(fd1)
+            panic("readExactBytes preserves NULs: {}", reb.msg)
+        }
         unsafe _ :== __sys_close(fd1)
-        assert(reb.ok && reb.data.len() == usize(6), "readExactBytes preserves NULs")
-        assertEq(reb.data.at(0), u8(0))
-        assertEq(reb.data.at(5), u8('D'))
+        assertEq(reb.len(), usize(6))
+        assertEq(reb.at(0), u8(0))
+        assertEq(reb.at(5), u8('D'))
     }
 
     unsafe fd2 := __sys_open(binPath, 0, 0)
     assert(fd2 >= 0, "open binPath for readExact")
     if fd2 >= 0 {
+        let reErr: bool = false
+        let reCode: i32 = 0
         re := io.readExact(fd2, 6)
+        if re == error {
+            reErr = true
+            reCode = re.code
+            re = ""
+        }
         unsafe _ :== __sys_close(fd2)
-        assert(!re.ok && re.errCode == io.ERR_INVALID, "readExact must reject NUL bytes")
+        assert(reErr && reCode == io.ERR_INVALID, "readExact must reject NUL bytes")
     }
 
     unsafe fd3 := __sys_open(binPath, 0, 0)
     assert(fd3 >= 0, "open binPath for readLine")
     if fd3 >= 0 {
+        let rlErr: bool = false
+        let rlCode: i32 = 0
         rl := io.readLine(fd3)
+        if rl == error {
+            rlErr = true
+            rlCode = rl.code
+            rl = null
+        }
         unsafe _ :== __sys_close(fd3)
-        assert(!rl.ok && rl.errCode == io.ERR_INVALID, "readLine must reject NUL bytes")
+        assert(rlErr && rlCode == io.ERR_INVALID, "readLine must reject NUL bytes")
     }
 
     // Valid UTF-8/ASCII text file still works through readFile
     txtPath := os.joinPath(dir, "plain.txt")
-    assert(io.writeFile(txtPath, "hello sibe"), "writeFile plain text")
+    wt := io.writeFile(txtPath, "hello sibe")
+    if wt == error { panic("writeFile plain text: {}", wt.msg) }
     tf := io.readFile(txtPath)
-    assert(tf.ok && tf.text == "hello sibe", "readFile plain text ok")
+    if tf == error { panic("readFile plain text ok: {}", tf.msg) }
+    assertEq(tf, "hello sibe")
 
-    assert(os.removeDirAll(dir), "cleanup io nul test dir")
+    rmDir := os.removeDirAll(dir)
+    if rmDir == error { panic("cleanup io nul test dir: {}", rmDir.msg) }
 }
 
 @test
 func test_std_json_float_and_clone() {
     pr := json.parse("{\"ok\":true,\"n\":7,\"pi\":3.5}")
-    assert(pr.ok && pr.value.kind == json.JSON_OBJECT, "json parse object")
-    let obj: *json.JsonValue = &pr.value
+    if pr == error { panic("json parse object: {}", pr.msg) }
+    assertEq(pr.kind, json.JSON_OBJECT)
+    let obj: *json.JsonValue = &pr
     piNode := obj.get("pi")
     assert(piNode != null, "pi present")
     if piNode != null {
@@ -351,25 +445,54 @@ func test_std_json_float_and_clone() {
 
 @test
 func test_std_json_rejects_u0000_in_values_and_keys() {
+    let rStrErr: bool = false
+    let rStrMsg: string = ""
     rStr := json.parse("\"AB\\u0000CD\"")
-    assert(!rStr.ok && bytes.strLen(rStr.error) > 0, "top-level string with \\u0000 must fail")
+    if rStr == error {
+        rStrErr = true
+        rStrMsg = rStr.msg.copy()
+        rStr = json.nullVal()
+    }
+    assert(rStrErr && bytes.strLen(rStrMsg) > 0, "top-level string with \\u0000 must fail")
 
+    let rOnlyErr: bool = false
     rOnly := json.parse("\"\\u0000\"")
-    assert(!rOnly.ok, "string with sole \\u0000 must fail")
+    if rOnly == error {
+        rOnlyErr = true
+        rOnly = json.nullVal()
+    }
+    assert(rOnlyErr, "string with sole \\u0000 must fail")
 
+    let rFieldErr: bool = false
     rField := json.parse("{\"msg\":\"hi\\u0000there\"}")
-    assert(!rField.ok, "object field value with \\u0000 must fail")
+    if rField == error {
+        rFieldErr = true
+        rField = json.nullVal()
+    }
+    assert(rFieldErr, "object field value with \\u0000 must fail")
 
+    let rArrErr: bool = false
     rArr := json.parse("[\"ok\",\"bad\\u0000item\"]")
-    assert(!rArr.ok, "array string item with \\u0000 must fail")
+    if rArr == error {
+        rArrErr = true
+        rArr = json.nullVal()
+    }
+    assert(rArrErr, "array string item with \\u0000 must fail")
 
+    let rKeyErr: bool = false
+    let rKeyMsg: string = ""
     rKey := json.parse("{\"k\\u00001\":10,\"k\\u00002\":20}")
-    assert(!rKey.ok && bytes.strLen(rKey.error) > 0, "object key with \\u0000 must fail instead of colliding")
+    if rKey == error {
+        rKeyErr = true
+        rKeyMsg = rKey.msg.copy()
+        rKey = json.nullVal()
+    }
+    assert(rKeyErr && bytes.strLen(rKeyMsg) > 0, "object key with \\u0000 must fail instead of colliding")
 
     // Non-NUL unicode escapes continue to parse cleanly
     rValid := json.parse("{\"ctrl\":\"a\\u0001b\\u0041c\"}")
-    assert(rValid.ok, "non-NUL \\uXXXX escapes must succeed")
-    ctrlOpt := rValid.value.getStr("ctrl")
+    if rValid == error { panic("non-NUL \\uXXXX escapes must succeed: {}", rValid.msg) }
+    ctrlOpt := rValid.getStr("ctrl")
     assert(ctrlOpt != null, "ctrl field present")
     if ctrlOpt != null {
         let cs: string = ctrlOpt
@@ -396,47 +519,76 @@ func test_std_time_and_hash() {
 
 @test
 func test_std_net_tcp_loopback() {
-    lnOpt := net.listen("127.0.0.1", 0, 8)
-    if lnOpt == null {
-        assert(false, "tcp listen on ephemeral port")
-        return
+    lnRes := net.listen("127.0.0.1", 0, 8)
+    if lnRes == error {
+        panic("tcp listen on ephemeral port: {}", lnRes.msg)
     }
-    let ln: net.TcpListener = lnOpt
+    let ln: net.TcpListener = lnRes
     port := ln.localPort()
     assert(port > 0, "ephemeral port assigned")
 
-    cliOpt := net.connect("127.0.0.1", port)
-    if cliOpt == null {
-        assert(false, "tcp connect to listener")
+    cliRes := net.connect("127.0.0.1", port)
+    if cliRes == error {
         ln.close()
-        return
+        panic("tcp connect to listener: {}", cliRes.msg)
     }
-    let cli: net.TcpStream = cliOpt
-    srvOpt := ln.accept()
-    if srvOpt == null {
-        assert(false, "tcp accept client")
+    let cli: net.TcpStream = cliRes
+    srvRes := ln.accept()
+    if srvRes == error {
         cli.close()
         ln.close()
-        return
+        panic("tcp accept client: {}", srvRes.msg)
     }
-    let srv: net.TcpStream = srvOpt
-    assert(srv.setTimeout(50), "setTimeout ok")
+    let srv: net.TcpStream = srvRes
+    st := srv.setTimeout(50)
+    if st == error { panic("setTimeout ok: {}", st.msg) }
     wn := cli.write("ping")
-    assertEq(wn, isize(4))
+    if wn == error { panic("cli.write ping: {}", wn.msg) }
+    assertEq(wn, usize(4))
     r1 := srv.read(64)
-    assert(r1.ok && !r1.eof, "server read ok")
-    assertEq(r1.data, "ping")
+    if r1 == error { panic("server read ok: {}", r1.msg) }
+    assert(r1 != null && r1 == "ping", "server read ping")
     ws := srv.write("pong")
-    assertEq(ws, isize(4))
+    if ws == error { panic("srv.write pong: {}", ws.msg) }
+    assertEq(ws, usize(4))
     r2 := cli.read(64)
-    assert(r2.ok, "client read ok")
-    assertEq(r2.data, "pong")
+    if r2 == error { panic("client read ok: {}", r2.msg) }
+    assert(r2 != null && r2 == "pong", "client read pong")
     // Verify read timeout triggers cleanly when peer stays silent.
-    assert(cli.setReadTimeout(15), "setReadTimeout ok")
+    rtSet := cli.setReadTimeout(15)
+    if rtSet == error { panic("setReadTimeout ok: {}", rtSet.msg) }
+    let rTimeoutErr: bool = false
+    let rTimeoutCode: i32 = 0
     rTimeout := cli.read(64)
-    assert(!rTimeout.ok && rTimeout.errCode > 0, "read timeout surfaces error")
-    srv.close()
+    if rTimeout == error {
+        rTimeoutErr = true
+        rTimeoutCode = rTimeout.code
+        rTimeout = null
+    }
+    assert(rTimeoutErr && rTimeoutCode > 0, "read timeout surfaces error")
+
+    // Verify EOF returns null (never "" or error) when peer closes cleanly.
     cli.close()
+    rEofStr := srv.read(64)
+    if rEofStr == error { panic("srv.read EOF must return null, not error: {}", rEofStr.msg) }
+    assert(rEofStr == null, "srv.read EOF must return null")
+    rEofBytes := srv.readBytes(64)
+    if rEofBytes == error { panic("srv.readBytes EOF must return null, not error: {}", rEofBytes.msg) }
+    assert(rEofBytes == null, "srv.readBytes EOF must return null")
+    let eofDst: bytes.Bytes = bytes.newBytes()
+    rEofInto := srv.readInto(&eofDst, 64)
+    if rEofInto == error { panic("srv.readInto EOF must return null, not error: {}", rEofInto.msg) }
+    assert(rEofInto == null, "srv.readInto EOF must return null")
+
+    // Reading from a closed stream must return error (not null).
+    srv.close()
+    let rClosedErr: bool = false
+    rClosed := srv.read(64)
+    if rClosed == error {
+        rClosedErr = true
+        rClosed = null
+    }
+    assert(rClosedErr, "read on closed stream must return error")
     ln.close()
 }
 
@@ -444,14 +596,18 @@ func test_std_net_tcp_loopback() {
 func test_std_os_modtime_files_and_exec() {
     td := os.tempDir()
     tmpDir := os.joinPath(td, "sibe-darwin-syscalls-test")
-    _ := os.removeDirAll(tmpDir)
-    assert(os.makeDirAll(tmpDir), "makeDirAll temp dir")
+    rmOld := os.removeDirAll(tmpDir)
+    if rmOld == error { }
+    mk := os.makeDirAll(tmpDir)
+    if mk == error { panic("makeDirAll temp dir: {}", mk.msg) }
     f1 := os.joinPath(tmpDir, "a.txt")
     f2 := os.joinPath(tmpDir, "b.txt")
-    assert(io.writeFile(f1, "sibe-ok"), "writeFile f1")
+    wf := io.writeFile(f1, "sibe-ok")
+    if wf == error { panic("writeFile f1: {}", wf.msg) }
     assert(io.fileExists(f1), "f1 exists")
     rr := io.readFile(f1)
-    assert(rr.ok && rr.text == "sibe-ok", "readFile roundtrip")
+    if rr == error { panic("readFile roundtrip: {}", rr.msg) }
+    assertEq(rr, "sibe-ok")
     mt := os.modTime(f1)
     assert(mt != null, "modTime non-null on existing file")
     if mt != null {
@@ -460,10 +616,13 @@ func test_std_os_modtime_files_and_exec() {
     }
     mtMissing := os.modTime(os.joinPath(tmpDir, "nope.txt"))
     assert(mtMissing == null, "modTime null on missing file")
-    assert(os.moveFile(f1, f2), "moveFile f1 -> f2")
+    mv := os.moveFile(f1, f2)
+    if mv == error { panic("moveFile f1 -> f2: {}", mv.msg) }
     assert(!io.fileExists(f1) && io.fileExists(f2), "moveFile moved file")
-    assert(os.removeFile(f2), "removeFile f2")
-    assert(os.removeDirAll(tmpDir), "removeDirAll temp dir")
+    rmf := os.removeFile(f2)
+    if rmf == error { panic("removeFile f2: {}", rmf.msg) }
+    rmd := os.removeDirAll(tmpDir)
+    if rmd == error { panic("removeDirAll temp dir: {}", rmd.msg) }
 
     let eargs: list.StrList = list.newStrList()
     let ecmd: string = "echo"
@@ -476,8 +635,36 @@ func test_std_os_modtime_files_and_exec() {
         eargs.push("sibe-exec-ok")
     }
     eres := os.exec(ecmd, eargs)
+    if eres == error { panic("os.exec echo failed: {}", eres.msg) }
     assertEq(eres.exitCode, 0)
     assert(bytes.strContains(eres.stdout, "sibe-exec-ok"), "os.exec stdout matches")
+
+    // Non-zero exit code MUST return ExecResult normally (NOT error).
+    let zargs: list.StrList = list.newStrList()
+    let zcmd: string = "sh"
+    if os.isWindows() {
+        zcmd = "powershell.exe"
+        zargs.push("-NoProfile")
+        zargs.push("-Command")
+        zargs.push("exit 7")
+    } else {
+        zargs.push("-c")
+        zargs.push("exit 7")
+    }
+    zres := os.exec(zcmd, zargs)
+    if zres == error { panic("non-zero exit code must not be an error: {}", zres.msg) }
+    assertEq(zres.exitCode, 7)
+
+    // Non-existent executable MUST return error.
+    let noArgs: list.StrList = list.newStrList()
+    let nresErr: bool = false
+    nres := os.exec("sibe_definitely_nonexistent_cmd_5d", noArgs)
+    if nres == error {
+        nresErr = true
+        assert(nresErr, "nonexistent command must return error")
+        return
+    }
+    assert(false, "nonexistent command must return error")
 }
 
 @test
@@ -496,6 +683,7 @@ func test_std_os_exec_large_stderr_and_stdin() {
         args1.push("head -c 1048576 /dev/zero | tr '\\0' 'E' >&2; printf 'OK-OUT'")
     }
     r1 := os.exec(cmd1, args1)
+    if r1 == error { panic("os.exec large stderr failed: {}", r1.msg) }
     assertEq(r1.exitCode, 0)
     assertEq(bytes.strLen(r1.stderr), usize(1048576))
     assert(bytes.strContains(r1.stdout, "OK-OUT"), "stdout intact after 1 MiB stderr")
@@ -518,38 +706,36 @@ func test_std_os_exec_large_stderr_and_stdin() {
         args2.push("$s=[Console]::In.ReadToEnd(); [Console]::Out.Write($s)")
     }
     r2 := os.execInput(cmd2, args2, bigIn)
+    if r2 == error { panic("os.execInput large stdin failed: {}", r2.msg) }
     assertEq(r2.exitCode, 0)
     assert(bytes.strLen(r2.stdout) >= usize(262144), "large stdin echoed completely")
 }
 
 @test
 func test_std_net_nul_bytes_and_read_bytes() {
-    lnOpt := net.listen("127.0.0.1", 0, 8)
-    assert(lnOpt != null, "tcp listen for nul test")
-    if lnOpt == null {
-        return
-    }
-    let ln: net.TcpListener = lnOpt
+    lnRes := net.listen("127.0.0.1", 0, 8)
+    if lnRes == error { panic("tcp listen for nul test: {}", lnRes.msg) }
+    let ln: net.TcpListener = lnRes
     port := ln.localPort()
 
-    cliOpt := net.connect("127.0.0.1", port)
-    assert(cliOpt != null, "tcp connect for nul test")
-    if cliOpt == null {
+    cliRes := net.connect("127.0.0.1", port)
+    if cliRes == error {
         ln.close()
-        return
+        panic("tcp connect for nul test: {}", cliRes.msg)
     }
-    let cli: net.TcpStream = cliOpt
+    let cli: net.TcpStream = cliRes
 
-    srvOpt := ln.accept()
-    assert(srvOpt != null, "tcp accept for nul test")
-    if srvOpt == null {
+    srvRes := ln.accept()
+    if srvRes == error {
         cli.close()
         ln.close()
-        return
+        panic("tcp accept for nul test: {}", srvRes.msg)
     }
-    let srv: net.TcpStream = srvOpt
-    _ :== srv.setTimeout(1000)
-    _ :== cli.setTimeout(1000)
+    let srv: net.TcpStream = srvRes
+    st1 := srv.setTimeout(1000)
+    if st1 == error { panic("srv.setTimeout: {}", st1.msg) }
+    st2 := cli.setTimeout(1000)
+    if st2 == error { panic("cli.setTimeout: {}", st2.msg) }
 
     let wire: bytes.Bytes = bytes.newBytes()
     let wirePtr: *bytes.Bytes = &wire
@@ -559,24 +745,33 @@ func test_std_net_nul_bytes_and_read_bytes() {
     wirePtr.push(0)
     wirePtr.push('Z')
     wirePtr.push(0)
-    assertEq(cli.writeBytes(wirePtr), isize(6))
+    w1 := cli.writeBytes(wirePtr)
+    if w1 == error { panic("cli.writeBytes: {}", w1.msg) }
+    assertEq(w1, usize(6))
 
     // Binary readBytes preserves exact byte count and all NUL bytes
-    rb := srv.readBytes(64)
-    assert(rb.ok && !rb.eof, "srv.readBytes ok")
-    assertEq(rb.data.len(), usize(6))
-    assertEq(rb.data.at(0), u8('X'))
-    assertEq(rb.data.at(1), u8(0))
-    assertEq(rb.data.at(2), u8('Y'))
-    assertEq(rb.data.at(3), u8(0))
-    assertEq(rb.data.at(4), u8('Z'))
-    assertEq(rb.data.at(5), u8(0))
+    rbRes := srv.readBytes(64)
+    if rbRes == error { panic("srv.readBytes ok: {}", rbRes.msg) }
+    assert(rbRes != null, "srv.readBytes eof")
+    if rbRes != null {
+        let rb: bytes.Bytes = rbRes
+        assertEq(rb.len(), usize(6))
+        assertEq(rb.at(0), u8('X'))
+        assertEq(rb.at(1), u8(0))
+        assertEq(rb.at(2), u8('Y'))
+        assertEq(rb.at(3), u8(0))
+        assertEq(rb.at(4), u8('Z'))
+        assertEq(rb.at(5), u8(0))
+    }
 
     // Binary readInto appends exact bytes into destination buffer without truncation
-    assertEq(srv.writeBytes(wirePtr), isize(6))
+    w2 := srv.writeBytes(wirePtr)
+    if w2 == error { panic("srv.writeBytes: {}", w2.msg) }
+    assertEq(w2, usize(6))
     let dst: bytes.Bytes = bytes.fromString("P:")
     ri := cli.readInto(&dst, 64)
-    assert(ri.ok && !ri.eof && ri.count == usize(6), "cli.readInto ok")
+    if ri == error { panic("cli.readInto ok: {}", ri.msg) }
+    assert(ri != null && ri == usize(6), "cli.readInto count")
     assertEq(dst.len(), usize(8))
     assertEq(dst.at(0), u8('P'))
     assertEq(dst.at(1), u8(':'))
@@ -585,21 +780,38 @@ func test_std_net_nul_bytes_and_read_bytes() {
     assertEq(dst.at(7), u8(0))
 
     // Text convenience read() must reject NUL bytes instead of truncating
-    assertEq(srv.writeBytes(wirePtr), isize(6))
+    w3 := srv.writeBytes(wirePtr)
+    if w3 == error { panic("srv.writeBytes nul text: {}", w3.msg) }
+    assertEq(w3, usize(6))
+    let rtErr: bool = false
+    let rtCode: i32 = 0
     rt := cli.read(64)
-    assert(!rt.ok && rt.errCode == 22, "cli.read must fail on interior NUL byte")
-    assertEq(bytes.strLen(rt.data), usize(0))
+    if rt == error {
+        rtErr = true
+        rtCode = rt.code
+        rt = null
+    }
+    assert(rtErr && rtCode == 22, "cli.read must fail on interior NUL byte")
 
     srv.close()
     cli.close()
     ln.close()
 }
 
+func isNetConnectErr(host: string, port: u16) bool {
+    nc := net.connect(host, port)
+    if nc == error {
+        return true
+    }
+    nc.close()
+    false
+}
+
 @test
 func test_std_net_dns_resolve() {
-    // Non-existent / empty domain must return null without panicking.
-    assert(net.connect("nonexistent.invalid", 80) == null, "nonexistent.invalid must return null")
-    assert(net.connect("", 80) == null, "empty host must return null")
+    // Non-existent / empty domain must return error without panicking.
+    assert(isNetConnectErr("nonexistent.invalid", 80), "nonexistent.invalid must return error")
+    assert(isNetConnectErr("", 80), "empty host must return error")
 
     // Exercise the actual getaddrinfo/freeaddrinfo path directly (no external internet required).
     unsafe buf := __alloc(64)
@@ -616,18 +828,16 @@ func test_std_net_dns_resolve() {
     }
 
     // Connect via hostname to local loopback listener.
-    lnOpt := net.listen("127.0.0.1", 0, 8)
-    assert(lnOpt != null, "dns loopback listen failed")
-    if lnOpt == null {
-        return
-    }
-    let ln: net.TcpListener = lnOpt
+    lnRes := net.listen("127.0.0.1", 0, 8)
+    if lnRes == error { panic("dns loopback listen failed: {}", lnRes.msg) }
+    let ln: net.TcpListener = lnRes
     port := ln.localPort()
-    cOpt := net.connect("localhost", port)
-    assert(cOpt != null, "net.connect(localhost, port) failed")
-    if cOpt != null {
-        let c: net.TcpStream = cOpt
-        c.close()
+    cRes := net.connect("localhost", port)
+    if cRes == error {
+        ln.close()
+        panic("net.connect(localhost, port) failed: {}", cRes.msg)
     }
+    let c: net.TcpStream = cRes
+    c.close()
     ln.close()
 }

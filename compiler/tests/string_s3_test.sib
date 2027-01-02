@@ -95,22 +95,29 @@ func test_string_s3_layout_nul_niche_and_std() {
     // std/io round-trip
     let tmpDir: string = os.tempDir()
     let tmpFile: string = os.joinPath(tmpDir, "sibe_s3_io_test.txt")
-    assert(io.writeFile(tmpFile, "s3-io-ok"), "io.writeFile failed")
-    let rd: io.IoResult = io.readFile(tmpFile)
-    assert(rd.ok && rd.text == "s3-io-ok", "io.readFile content mismatch")
+    wr := io.writeFile(tmpFile, "s3-io-ok")
+    if wr == error { panic("io.writeFile failed: {}", wr.msg) }
+    rd := io.readFile(tmpFile)
+    if rd == error { panic("io.readFile failed: {}", rd.msg) }
+    assert(rd == "s3-io-ok", "io.readFile content mismatch")
 
     // std/json parse
-    let jp: json.JsonParseResult = json.parse("{\"ok\":true,\"name\":\"sibe\"}")
-    assert(jp.ok, "json.parse failed")
-    let nmOpt: ?*json.JsonValue = jp.value.get("name")
+    jp := json.parse("{\"ok\":true,\"name\":\"sibe\"}")
+    if jp == error { panic("json.parse failed: {}", jp.msg) }
+    let nmOpt: ?*json.JsonValue = jp.get("name")
     assert(nmOpt != null, "json.get name missing")
     if nmOpt != null {
         assert(nmOpt.asStr() == "sibe", "json string mismatch")
     }
 
     // std/http invalid URL error path (offline-safe)
-    let hr: http.HttpResult = http.get("ftp://invalid.local/test", 500)
-    assert(!hr.ok, "expected http.get to reject non-http scheme")
+    let hrFailed: bool = false
+    hr := http.get("ftp://invalid.local/test", 500)
+    if hr == error {
+        hrFailed = true
+        hr = http.response(0, "")
+    }
+    assert(hrFailed, "expected http.get to reject non-http scheme")
 
     // std/os exec
     let args: list.StrList = list.newStrList()
@@ -122,6 +129,8 @@ func test_string_s3_layout_nul_niche_and_std() {
     } else {
         args.push("s3-exec-ok")
     }
-    let er: os.ExecResult = os.exec(cmd, args)
+    erRes := os.exec(cmd, args)
+    if erRes == error { panic("os.exec failed: {}", erRes.msg) }
+    let er: os.ExecResult = erRes
     assert(er.exitCode == 0 && bytes.strContains(er.stdout, "s3-exec-ok"), "os.exec mismatch")
 }

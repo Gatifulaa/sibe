@@ -14,10 +14,6 @@ func hasNulByte(p: *u8, n: usize) bool {
     false
 }
 
-func emptyNetBytes() bytes.Bytes {
-    bytes.withCap(16)
-}
-
 pub {
     struct TcpStream {
         pub fd: i64
@@ -25,27 +21,6 @@ pub {
 
     struct TcpListener {
         pub fd: i64
-    }
-
-    struct NetReadResult {
-        pub ok: bool,
-        pub eof: bool,
-        pub errCode: i32,
-        pub data: string
-    }
-
-    struct NetBytesResult {
-        pub ok: bool,
-        pub eof: bool,
-        pub errCode: i32,
-        pub data: bytes.Bytes
-    }
-
-    struct NetIntoResult {
-        pub ok: bool,
-        pub eof: bool,
-        pub errCode: i32,
-        pub count: usize
     }
 
     func parseIpv4(host: string) ?u32 {
@@ -92,35 +67,36 @@ pub {
         (ip << 8) | octet
     }
 
-    func connect(host: string, port: u16) ?TcpStream {
+    func connect(host: string, port: u16) !TcpStream {
         ip := parseIpv4(host)
         if ip != null {
             unsafe fd := __net_socket()
             if fd < 0 {
-                return null
+                return error(i32(0 - fd), "failed to create socket")
             }
             unsafe rc := __net_connect(fd, ip, port)
             if rc != 0 {
                 unsafe _ := __net_close(fd)
-                return null
+                return error(if rc < 0 : i32(0 - rc) ? rc, "failed to connect to host")
             }
             return TcpStream{fd: fd}
         }
         if __str_len(host) == 0 {
-            return null
+            return error(22, "empty host")
         }
         // DNS resolution via getaddrinfo (IPv4): try each returned address until one connects.
         unsafe buf := __alloc(64)
         unsafe bufAddr := __ptr_to_usize(buf)
         if bufAddr == 0 {
-            return null
+            return error(12, "out of memory")
         }
         unsafe cnt := __net_resolve_ipv4(host, buf, 16)
         if cnt <= 0 {
             unsafe __free(buf)
-            return null
+            return error(5, "failed to resolve host")
         }
         let i: i32 = 0
+        let lastErr: i32 = 111
         while i < cnt {
             off := usize(i) * 4
             let b0: u32 = 0
@@ -141,29 +117,30 @@ pub {
                     unsafe __free(buf)
                     return TcpStream{fd: fd}
                 }
+                lastErr = if rc < 0 : i32(0 - rc) ? rc
                 unsafe _ := __net_close(fd)
             }
             i = i + 1
         }
         unsafe __free(buf)
-        null
+        error(lastErr, "failed to connect to resolved host")
     }
 
-    func listen(host: string, port: u16, backlog: i32) ?TcpListener {
+    func listen(host: string, port: u16, backlog: i32) !TcpListener {
         let bindHost: string = if __str_len(host) == 0 : "0.0.0.0" ? host
         ip := parseIpv4(bindHost)
         if ip == null {
-            return null
+            return error(22, "invalid bind address")
         }
         bl := if backlog <= 0 : i32(16) ? backlog
         unsafe fd := __net_socket()
         if fd < 0 {
-            return null
+            return error(i32(0 - fd), "failed to create listener socket")
         }
         unsafe rc := __net_bind_listen(fd, ip, port, bl)
         if rc != 0 {
             unsafe _ := __net_close(fd)
-            return null
+            return error(if rc < 0 : i32(0 - rc) ? rc, "failed to bind or listen on socket")
         }
         TcpListener{fd: fd}
     }
@@ -182,21 +159,23 @@ pub impl TcpListener {
         port
     }
 
-    func setTimeout(l: *TcpListener, timeoutMs: i64) bool {
+    func setTimeout(l: *TcpListener, timeoutMs: i64) !void {
         if l.fd < 0 {
-            return false
+            return error(22, "listener socket is closed")
         }
         unsafe rc := __net_set_timeout(l.fd, 1, timeoutMs)
-        rc == 0
+        if rc != 0 {
+            return error(if rc < 0 : i32(0 - rc) ? rc, "failed to set listener timeout")
+        }
     }
 
-    func accept(l: *TcpListener) ?TcpStream {
+    func accept(l: *TcpListener) !TcpStream {
         if l.fd < 0 {
-            return null
+            return error(22, "listener socket is closed")
         }
         unsafe cfd := __net_accept(l.fd)
         if cfd < 0 {
-            return null
+            return error(i32(0 - cfd), "failed to accept connection")
         }
         TcpStream{fd: cfd}
     }
@@ -218,145 +197,161 @@ pub impl TcpStream {
         s.fd >= 0
     }
 
-    func readBytes(s: *TcpStream, maxBytes: usize) NetBytesResult {
+    func readBytes(s: *TcpStream, maxBytes: usize) !?bytes.Bytes {
         if s.fd < 0 {
-            return NetBytesResult{ok: false, eof: false, errCode: 22, data: emptyNetBytes()}
+            return error(22, "socket is closed")
         }
         if maxBytes == 0 {
-            return NetBytesResult{ok: true, eof: false, errCode: 0, data: emptyNetBytes()}
+            return bytes.withCap(16)
         }
         cap := if maxBytes > MAX_NET_READ : MAX_NET_READ ? maxBytes
         unsafe scratch := __alloc(cap)
         unsafe scratchAddr := __ptr_to_usize(scratch)
         if scratchAddr == 0 {
-            return NetBytesResult{ok: false, eof: false, errCode: 12, data: emptyNetBytes()}
+            return error(12, "out of memory")
         }
         unsafe n := __net_read(s.fd, scratch, cap)
         if n < 0 {
             unsafe __free(scratch)
-            return NetBytesResult{ok: false, eof: false, errCode: i32(0 - n), data: emptyNetBytes()}
+            return error(i32(0 - n), "socket read failed")
         }
         if n == 0 {
             unsafe __free(scratch)
-            return NetBytesResult{ok: true, eof: true, errCode: 0, data: emptyNetBytes()}
+            return null
         }
         un := usize(n)
         let out: bytes.Bytes = bytes.withCap(un + 1)
         out.appendRaw(scratch, un)
         unsafe __free(scratch)
-        NetBytesResult{ok: true, eof: false, errCode: 0, data: out}
+        out
     }
 
-    func readInto(s: *TcpStream, dst: *bytes.Bytes, maxBytes: usize) NetIntoResult {
+    func readInto(s: *TcpStream, dst: *bytes.Bytes, maxBytes: usize) !?usize {
         if s.fd < 0 {
-            return NetIntoResult{ok: false, eof: false, errCode: 22, count: 0}
+            return error(22, "socket is closed")
         }
         if maxBytes == 0 {
-            return NetIntoResult{ok: true, eof: false, errCode: 0, count: 0}
+            return usize(0)
         }
         cap := if maxBytes > MAX_NET_READ : MAX_NET_READ ? maxBytes
         unsafe scratch := __alloc(cap)
         unsafe scratchAddr := __ptr_to_usize(scratch)
         if scratchAddr == 0 {
-            return NetIntoResult{ok: false, eof: false, errCode: 12, count: 0}
+            return error(12, "out of memory")
         }
         unsafe n := __net_read(s.fd, scratch, cap)
         if n < 0 {
             unsafe __free(scratch)
-            return NetIntoResult{ok: false, eof: false, errCode: i32(0 - n), count: 0}
+            return error(i32(0 - n), "socket read failed")
         }
         if n == 0 {
             unsafe __free(scratch)
-            return NetIntoResult{ok: true, eof: true, errCode: 0, count: 0}
+            return null
         }
         un := usize(n)
         dst.appendRaw(scratch, un)
         unsafe __free(scratch)
-        NetIntoResult{ok: true, eof: false, errCode: 0, count: un}
+        un
     }
 
-    func read(s: *TcpStream, maxBytes: usize) NetReadResult {
-        rb := s.readBytes(maxBytes)
-        if !rb.ok {
-            return NetReadResult{ok: false, eof: false, errCode: rb.errCode, data: ""}
+    func read(s: *TcpStream, maxBytes: usize) !?string {
+        rbOpt := s.readBytes(maxBytes)
+        if rbOpt == null {
+            return null
         }
-        if rb.eof {
-            return NetReadResult{ok: true, eof: true, errCode: 0, data: ""}
+        let rb: bytes.Bytes = rbOpt
+        if hasNulByte(rb.dataPtr(), rb.len()) {
+            return error(22, "NUL byte in text stream")
         }
-        if hasNulByte(rb.data.dataPtr(), rb.data.len()) {
-            return NetReadResult{ok: false, eof: false, errCode: 22, data: ""}
-        }
-        NetReadResult{ok: true, eof: false, errCode: 0, data: rb.data.toString()}
+        rb.toString()
     }
 
-    func write(s: *TcpStream, data: string) isize {
+    func write(s: *TcpStream, data: string) !usize {
         if s.fd < 0 {
-            return -1
+            return error(22, "socket is closed")
         }
         total := __str_len(data)
         if total == 0 {
-            return 0
+            return usize(0)
         }
         unsafe ptr := __str_to_ptr(data)
         let sent: usize = 0
         while sent < total {
             unsafe n := __net_write(s.fd, __ptr_add(ptr, sent), total - sent)
-            if n <= 0 {
+            if n < 0 {
                 if sent > 0 {
-                    return isize(sent)
+                    return sent
                 }
-                return if n < 0 : n ? isize(-1)
+                return error(i32(0 - n), "socket write failed")
+            }
+            if n == 0 {
+                if sent > 0 {
+                    return sent
+                }
+                return error(32, "socket write returned 0 bytes")
             }
             sent = sent + usize(n)
         }
-        isize(sent)
+        sent
     }
 
-    func writeBytes(s: *TcpStream, buf: *bytes.Bytes) isize {
+    func writeBytes(s: *TcpStream, buf: *bytes.Bytes) !usize {
         if s.fd < 0 {
-            return -1
+            return error(22, "socket is closed")
         }
         total := buf.len()
         if total == 0 {
-            return 0
+            return usize(0)
         }
         ptr := buf.dataPtr()
         let sent: usize = 0
         while sent < total {
             unsafe n := __net_write(s.fd, __ptr_add(ptr, sent), total - sent)
-            if n <= 0 {
+            if n < 0 {
                 if sent > 0 {
-                    return isize(sent)
+                    return sent
                 }
-                return if n < 0 : n ? isize(-1)
+                return error(i32(0 - n), "socket write failed")
+            }
+            if n == 0 {
+                if sent > 0 {
+                    return sent
+                }
+                return error(32, "socket write returned 0 bytes")
             }
             sent = sent + usize(n)
         }
-        isize(sent)
+        sent
     }
 
-    func setReadTimeout(s: *TcpStream, timeoutMs: i64) bool {
+    func setReadTimeout(s: *TcpStream, timeoutMs: i64) !void {
         if s.fd < 0 {
-            return false
+            return error(22, "socket is closed")
         }
         unsafe rc := __net_set_timeout(s.fd, 1, timeoutMs)
-        rc == 0
+        if rc != 0 {
+            return error(if rc < 0 : i32(0 - rc) ? rc, "failed to set read timeout")
+        }
     }
 
-    func setWriteTimeout(s: *TcpStream, timeoutMs: i64) bool {
+    func setWriteTimeout(s: *TcpStream, timeoutMs: i64) !void {
         if s.fd < 0 {
-            return false
+            return error(22, "socket is closed")
         }
         unsafe rc := __net_set_timeout(s.fd, 2, timeoutMs)
-        rc == 0
+        if rc != 0 {
+            return error(if rc < 0 : i32(0 - rc) ? rc, "failed to set write timeout")
+        }
     }
 
-    func setTimeout(s: *TcpStream, timeoutMs: i64) bool {
+    func setTimeout(s: *TcpStream, timeoutMs: i64) !void {
         if s.fd < 0 {
-            return false
+            return error(22, "socket is closed")
         }
         unsafe rc := __net_set_timeout(s.fd, 0, timeoutMs)
-        rc == 0
+        if rc != 0 {
+            return error(if rc < 0 : i32(0 - rc) ? rc, "failed to set socket timeout")
+        }
     }
 
     func close(s: *TcpStream) {

@@ -28,12 +28,6 @@ pub {
         obj: ?*map.StrMap
     }
 
-    struct JsonParseResult {
-        pub ok: bool,
-        pub error: string,
-        pub value: JsonValue
-    }
-
     func nullVal() JsonValue {
         JsonValue{
             kind: JSON_NULL,
@@ -937,7 +931,7 @@ impl JsonParser {
 }
 
 pub {
-    func parse(src:: string) JsonParseResult {
+    func parse(src:: string) !JsonValue {
         unsafe srcPtr := __str_to_ptr(src)
         srcLen := bytes.strLen(src)
         let p: JsonParser = JsonParser{
@@ -956,8 +950,8 @@ pub {
             }
         }
         if p.hasError {
-            return JsonParseResult{ok: false, error: p.error.copy(), value: nullVal()}
+            return error(22, p.error.copy())
         }
-        JsonParseResult{ok: true, error: "", value: v}
+        v
     }
 }

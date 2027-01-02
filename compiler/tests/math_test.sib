@@ -243,7 +243,11 @@ func test_float_math_f64_f32_and_ieee754_rules() {
 func runMathCase(exePath: string, mode: string) os.ExecResult {
     args := list.newStrList()
     args.push(mode.copy())
-    os.exec(exePath, args)
+    res := os.exec(exePath, args)
+    if res == error {
+        panic("os.exec failed for math probe: {}", res.msg)
+    }
+    res
 }
 
 func runMathProbe(a: *mem.Arena, tag: string, optLevel: i32) {
@@ -279,7 +283,8 @@ func runMathProbe(a: *mem.Arena, tag: string, optLevel: i32) {
     exeName := bytes.strConcat("sibe_math_", bytes.strConcat(tag, os.exeExt()))
     srcPath := os.joinPath(td, srcName)
     exePath := os.joinPath(td, exeName)
-    assert(io.writeFile(srcPath, src), "failed to write math probe")
+    wr := io.writeFile(srcPath, src)
+    if wr == error { panic("failed to write math probe") }
 
     cfg := driver.newBuildConfig(a)
     cfg.inputFile = srcPath.copy()
@@ -301,8 +306,10 @@ func runMathProbe(a: *mem.Arena, tag: string, optLevel: i32) {
         i = i + 1
     }
 
-    _ := os.removeFile(exePath)
-    _ := os.removeFile(srcPath)
+    rmExe := os.removeFile(exePath)
+    if rmExe == error { }
+    rmSrc := os.removeFile(srcPath)
+    if rmSrc == error { }
 }
 
 @test
@@ -323,7 +330,8 @@ func test_math_no_libm_when_unused_on_linux() {
     srcPath := os.joinPath(td, "sibe_nomath_probe.sib")
     exePath := os.joinPath(td, "sibe_nomath_probe")
     src := "func main() { let x: i32 = (-5).abs(); let y: f64 = (-1.5).abs(); if x + i32(y) < 0 { panic(\"no\") } }\n"
-    assert(io.writeFile(srcPath, src), "failed to write nomath probe")
+    wr := io.writeFile(srcPath, src)
+    if wr == error { panic("failed to write nomath probe") }
     cfg := driver.newBuildConfig(a)
     cfg.inputFile = srcPath.copy()
     cfg.outputFile = exePath.copy()
@@ -336,11 +344,21 @@ func test_math_no_libm_when_unused_on_linux() {
     rArgs.push("-d".copy())
     rArgs.push(exePath.copy())
     rr := os.exec("readelf", rArgs)
+    if rr == error {
+        rmExe := os.removeFile(exePath)
+        if rmExe == error { }
+        rmSrc := os.removeFile(srcPath)
+        if rmSrc == error { }
+        unsafe a.destroy()
+        return
+    }
     if rr.exitCode == i32(0) {
         assert(!bytes.strContains(rr.stdout, "libm.so"), "binary without libm math must not link libm.so")
     }
-    _ := os.removeFile(exePath)
-    _ := os.removeFile(srcPath)
+    rmExe := os.removeFile(exePath)
+    if rmExe == error { }
+    rmSrc := os.removeFile(srcPath)
+    if rmSrc == error { }
     unsafe a.destroy()
 }
 

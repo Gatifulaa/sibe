@@ -96,12 +96,14 @@ func test_bytes_cstring_valid_and_nul_rejected() {
     let a: *mem.Arena = &ar
     td := os.tempDir()
     sp := os.joinPath(td, "sibe_cstr_unsafe.sib")
-    assert(io.writeFile(sp, "import std/bytes\nfunc main() {\n    cs := bytes.toCString(\"x\")\n    if cs == error { return }\n    _ := cs.asPtr()\n}\n"), "write cstr probe")
+    wr := io.writeFile(sp, "import std/bytes\nfunc main() {\n    cs := bytes.toCString(\"x\")\n    if cs == error { return }\n    _ := cs.asPtr()\n}\n")
+    if wr == error { panic("write cstr probe") }
     cfg := driver.newBuildConfig(a)
     cfg.inputFile = sp.copy()
     cfg.quiet = true
     r := driver.loadPackageGraph(a, cfg)
-    _ := os.removeFile(sp)
+    rm := os.removeFile(sp)
+    if rm == error { }
     assert(!r.ok && bytes.strContains(r.err, "semantic analysis failed"), "CString.asPtr() must require unsafe")
     unsafe a.destroy()
 }

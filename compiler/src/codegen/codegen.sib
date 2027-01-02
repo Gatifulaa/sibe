@@ -9108,6 +9108,10 @@ lv.isMut = false
             return
         }
         if st.kind == ast.STMT_IF {
+            if bytes.strLen(cg.pendingErrOk) > 0 && isCodegenErrCheckCond(cg, st.cond, cg.pendingErrVar) {
+                generateIfStmt(cg, st)
+                return
+            }
             generateTailIfStmt(cg, st, retType, retSibeOpt)
             return
         }

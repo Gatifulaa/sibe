@@ -609,19 +609,33 @@ jobs:
           cat > bootstrap/oom_probe.sib << 'OOMPROBE'
           import std/io
           import std/os
+          func checkReadBytesOom(p: string) i32 {
+              rb := io.readBytes(p)
+              if rb == error {
+                  return rb.code
+              }
+              -1
+          }
+          func checkReadFileOom(p: string) i32 {
+              rf := io.readFile(p)
+              if rf == error {
+                  return rf.code
+              }
+              -1
+          }
           func main() {
               p := "/tmp/sibe_oom_test.bin"
-              rb := io.readBytes(p)
-              if rb.ok || rb.errCode != io.ERR_NOMEM {
-                  println("oom-probe FAIL readBytes: ok={} err={}", rb.ok, rb.errCode)
+              rbCode := checkReadBytesOom(p)
+              if rbCode != io.ERR_NOMEM {
+                  println("oom-probe FAIL readBytes: err={}", rbCode)
                   os.exit(1)
               }
-              rf := io.readFile(p)
-              if rf.ok || rf.errCode != io.ERR_NOMEM {
-                  println("oom-probe FAIL readFile: ok={} err={}", rf.ok, rf.errCode)
+              rfCode := checkReadFileOom(p)
+              if rfCode != io.ERR_NOMEM {
+                  println("oom-probe FAIL readFile: err={}", rfCode)
                   os.exit(1)
               }
-              println("oom-probe: OK (readBytes err={}, readFile err={})", rb.errCode, rf.errCode)
+              println("oom-probe: OK (readBytes err={}, readFile err={})", rbCode, rfCode)
           }
           OOMPROBE
           "${RUNNER_TEMP}/run-target.sh" << 'EOF'
