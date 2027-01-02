@@ -150,8 +150,8 @@ func test_random_direct_threads_and_secure_bytes() {
 
 func runTinyPanicCase(a: *mem.Arena, tag: string, src: string, expectedMsg: string) {
     td := os.tempDir()
-    srcName := bytes.strConcat("sibe_rng_panic_", bytes.strConcat(tag, ".sib"))
-    exeName := bytes.strConcat("sibe_rng_panic_", bytes.strConcat(tag, os.exeExt()))
+    srcName := format("sibe_rng_panic_{}.sib", tag)
+    exeName := format("sibe_rng_panic_{}{}", tag, os.exeExt())
     srcPath := os.joinPath(td, srcName)
     exePath := os.joinPath(td, exeName)
     wr := io.writeFile(srcPath, src)
@@ -181,7 +181,7 @@ func runTinyPanicCase(a: *mem.Arena, tag: string, src: string, expectedMsg: stri
     if rmSrc == error { }
 
     assertEq(res.exitCode, i32(1))
-    assert(bytes.strContains(res.stderr, expectedMsg), bytes.strConcat("unexpected panic stderr for ", tag))
+    assert(res.stderr.contains(expectedMsg), format("unexpected panic stderr for {}", tag))
 }
 
 @test

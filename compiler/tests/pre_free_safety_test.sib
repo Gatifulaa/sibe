@@ -22,7 +22,7 @@ func assertSemaErrCode(a: *mem.Arena, src: string, name: string, code: string) {
         panic("expected {} in {}, got 0 errors", code, name)
     }
     unsafe msg := __ptr_to_str(an.errors.get(0))
-    if !bytes.strContains(msg, code) {
+    if !msg.contains(code) {
         panic("expected {} in {}, got: {}", code, name, msg)
     }
 }
@@ -104,7 +104,7 @@ func test_bytes_cstring_valid_and_nul_rejected() {
     r := driver.loadPackageGraph(a, cfg)
     rm := os.removeFile(sp)
     if rm == error { }
-    assert(!r.ok && bytes.strContains(r.err, "semantic analysis failed"), "CString.asPtr() must require unsafe")
+    assert(!r.ok && r.err.contains("semantic analysis failed"), "CString.asPtr() must require unsafe")
     unsafe a.destroy()
 }
 

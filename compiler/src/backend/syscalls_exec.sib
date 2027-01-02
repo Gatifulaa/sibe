@@ -18,7 +18,7 @@ pub {
     ) string {
         secondIn := if isArm : "{x1}" ? "{rdx}"
         secondReg := if isArm : "x1" ? "rdx"
-        hasSecond := bytes.strContains(inputs, secondIn)
+        hasSecond := inputs.contains(secondIn)
         memPart := if memClobber : ",~{memory}" ? ""
         b := arena_list.newArenaBuf(a, 256)
         let pairVar: string = ""
@@ -45,7 +45,7 @@ pub {
                 b.appendStr("={rax},{rax}")
             }
         }
-        if bytes.strLen(inputs) > 0 {
+        if inputs.len() > 0 {
             b.push(',')
             b.appendStr(inputs)
         }
@@ -66,7 +66,7 @@ pub {
         b.appendStr(memPart)
         b.appendStr("\"(i64 ")
         b.appendStr(nr)
-        if bytes.strLen(args) > 0 {
+        if args.len() > 0 {
             b.appendStr(", ")
             b.appendStr(args)
         }
@@ -90,8 +90,8 @@ pub {
     }
 
     func matchAt(s: string, pos: usize, pat: string) bool {
-        slen := bytes.strLen(s)
-        plen := bytes.strLen(pat)
+        slen := s.len()
+        plen := pat.len()
         if pos + plen > slen { return false }
         unsafe sp := __str_to_ptr(s)
         unsafe pp := __str_to_ptr(pat)
@@ -106,7 +106,7 @@ pub {
     }
 
     func appendSubstEx(b: *mem.ArenaBuf, s: string, p: string, p32: string, p64: string, pp: string, ppp: string, ap: string, wcc: string) {
-        slen := bytes.strLen(s)
+        slen := s.len()
         unsafe sp := __str_to_ptr(s)
         let i: usize = 0
         let segStart: usize = 0
@@ -164,8 +164,8 @@ pub {
             unsafe raw.push(__str_to_ptr(decl))
             return
         }
-        if bytes.strStartsWith(decl, "declare ") {
-            rest := arena_list.arenaSlice(a, decl, 8, bytes.strLen(decl))
+        if decl.startsWith("declare ") {
+            rest := arena_list.arenaSlice(a, decl, 8, decl.len())
             unsafe raw.push(__str_to_ptr(arena_list.arenaConcat(a, "declare x86_stdcallcc ", rest)))
             return
         }

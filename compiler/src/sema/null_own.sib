@@ -354,7 +354,7 @@ pub impl NullEnv {
     }
 
     func set(e: *NullEnv, key: string, root: ?*Symbol, state: i32) {
-        if bytes.strLen(key) == 0 { return }
+        if key.len() == 0 { return }
         unsafe ent := arena_list.arenaAllocZeroed(e.arena, sizeof(NullEntry)) as *NullEntry
         ent.state = state
         ent.rootSym = root
@@ -377,13 +377,13 @@ pub impl NullEnv {
     }
 
     func invalidatePathPrefix(e: *NullEnv, prefix: string) {
-        if bytes.strLen(prefix) == 0 { return }
+        if prefix.len() == 0 { return }
         dotPfx := arena_list.arenaConcat(e.arena, prefix, ".")
         brkPfx := arena_list.arenaConcat(e.arena, prefix, "[")
         let i: usize = 0
         while i < e.entries.keys.len() {
             k := e.entries.keys.get(i)
-            if k == prefix || bytes.strStartsWith(k, dotPfx) || bytes.strStartsWith(k, brkPfx) {
+            if k == prefix || k.startsWith(dotPfx) || k.startsWith(brkPfx) {
                 vOpt := e.entries.get(k)
                 if vOpt != null {
                     unsafe ent := vOpt as *NullEntry
@@ -508,7 +508,7 @@ pub impl OwnershipTracker {
         if vOpt == null { return }
         unsafe vo := vOpt as *VarOwnership
         if vo.state == OWN_MOVED {
-            if bytes.strLen(vo.moveFunc) > 0 {
+            if vo.moveFunc.len() > 0 {
                 msg := arena_list.arenaConcat(ot.arena, "cannot use '", arena_list.arenaConcat(ot.arena, sym.name, arena_list.arenaConcat(ot.arena, "' after passing it to '", arena_list.arenaConcat(ot.arena, vo.moveFunc, "'"))))
                 help := arena_list.arenaConcat(ot.arena, "note: pass a copy with '.copy()' when calling '", arena_list.arenaConcat(ot.arena, vo.moveFunc, "'"))
                 pushOwnErr(ot, line, col, "E0620", msg, help)

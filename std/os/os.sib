@@ -10,16 +10,24 @@ const MAX_WALK_DEPTH: usize = 256
 
 let gTempSeq: u64 = 0
 
+func sliceStr(s: string, start: usize, end: usize) string {
+    r := s.slice(start, end)
+    if r == null {
+        return ""
+    }
+    r
+}
+
 func isSafeTempChar(ch: u8) bool {
     bytes.isAsciiAlpha(ch) || bytes.isDigit(ch) || ch == '-' || ch == '_'
 }
 
 func sanitizeTempPrefix(prefix: string) string {
-    plen := bytes.strLen(prefix)
+    plen := prefix.len()
     let out: bytes.Bytes = bytes.withCap(32)
     let i: usize = 0
     while i < plen && out.len() < 48 {
-        ch := bytes.strByteAt(prefix, i)
+        ch := prefix.byteAt(i)
         if isSafeTempChar(ch) {
             out.push(ch)
         }
@@ -32,12 +40,12 @@ func sanitizeTempPrefix(prefix: string) string {
 }
 
 func hasDrivePrefix(path: string) bool {
-    slen := bytes.strLen(path)
+    slen := path.len()
     if slen < 2 {
         return false
     }
-    c0 := bytes.strByteAt(path, 0)
-    c1 := bytes.strByteAt(path, 1)
+    c0 := path.byteAt(0)
+    c1 := path.byteAt(1)
     bytes.isAsciiAlpha(c0) && c1 == ':'
 }
 
@@ -50,14 +58,14 @@ func isUriSafeByte(ch: u8) bool {
 }
 
 func percentDecode(s: string) string {
-    slen := bytes.strLen(s)
+    slen := s.len()
     let out: bytes.Bytes = bytes.withCap(slen + 1)
     let i: usize = 0
     while i < slen {
-        ch := bytes.strByteAt(s, i)
+        ch := s.byteAt(i)
         if ch == '%' && i + 2 < slen {
-            h1 := bytes.hexVal(bytes.strByteAt(s, i + 1))
-            h2 := bytes.hexVal(bytes.strByteAt(s, i + 2))
+            h1 := bytes.hexVal(s.byteAt(i + 1))
+            h2 := bytes.hexVal(s.byteAt(i + 2))
             if h1 >= 0 && h2 >= 0 {
                 out.push(u8(h1 * 16 + h2))
                 i = i + 3
@@ -99,7 +107,7 @@ pub {
     }
 
     func setenv(name: string, val: string) !void {
-        if bytes.strLen(name) == 0 || bytes.strContains(name, "=") {
+        if name.len() == 0 || name.contains("=") {
             return error(22, "invalid environment variable name")
         }
         unsafe rc := __sys_setenv(name, val)
@@ -113,7 +121,7 @@ pub {
     }
 
     func setDir(path: string) !void {
-        if bytes.strLen(path) == 0 {
+        if path.len() == 0 {
             return error(22, "empty directory path")
         }
         unsafe rc := __sys_chdir(path)
@@ -163,10 +171,10 @@ pub {
     }
 
     func hasPathSep(path: string) bool {
-        slen := bytes.strLen(path)
+        slen := path.len()
         let i: usize = 0
         while i < slen {
-            if isSlashByte(bytes.strByteAt(path, i)) {
+            if isSlashByte(path.byteAt(i)) {
                 return true
             }
             i = i + 1
@@ -175,11 +183,11 @@ pub {
     }
 
     func isAbsPath(path: string) bool {
-        slen := bytes.strLen(path)
+        slen := path.len()
         if slen == 0 {
             return false
         }
-        c0 := bytes.strByteAt(path, 0)
+        c0 := path.byteAt(0)
         if isSlashByte(c0) {
             return true
         }
@@ -187,13 +195,13 @@ pub {
             if slen == 2 {
                 return false
             }
-            return isSlashByte(bytes.strByteAt(path, 2))
+            return isSlashByte(path.byteAt(2))
         }
         false
     }
 
     func cleanPath(path: string) string {
-        slen := bytes.strLen(path)
+        slen := path.len()
         if slen == 0 {
             return "."
         }
@@ -202,24 +210,24 @@ pub {
         let rooted: bool = false
         let idx: usize = 0
 
-        if isWindows() && slen >= 3 && isSlashByte(bytes.strByteAt(path, 0)) && isSlashByte(bytes.strByteAt(path, 1)) && !isSlashByte(bytes.strByteAt(path, 2)) {
+        if isWindows() && slen >= 3 && isSlashByte(path.byteAt(0)) && isSlashByte(path.byteAt(1)) && !isSlashByte(path.byteAt(2)) {
             // Preserve Windows UNC root: //server/share (cannot be popped past by '..').
             let uIdx: usize = 2
             s1 := uIdx
-            while uIdx < slen && !isSlashByte(bytes.strByteAt(path, uIdx)) {
+            while uIdx < slen && !isSlashByte(path.byteAt(uIdx)) {
                 uIdx = uIdx + 1
             }
-            srv := bytes.strSlice(path, s1, uIdx)
-            while uIdx < slen && isSlashByte(bytes.strByteAt(path, uIdx)) {
+            srv := sliceStr(path, s1, uIdx)
+            while uIdx < slen && isSlashByte(path.byteAt(uIdx)) {
                 uIdx = uIdx + 1
             }
             s2 := uIdx
-            while uIdx < slen && !isSlashByte(bytes.strByteAt(path, uIdx)) {
+            while uIdx < slen && !isSlashByte(path.byteAt(uIdx)) {
                 uIdx = uIdx + 1
             }
-            shr := bytes.strSlice(path, s2, uIdx)
-            if bytes.strLen(shr) > 0 {
-                let rb: bytes.Bytes = bytes.withCap(bytes.strLen(srv) + bytes.strLen(shr) + 4)
+            shr := sliceStr(path, s2, uIdx)
+            if shr.len() > 0 {
+                let rb: bytes.Bytes = bytes.withCap(srv.len() + shr.len() + 4)
                 rb.appendStr("//")
                 rb.appendStr(srv)
                 rb.push('/')
@@ -233,18 +241,18 @@ pub {
                 idx = 1
             }
         } else if hasDrivePrefix(path) {
-            drive := bytes.asciiToUpper(bytes.strByteAt(path, 0))
+            drive := bytes.asciiToUpper(path.byteAt(0))
             let db: bytes.Bytes = bytes.withCap(4)
             db.push(drive)
             db.push(':')
             idx = 2
-            if idx < slen && isSlashByte(bytes.strByteAt(path, idx)) {
+            if idx < slen && isSlashByte(path.byteAt(idx)) {
                 db.push('/')
                 rooted = true
                 idx = idx + 1
             }
             rootPrefix = db.toString()
-        } else if isSlashByte(bytes.strByteAt(path, 0)) {
+        } else if isSlashByte(path.byteAt(0)) {
             rooted = true
             rootPrefix = "/"
             idx = 1
@@ -252,17 +260,17 @@ pub {
 
         let segs: list.StrList = list.newStrList()
         while idx < slen {
-            while idx < slen && isSlashByte(bytes.strByteAt(path, idx)) {
+            while idx < slen && isSlashByte(path.byteAt(idx)) {
                 idx = idx + 1
             }
             if idx >= slen {
                 break
             }
             start := idx
-            while idx < slen && !isSlashByte(bytes.strByteAt(path, idx)) {
+            while idx < slen && !isSlashByte(path.byteAt(idx)) {
                 idx = idx + 1
             }
-            seg := bytes.strSlice(path, start, idx)
+            seg := sliceStr(path, start, idx)
             if seg == "." {
                 continue
             }
@@ -273,12 +281,12 @@ pub {
                     segs.push("..")
                 }
             } else {
-                segs.push(seg)
+                segs.push(seg.copy())
             }
         }
 
         if segs.len() == 0 {
-            if bytes.strLen(rootPrefix) > 0 {
+            if rootPrefix.len() > 0 {
                 return rootPrefix
             }
             return "."
@@ -286,8 +294,8 @@ pub {
 
         let out: bytes.Bytes = bytes.withCap(slen + 4)
         out.appendStr(rootPrefix)
-        rlen := bytes.strLen(rootPrefix)
-        if rlen > 0 && !isSlashByte(bytes.strByteAt(rootPrefix, rlen - 1)) && bytes.strByteAt(rootPrefix, rlen - 1) != ':' {
+        rlen := rootPrefix.len()
+        if rlen > 0 && !isSlashByte(rootPrefix.byteAt(rlen - 1)) && rootPrefix.byteAt(rlen - 1) != ':' {
             out.push('/')
         }
         let i: usize = 0
@@ -302,16 +310,16 @@ pub {
     }
 
     func joinPath(a: string, b: string) string {
-        la := bytes.strLen(a)
+        la := a.len()
         if la == 0 {
             return b
         }
-        lb := bytes.strLen(b)
+        lb := b.len()
         if lb == 0 {
             return a
         }
         let buf: bytes.Bytes = bytes.fromString(a)
-        last := bytes.strByteAt(a, la - 1)
+        last := a.byteAt(la - 1)
         if !isSlashByte(last) {
             buf.push(pathSep())
         }
@@ -320,11 +328,11 @@ pub {
     }
 
     func baseName(path: string) string {
-        slen := bytes.strLen(path)
+        slen := path.len()
         let i: isize = isize(slen) - 1
         while i >= 0 {
-            if isSlashByte(bytes.strByteAt(path, usize(i))) {
-                return bytes.strSlice(path, usize(i + 1), slen)
+            if isSlashByte(path.byteAt(usize(i))) {
+                return sliceStr(path, usize(i + 1), slen)
             }
             i = i - 1
         }
@@ -332,20 +340,20 @@ pub {
     }
 
     func dirName(path: string) string {
-        slen := bytes.strLen(path)
+        slen := path.len()
         if slen == 0 {
             return "."
         }
         let i: isize = isize(slen) - 1
         while i >= 0 {
-            if isSlashByte(bytes.strByteAt(path, usize(i))) {
+            if isSlashByte(path.byteAt(usize(i))) {
                 if i == 0 {
                     return "/"
                 }
                 if i == 2 && hasDrivePrefix(path) {
-                    return bytes.strSlice(path, 0, 3)
+                    return sliceStr(path, 0, 3)
                 }
-                return bytes.strSlice(path, 0, usize(i))
+                return sliceStr(path, 0, usize(i))
             }
             i = i - 1
         }
@@ -354,15 +362,19 @@ pub {
 
     func extName(path: string) string {
         base := baseName(path)
-        blen := bytes.strLen(base)
+        blen := base.len()
         if blen == 0 {
             return ""
         }
-        dot := bytes.strFindLastByte(base, '.')
-        if dot <= 0 {
+        dotOpt := base.lastIndexOf(".")
+        if dotOpt == null {
             return ""
         }
-        bytes.strSlice(base, usize(dot), blen)
+        let dot: usize = dotOpt
+        if dot == 0 {
+            return ""
+        }
+        sliceStr(base, dot, blen)
     }
 
     func isPathWithinRoot(root: string, candidate: string) bool {
@@ -379,73 +391,74 @@ pub {
         }
 
         if isWindows() {
-            cr = bytes.strToLower(cr)
-            cc = bytes.strToLower(cc)
+            cr = cr.toLower()
+            cc = cc.toLower()
         }
 
         if cr == "." && !rootAbs {
-            if isAbsPath(cc) || cc == ".." || bytes.strStartsWith(cc, "../") || hasDrivePrefix(cc) {
+            if isAbsPath(cc) || cc == ".." || cc.startsWith("../") || hasDrivePrefix(cc) {
                 return false
             }
             return true
         }
 
-        lr := bytes.strLen(cr)
-        lc := bytes.strLen(cc)
+        lr := cr.len()
+        lc := cc.len()
         if lc < lr {
             return false
         }
-        if !bytes.strStartsWith(cc, cr) {
+        if !cc.startsWith(cr) {
             return false
         }
         if lc == lr {
             return true
         }
-        if lr > 0 && bytes.strByteAt(cr, lr - 1) == '/' {
+        if lr > 0 && cr.byteAt(lr - 1) == '/' {
             return true
         }
-        bytes.strByteAt(cc, lr) == '/'
+        cc.byteAt(lr) == '/'
     }
 
     func fromFileUri(uri: string) string {
-        if !bytes.strStartsWith(uri, "file://") {
+        if !uri.startsWith("file://") {
             return cleanPath(uri)
         }
-        rest := bytes.strSlice(uri, 7, bytes.strLen(uri))
+        rest := sliceStr(uri, 7, uri.len())
         let pathPart: string = rest
-        if !bytes.strStartsWith(rest, "/") {
-            slash := bytes.strIndexOfByte(rest, '/')
-            if slash < 0 {
+        if !rest.startsWith("/") {
+            slashOpt := rest.indexOf("/")
+            if slashOpt == null {
                 return cleanPath(percentDecode(rest)).copy()
             }
-            host := bytes.strSlice(rest, 0, usize(slash))
-            if bytes.strLen(host) > 0 && host != "localhost" && isWindows() {
+            let slash: usize = slashOpt
+            host := sliceStr(rest, 0, slash)
+            if host.len() > 0 && host != "localhost" && isWindows() {
                 decoded := percentDecode(rest)
-                return cleanPath(bytes.strConcat("//", decoded)).copy()
+                return cleanPath(format("//{}", decoded)).copy()
             }
-            pathPart = bytes.strSlice(rest, usize(slash), bytes.strLen(rest))
+            pathPart = sliceStr(rest, slash, rest.len())
         }
         decoded := percentDecode(pathPart)
-        dlen := bytes.strLen(decoded)
-        if dlen >= 3 && bytes.strByteAt(decoded, 0) == '/' && bytes.isAsciiAlpha(bytes.strByteAt(decoded, 1)) && bytes.strByteAt(decoded, 2) == ':' {
-            return cleanPath(bytes.strSlice(decoded, 1, dlen)).copy()
+        dlen := decoded.len()
+        if dlen >= 3 && decoded.byteAt(0) == '/' && bytes.isAsciiAlpha(decoded.byteAt(1)) && decoded.byteAt(2) == ':' {
+            return cleanPath(sliceStr(decoded, 1, dlen)).copy()
         }
         cleanPath(decoded).copy()
     }
 
     func toFileUri(path: string) string {
         cp := cleanPath(path)
-        clen := bytes.strLen(cp)
+        clen := cp.len()
         let out: bytes.Bytes = bytes.withCap(clen + 16)
         out.appendStr("file://")
         if hasDrivePrefix(cp) {
             out.push('/')
-        } else if clen == 0 || bytes.strByteAt(cp, 0) != '/' {
+        } else if clen == 0 || cp.byteAt(0) != '/' {
             out.push('/')
         }
         let i: usize = 0
         while i < clen {
-            ch := bytes.strByteAt(cp, i)
+            ch := cp.byteAt(i)
             if ch == '\\' {
                 out.push('/')
             } else if ch == ':' && i == 1 && hasDrivePrefix(cp) {
@@ -493,7 +506,7 @@ pub {
     }
 
     func rename(oldPath: string, newPath: string) !void {
-        if bytes.strLen(oldPath) == 0 || bytes.strLen(newPath) == 0 {
+        if oldPath.len() == 0 || newPath.len() == 0 {
             return error(22, "empty rename path")
         }
         unsafe rc := __sys_rename(oldPath, newPath)
@@ -507,7 +520,7 @@ pub {
     }
 
     func moveFile(src: string, dst: string) !void {
-        if bytes.strLen(src) == 0 || bytes.strLen(dst) == 0 {
+        if src.len() == 0 || dst.len() == 0 {
             return error(22, "empty moveFile path")
         }
         rn := rename(src, dst)
@@ -523,21 +536,21 @@ pub {
     }
 
     func makeDirAll(path: string) !void {
-        if bytes.strLen(path) == 0 {
+        if path.len() == 0 {
             return error(22, "empty directory path")
         }
         clean := cleanPath(path)
         if isDir(clean) {
             return
         }
-        if clean == "." || clean == "/" || (hasDrivePrefix(clean) && bytes.strLen(clean) <= 3) {
+        if clean == "." || clean == "/" || (hasDrivePrefix(clean) && clean.len() <= 3) {
             if isDir(clean) {
                 return
             }
             return error(5, "failed to create root directory")
         }
         parent := dirName(clean)
-        if parent != clean && bytes.strLen(parent) > 0 && parent != "." {
+        if parent != clean && parent.len() > 0 && parent != "." {
             makeDirAll(parent)
         }
         mk := makeDir(clean)
@@ -551,7 +564,7 @@ pub {
     }
 
     func removeDirAll(path: string) !void {
-        if bytes.strLen(path) == 0 {
+        if path.len() == 0 {
             return error(22, "empty directory path")
         }
         if !isDir(path) {
@@ -593,7 +606,7 @@ pub {
     }
 
     func modTime(path: string) ?i64 {
-        if bytes.strLen(path) == 0 {
+        if path.len() == 0 {
             return null
         }
         let sec: i64 = 0
@@ -605,7 +618,7 @@ pub {
     }
 
     func readDir(path: string) !list.StrList {
-        if bytes.strLen(path) == 0 {
+        if path.len() == 0 {
             return error(22, "empty directory path")
         }
         let out: list.StrList = list.newStrList()
@@ -628,7 +641,7 @@ pub {
 
     func walkDir(root: string) !list.StrList {
         let out: list.StrList = list.newStrList()
-        if bytes.strLen(root) == 0 || !isDir(root) {
+        if root.len() == 0 || !isDir(root) {
             return error(2, "directory does not exist")
         }
         if true {
@@ -697,8 +710,8 @@ pub {
             if io.fileExists(name) {
                 return name
             }
-            if isWindows() && !bytes.strEndsWith(name, ".exe") {
-                withExe := bytes.strConcat(name, ".exe")
+            if isWindows() && !name.endsWith(".exe") {
+                withExe := format("{}.exe", name)
                 if io.fileExists(withExe) {
                     return withExe
                 }
@@ -712,17 +725,17 @@ pub {
         }
 
         sepStr := if isWindows() : ";" ? ":"
-        dirs := bytes.strSplit(pathEnv, sepStr)
+        dirs := pathEnv.split(sepStr)
         let i: usize = 0
         while i < dirs.len() {
             dir := dirs.get(i)
-            if bytes.strLen(dir) > 0 {
+            if dir.len() > 0 {
                 cand := joinPath(dir, name)
                 if io.fileExists(cand) {
                     return cand.copy()
                 }
-                if isWindows() && !bytes.strEndsWith(name, ".exe") {
-                    candExe := bytes.strConcat(cand, ".exe")
+                if isWindows() && !name.endsWith(".exe") {
+                    candExe := format("{}.exe", cand)
                     if io.fileExists(candExe) {
                         return candExe
                     }
@@ -774,7 +787,7 @@ pub {
             unsafe __free(errRaw)
         }
         if rc < 0 {
-            return error(5, if bytes.strLen(errStr) > 0 : errStr ? "failed to execute command")
+            return error(5, if errStr.len() > 0 : errStr ? "failed to execute command")
         }
         ExecResult{exitCode: rc, stdout: outStr, stderr: errStr}
     }

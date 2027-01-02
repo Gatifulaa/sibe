@@ -26,7 +26,7 @@ func assertOk(a: *mem.Arena, src: string, name: string) {
 }
 
 func stripAnsi(s: string) string {
-    let n: usize = bytes.strLen(s)
+    let n: usize = s.len()
     let out: bytes.Bytes = bytes.withCap(n + 4)
     let i: usize = 0
     while i < n {
@@ -44,7 +44,7 @@ func stripAnsi(s: string) string {
 
 func extractErrLineAndTry(rawMsg: string, outLine: *usize, outTry: *string) bool {
     diagMsg := stripAnsi(rawMsg)
-    let n: usize = bytes.strLen(diagMsg)
+    let n: usize = diagMsg.len()
     // Find "  > <file>:<line>:<col>"
     let lineNo: usize = 0
     let i: usize = 0
@@ -86,23 +86,29 @@ func extractErrLineAndTry(rawMsg: string, outLine: *usize, outTry: *string) bool
         i = i + 1
     }
     // Find "\n  try: "
-    let tryIdx: isize = bytes.strIndexOfFrom(diagMsg, "  try: ", 0)
-    if tryIdx < 0 || lineNo == 0 {
+    let tryOpt: ?usize = diagMsg.indexOf("  try: ")
+    if tryOpt == null || lineNo == 0 {
         return false
     }
-    let ts: usize = usize(tryIdx) + 7
+    let tryIdx: usize = tryOpt
+    let ts: usize = tryIdx + 7
     let te: usize = ts
     while te < n && diagMsg.byteAt(te) != '\n' && diagMsg.byteAt(te) != '\r' {
         te = te + 1
     }
     *outLine = lineNo
-    *outTry = bytes.strSlice(diagMsg, ts, te)
+    sOpt := diagMsg.slice(ts, te)
+    if sOpt == null {
+        return false
+    }
+    let sv: string = sOpt
+    *outTry = sv.copy()
     true
 }
 
 func replaceLine(src: string, targetLine: usize, repl: string) string {
-    let out: bytes.Bytes = bytes.withCap(bytes.strLen(src) + bytes.strLen(repl) + 8)
-    let n: usize = bytes.strLen(src)
+    let out: bytes.Bytes = bytes.withCap(src.len() + repl.len() + 8)
+    let n: usize = src.len()
     let curLine: usize = 1
     let pos: usize = 0
     while pos < n {
@@ -113,8 +119,11 @@ func replaceLine(src: string, targetLine: usize, repl: string) string {
         if curLine == targetLine {
             out.appendStr(repl)
         } else {
-            let chunk: string = bytes.strSlice(src, pos, le)
-            out.appendStr(chunk)
+            sOpt := src.slice(pos, le)
+            if sOpt != null {
+                let chunk: string = sOpt
+                out.appendStr(chunk)
+            }
         }
         if le < n {
             out.push('\n')
@@ -133,7 +142,7 @@ func assertErrAndVerifyTry(a: *mem.Arena, src: string, name: string, code: strin
         panic("expected {} in {}, got 0 errors", code, name)
     }
     unsafe msg := __ptr_to_str(an.errors.get(0))
-    if !bytes.strContains(msg, code) {
+    if !msg.contains(code) {
         panic("expected {} in {}, got: {}", code, name, msg)
     }
     let errLine: usize = 0
@@ -144,7 +153,7 @@ func assertErrAndVerifyTry(a: *mem.Arena, src: string, name: string, code: strin
     }
     if hasTry {
         patched := replaceLine(src, errLine, tryCode)
-        anPatched := checkSource(a, patched, bytes.strConcat("patched_", name))
+        anPatched := checkSource(a, patched, format("patched_{}", name))
         if anPatched.errors.len() != 0 {
             unsafe pErr := __ptr_to_str(anPatched.errors.get(0))
             panic("try: suggestion failed to compile for {} ({}):\nTRY: {}\nPATCHED:\n{}\nERR: {}", name, code, tryCode, patched, pErr)
@@ -274,7 +283,7 @@ func test_string_borrow_e0620_e0602_e0622_e0605() {
 
 func checkViaDriver(a: *mem.Arena, tag: string, src: string) *driver.GraphResult {
     td := os.tempDir()
-    srcName := bytes.strConcat("sibe_borrow_drv_", bytes.strConcat(tag, ".sib"))
+    srcName := format("sibe_borrow_drv_{}.sib", tag)
     srcPath := os.joinPath(td, srcName)
     wr := io.writeFile(srcPath, src)
     if wr == error { panic("failed to write temp source file") }
@@ -295,31 +304,31 @@ func test_arena_reset_destroy_require_unsafe() {
     let raw: mem.Arena = mem.createScratchArena()
     let a: *mem.Arena = &raw
 
-    helper := "import std/bytes\nimport std/mem\nfunc arenaDupStr(ar: *mem.Arena, s: string) string {\n    r := ar.dupStr(s)\n    if r == null : panic(\"oom\")\n    r\n}\nfunc arenaConcat(ar: *mem.Arena, s1: string, s2: string) string {\n    l1 := bytes.strLen(s1)\n    l2 := bytes.strLen(s2)\n    p := ar.alloc(l1 + l2 + 1)\n    if p == null : panic(\"oom\")\n    let buf: *u8 = p\n    if l1 > 0 { unsafe __memcpy(buf, __str_to_ptr(s1), l1) }\n    if l2 > 0 { unsafe __memcpy(__ptr_add(buf, l1), __str_to_ptr(s2), l2) }\n    unsafe {\n        buf[l1 + l2] = '\\0'\n        return __ptr_len_to_str(buf, l1 + l2)\n    }\n}\n"
+    helper := "import std/mem\nfunc arenaDupStr(ar: *mem.Arena, s: string) string {\n    r := ar.dupStr(s)\n    if r == null : panic(\"oom\")\n    r\n}\nfunc arenaConcat(ar: *mem.Arena, s1: string, s2: string) string {\n    l1 := s1.len()\n    l2 := s2.len()\n    p := ar.alloc(l1 + l2 + 1)\n    if p == null : panic(\"oom\")\n    let buf: *u8 = p\n    if l1 > 0 { unsafe __memcpy(buf, __str_to_ptr(s1), l1) }\n    if l2 > 0 { unsafe __memcpy(__ptr_add(buf, l1), __str_to_ptr(s2), l2) }\n    unsafe {\n        buf[l1 + l2] = '\\0'\n        return __ptr_len_to_str(buf, l1 + l2)\n    }\n}\n"
 
     // 1. arenaDupStr + destroy
-    r1Bad := checkViaDriver(a, "arena_dup_destroy_bad", bytes.strConcat(helper, "func main() {\n    let ar: mem.Arena = mem.createScratchArena()\n    s := arenaDupStr(&ar, \"hello\")\n    ar.destroy()\n    println(s)\n}\n"))
-    assert(!r1Bad.ok && bytes.strContains(r1Bad.err, "semantic analysis failed"), "arenaDupStr+destroy must fail without unsafe")
-    r1Ok := checkViaDriver(a, "arena_dup_destroy_ok", bytes.strConcat(helper, "func main() {\n    let ar: mem.Arena = mem.createScratchArena()\n    s := arenaDupStr(&ar, \"hello\")\n    unsafe ar.destroy()\n    println(s)\n}\n"))
-    assert(r1Ok.ok, bytes.strConcat("arenaDupStr+destroy should pass with unsafe: ", r1Ok.err))
+    r1Bad := checkViaDriver(a, "arena_dup_destroy_bad", format("{}func main() {{\n    let ar: mem.Arena = mem.createScratchArena()\n    s := arenaDupStr(&ar, \"hello\")\n    ar.destroy()\n    println(s)\n}}\n", helper))
+    assert(!r1Bad.ok && r1Bad.err.contains("semantic analysis failed"), "arenaDupStr+destroy must fail without unsafe")
+    r1Ok := checkViaDriver(a, "arena_dup_destroy_ok", format("{}func main() {{\n    let ar: mem.Arena = mem.createScratchArena()\n    s := arenaDupStr(&ar, \"hello\")\n    unsafe ar.destroy()\n    println(s)\n}}\n", helper))
+    assert(r1Ok.ok, format("arenaDupStr+destroy should pass with unsafe: {}", r1Ok.err))
 
     // 2. arenaDupStr + reset
-    r2Bad := checkViaDriver(a, "arena_dup_reset_bad", bytes.strConcat(helper, "func main() {\n    let ar: mem.Arena = mem.createScratchArena()\n    s := arenaDupStr(&ar, \"hello\")\n    ar.reset()\n    println(s)\n}\n"))
-    assert(!r2Bad.ok && bytes.strContains(r2Bad.err, "semantic analysis failed"), "arenaDupStr+reset must fail without unsafe")
-    r2Ok := checkViaDriver(a, "arena_dup_reset_ok", bytes.strConcat(helper, "func main() {\n    let ar: mem.Arena = mem.createScratchArena()\n    s := arenaDupStr(&ar, \"hello\")\n    unsafe ar.reset()\n    println(s)\n}\n"))
-    assert(r2Ok.ok, bytes.strConcat("arenaDupStr+reset should pass with unsafe: ", r2Ok.err))
+    r2Bad := checkViaDriver(a, "arena_dup_reset_bad", format("{}func main() {{\n    let ar: mem.Arena = mem.createScratchArena()\n    s := arenaDupStr(&ar, \"hello\")\n    ar.reset()\n    println(s)\n}}\n", helper))
+    assert(!r2Bad.ok && r2Bad.err.contains("semantic analysis failed"), "arenaDupStr+reset must fail without unsafe")
+    r2Ok := checkViaDriver(a, "arena_dup_reset_ok", format("{}func main() {{\n    let ar: mem.Arena = mem.createScratchArena()\n    s := arenaDupStr(&ar, \"hello\")\n    unsafe ar.reset()\n    println(s)\n}}\n", helper))
+    assert(r2Ok.ok, format("arenaDupStr+reset should pass with unsafe: {}", r2Ok.err))
 
     // 3. arenaConcat + destroy
-    r3Bad := checkViaDriver(a, "arena_concat_destroy_bad", bytes.strConcat(helper, "func main() {\n    let ar: mem.Arena = mem.createScratchArena()\n    s := arenaConcat(&ar, \"a\", \"b\")\n    ar.destroy()\n    println(s)\n}\n"))
-    assert(!r3Bad.ok && bytes.strContains(r3Bad.err, "semantic analysis failed"), "arenaConcat+destroy must fail without unsafe")
-    r3Ok := checkViaDriver(a, "arena_concat_destroy_ok", bytes.strConcat(helper, "func main() {\n    let ar: mem.Arena = mem.createScratchArena()\n    s := arenaConcat(&ar, \"a\", \"b\")\n    unsafe ar.destroy()\n    println(s)\n}\n"))
-    assert(r3Ok.ok, bytes.strConcat("arenaConcat+destroy should pass with unsafe: ", r3Ok.err))
+    r3Bad := checkViaDriver(a, "arena_concat_destroy_bad", format("{}func main() {{\n    let ar: mem.Arena = mem.createScratchArena()\n    s := arenaConcat(&ar, \"a\", \"b\")\n    ar.destroy()\n    println(s)\n}}\n", helper))
+    assert(!r3Bad.ok && r3Bad.err.contains("semantic analysis failed"), "arenaConcat+destroy must fail without unsafe")
+    r3Ok := checkViaDriver(a, "arena_concat_destroy_ok", format("{}func main() {{\n    let ar: mem.Arena = mem.createScratchArena()\n    s := arenaConcat(&ar, \"a\", \"b\")\n    unsafe ar.destroy()\n    println(s)\n}}\n", helper))
+    assert(r3Ok.ok, format("arenaConcat+destroy should pass with unsafe: {}", r3Ok.err))
 
     // 4. ArenaBuf.toString + reset
-    r4Bad := checkViaDriver(a, "arenabuf_reset_bad", bytes.strConcat(helper, "func main() {\n    let ar: mem.Arena = mem.createScratchArena()\n    let b: mem.ArenaBuf = mem.newArenaBuf(&ar, 16)\n    b.appendStr(\"buf\")\n    s := b.toString()\n    ar.reset()\n    println(s)\n}\n"))
-    assert(!r4Bad.ok && bytes.strContains(r4Bad.err, "semantic analysis failed"), "ArenaBuf.toString+reset must fail without unsafe")
-    r4Ok := checkViaDriver(a, "arenabuf_reset_ok", bytes.strConcat(helper, "func main() {\n    let ar: mem.Arena = mem.createScratchArena()\n    let b: mem.ArenaBuf = mem.newArenaBuf(&ar, 16)\n    b.appendStr(\"buf\")\n    s := b.toString()\n    unsafe ar.reset()\n    println(s)\n}\n"))
-    assert(r4Ok.ok, bytes.strConcat("ArenaBuf.toString+reset should pass with unsafe: ", r4Ok.err))
+    r4Bad := checkViaDriver(a, "arenabuf_reset_bad", format("{}func main() {{\n    let ar: mem.Arena = mem.createScratchArena()\n    let b: mem.ArenaBuf = mem.newArenaBuf(&ar, 16)\n    b.appendStr(\"buf\")\n    s := b.toString()\n    ar.reset()\n    println(s)\n}}\n", helper))
+    assert(!r4Bad.ok && r4Bad.err.contains("semantic analysis failed"), "ArenaBuf.toString+reset must fail without unsafe")
+    r4Ok := checkViaDriver(a, "arenabuf_reset_ok", format("{}func main() {{\n    let ar: mem.Arena = mem.createScratchArena()\n    let b: mem.ArenaBuf = mem.newArenaBuf(&ar, 16)\n    b.appendStr(\"buf\")\n    s := b.toString()\n    unsafe ar.reset()\n    println(s)\n}}\n", helper))
+    assert(r4Ok.ok, format("ArenaBuf.toString+reset should pass with unsafe: {}", r4Ok.err))
 
     unsafe a.destroy()
 }
@@ -345,13 +354,13 @@ func test_borrowed_param_return_edge_cases() {
 
     // 4. Cross-package methods (std/list and std/json via real driver graph)
     rList1 := checkViaDriver(a, "xpkg_list_local", "import std/list\nfunc bad() string {\n    let xs: list.StrList = list.newStrList()\n    xs.push(format(\"hi\"))\n    return xs.get(0)\n}\nfunc main() { _ := bad() }\n")
-    assert(!rList1.ok && bytes.strContains(rList1.err, "semantic analysis failed"), "expected std/list local get(0) return to fail")
+    assert(!rList1.ok && rList1.err.contains("semantic analysis failed"), "expected std/list local get(0) return to fail")
 
     rList2 := checkViaDriver(a, "xpkg_list_helper", "import std/list\nfunc first(xs: *list.StrList) string { return xs.get(0) }\nfunc bad() string {\n    let xs: list.StrList = list.newStrList()\n    xs.push(format(\"hi\"))\n    return first(&xs)\n}\nfunc main() { _ := bad() }\n")
-    assert(!rList2.ok && bytes.strContains(rList2.err, "semantic analysis failed"), "expected std/list helper return of local to fail")
+    assert(!rList2.ok && rList2.err.contains("semantic analysis failed"), "expected std/list helper return of local to fail")
 
     rJson := checkViaDriver(a, "xpkg_json_local", "import std/json\nfunc bad() ?string {\n    jp := json.parse(\"{\\\"k\\\":\\\"v\\\"}\")\n    if jp == error { return null }\n    return jp.getStr(\"k\")\n}\nfunc main() { _ := bad() }\n")
-    assert(!rJson.ok && bytes.strContains(rJson.err, "semantic analysis failed"), "expected std/json local getStr return to fail")
+    assert(!rJson.ok && rJson.err.contains("semantic analysis failed"), "expected std/json local getStr return to fail")
 
     // 5. Generics (List<string>, Map<string>)
     assertOk(a, "func first(xs: List<string>) string {\n    return xs.get(0)\n}\nfunc firstMap(m: Map<string>) ?string {\n    return m.get(\"k\")\n}\n", "generic_param_ok.sib")

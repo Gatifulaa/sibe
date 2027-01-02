@@ -120,7 +120,7 @@ pub {
             }
             return b.toString()
         }
-        if (t.kind == KIND_STRUCT || t.kind == KIND_ENUM) && bytes.strLen(t.pkg) > 0 {
+        if (t.kind == KIND_STRUCT || t.kind == KIND_ENUM) && t.pkg.len() > 0 {
             b := arena_list.newArenaBuf(a, 32)
             b.appendStr(t.pkg)
             b.push('.')
@@ -237,7 +237,7 @@ pub {
         if t.kind == KIND_FALLIBLE { return false }
         if t.kind == KIND_ERROR { return false }
         if t.kind == KIND_STRUCT {
-            if (t.pkg == "atomic" || bytes.strLen(t.pkg) == 0) && (t.name == "AtomicI64" || t.name == "AtomicBool") {
+            if (t.pkg == "atomic" || t.pkg.len() == 0) && (t.name == "AtomicI64" || t.name == "AtomicBool") {
                 return true
             }
             return false
@@ -286,7 +286,7 @@ pub {
             return typesEqual(a.elem, b.elem)
         }
         if a.kind == KIND_STRUCT || a.kind == KIND_ENUM {
-            if bytes.strLen(a.pkg) > 0 && bytes.strLen(b.pkg) > 0 {
+            if a.pkg.len() > 0 && b.pkg.len() > 0 {
                 return a.pkg == b.pkg && a.name == b.name
             }
             return a.name == b.name

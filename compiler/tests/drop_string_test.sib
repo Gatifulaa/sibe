@@ -42,7 +42,7 @@ func assertStrDropSemaCode(a: *mem.Arena, src: string, name: string, code: strin
     let i: usize = 0
     while i < an.errors.len() {
         unsafe {
-            if bytes.strContains(__ptr_to_str(an.errors.get(i)), code) {
+            if __ptr_to_str(an.errors.get(i)).contains(code) {
                 found = true
             }
         }
@@ -94,7 +94,7 @@ func test_drop_string_borrow_reassign_and_conditional_move() {
 
         // Self-formatting assignment must read old buffer before freeing it
         outer = format("{}+tail", outer)
-        assert(bytes.strEndsWith(outer, "+tail"), "self format tail")
+        assert(outer.endsWith("+tail"), "self format tail")
         i = i + 1
     }
 }

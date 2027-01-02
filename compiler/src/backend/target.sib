@@ -40,12 +40,12 @@ pub {
     }
 
     func toLowerAscii(arena: *mem.Arena, s: string) string {
-        n := bytes.strLen(s)
+        n := s.len()
         if n == 0 { return "" }
         b := arena_list.newArenaBuf(arena, n + 1)
         let i: usize = 0
         while i < n {
-            ch := bytes.strByteAt(s, i)
+            ch := s.byteAt(i)
             c := if ch >= 'A' && ch <= 'Z' : ch + 32 ? ch
             b.push(c)
             i = i + 1
@@ -54,16 +54,16 @@ pub {
     }
 
     func trimAscii(arena: *mem.Arena, s: string) string {
-        n := bytes.strLen(s)
+        n := s.len()
         let start: usize = 0
         while start < n {
-            ch := bytes.strByteAt(s, start)
+            ch := s.byteAt(start)
             if ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' { break }
             start = start + 1
         }
         let end: usize = n
         while end > start {
-            ch := bytes.strByteAt(s, end - 1)
+            ch := s.byteAt(end - 1)
             if ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' { break }
             end = end - 1
         }
@@ -237,7 +237,7 @@ pub {
 
     func parseSpec(arena: *mem.Arena, spec: string) Target {
         trimmed := toLowerAscii(arena, trimAscii(arena, spec))
-        if bytes.strLen(trimmed) == 0 {
+        if trimmed.len() == 0 {
             return host(arena)
         }
         if trimmed == "x86_64-pc-windows-msvc" { return windowsAMD64() }
@@ -249,13 +249,13 @@ pub {
         if trimmed == "aarch64-apple-darwin" || trimmed == "arm64-apple-darwin" { return darwinARM64() }
         if trimmed == "x86_64-apple-darwin" { return darwinAMD64() }
 
-        slash := bytes.strIndexOfByte(trimmed, '/')
-        if slash < 0 {
+        slashOpt := trimmed.indexOf("/")
+        if slashOpt == null {
             return invalidTarget(arena_list.arenaConcat(arena, "unsupported target (expected <os>/<arch> or triple): ", spec))
         }
-        idx := slash as usize
-        rest := arena_list.arenaSlice(arena, trimmed, idx + 1, bytes.strLen(trimmed))
-        if bytes.strIndexOfByte(rest, '/') >= 0 {
+        let idx: usize = slashOpt
+        rest := arena_list.arenaSlice(arena, trimmed, idx + 1, trimmed.len())
+        if rest.indexOf("/") != null {
             return invalidTarget(arena_list.arenaConcat(arena, "invalid target (expected <os>/<arch>): ", spec))
         }
         osPart := arena_list.arenaSlice(arena, trimmed, 0, idx)

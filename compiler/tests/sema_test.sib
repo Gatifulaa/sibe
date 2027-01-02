@@ -39,7 +39,7 @@ func test_sema_move_and_borrow_checks() {
     sema.analyzeProgram(an, prog)
     assert(an.errors.len() >= 1, "expected use-after-move error")
     unsafe msg := __ptr_to_str(an.errors.get(0))
-    assert(bytes.strContains(msg, "E0620"), "expected E0620 use-after-:: code")
+    assert(msg.contains("E0620"), "expected E0620 use-after-:: code")
 
     // Copy type passed to b:: i32 does not invalidate caller variable
     srcCopy := "func takeInt(n:: i32) i32 { n }\nfunc main() {\n    x := 5\n    a1 := takeInt(x)\n    a2 := takeInt(x)\n}\n"
@@ -56,7 +56,7 @@ func test_sema_move_and_borrow_checks() {
     anImm := sema.newAnalyzer(a, "Main")
     sema.analyzeProgram(anImm, pImm)
     assert(anImm.errors.len() >= 1, "expected E0621 immutable borrow error")
-    unsafe assert(bytes.strContains(__ptr_to_str(anImm.errors.get(0)), "E0621"), "expected E0621 code")
+    unsafe assert(__ptr_to_str(anImm.errors.get(0)).contains("E0621"), "expected E0621 code")
 
     // Returning &local fails with E0623
     srcRet := "func bad() *i32 {\n    tmp := 42\n    return &tmp\n}\n"
@@ -65,7 +65,7 @@ func test_sema_move_and_borrow_checks() {
     anRet := sema.newAnalyzer(a, "Main")
     sema.analyzeProgram(anRet, pRet)
     assert(anRet.errors.len() >= 1, "expected E0623 dangling return error")
-    unsafe assert(bytes.strContains(__ptr_to_str(anRet.errors.get(0)), "E0623"), "expected E0623 code")
+    unsafe assert(__ptr_to_str(anRet.errors.get(0)).contains("E0623"), "expected E0623 code")
 
     // Storing verified &x in struct literal fails with E0624 at storage site
     srcStore := "struct Holder { pub p: *i32 }\nfunc main() {\n    x := 7\n    h := Holder { p: &x }\n}\n"
@@ -74,13 +74,21 @@ func test_sema_move_and_borrow_checks() {
     anStore := sema.newAnalyzer(a, "Main")
     sema.analyzeProgram(anStore, pStore)
     assert(anStore.errors.len() >= 1, "expected E0624 borrowed ref in struct error")
-    unsafe assert(bytes.strContains(__ptr_to_str(anStore.errors.get(0)), "E0624"), "expected E0624 code")
+    unsafe assert(__ptr_to_str(anStore.errors.get(0)).contains("E0624"), "expected E0624 code")
     unsafe a.destroy()
 }
 
 func checkPrimNameAmbiguity(a: *mem.Arena, primName: string, lit: string, retVal: string) {
     // 1. Without a module function of that name, bare prim(x) is a valid cast
-    srcOk := bytes.strConcat("func f() ", bytes.strConcat(primName, bytes.strConcat(" { ", bytes.strConcat(primName, bytes.strConcat("(", bytes.strConcat(lit, ") }\n"))))))
+    let bOk: bytes.Bytes = bytes.withCap(64)
+    bOk.appendStr("func f() ")
+    bOk.appendStr(primName)
+    bOk.appendStr(" { ")
+    bOk.appendStr(primName)
+    bOk.appendStr("(")
+    bOk.appendStr(lit)
+    bOk.appendStr(") }\n")
+    srcOk := bOk.toString()
     pOk := parser.parseProgram(a, srcOk, "prim_ok.sib")
     assertEq(pOk.errors.len(), usize(0))
     anOk := sema.newAnalyzer(a, "Main")
@@ -88,20 +96,48 @@ func checkPrimNameAmbiguity(a: *mem.Arena, primName: string, lit: string, retVal
     assertEq(anOk.errors.len(), usize(0))
 
     // 2. With a module function of that name, bare prim(x) is E0108 with try: "x as prim"
-    srcErr := bytes.strConcat("func ", bytes.strConcat(primName, bytes.strConcat("() ", bytes.strConcat(primName, bytes.strConcat(" { ", bytes.strConcat(retVal, bytes.strConcat(" }\nfunc f() ", bytes.strConcat(primName, bytes.strConcat(" { ", bytes.strConcat(primName, bytes.strConcat("(", bytes.strConcat(lit, ") }\n"))))))))))))
+    let bErr: bytes.Bytes = bytes.withCap(128)
+    bErr.appendStr("func ")
+    bErr.appendStr(primName)
+    bErr.appendStr("() ")
+    bErr.appendStr(primName)
+    bErr.appendStr(" { ")
+    bErr.appendStr(retVal)
+    bErr.appendStr(" }\nfunc f() ")
+    bErr.appendStr(primName)
+    bErr.appendStr(" { ")
+    bErr.appendStr(primName)
+    bErr.appendStr("(")
+    bErr.appendStr(lit)
+    bErr.appendStr(") }\n")
+    srcErr := bErr.toString()
     pErr := parser.parseProgram(a, srcErr, "prim_err.sib")
     assertEq(pErr.errors.len(), usize(0))
     anErr := sema.newAnalyzer(a, "Main")
     sema.analyzeProgram(anErr, pErr)
-    assert(anErr.errors.len() >= 1, bytes.strConcat("expected E0108 for primitive ", primName))
+    assert(anErr.errors.len() >= 1, format("expected E0108 for primitive {}", primName))
     unsafe msg := __ptr_to_str(anErr.errors.get(0))
-    assert(bytes.strContains(msg, "E0108"), bytes.strConcat("expected E0108 code for ", primName))
-    assert(bytes.strContains(msg, "try:"), bytes.strConcat("expected try label for ", primName))
-    wantCast := bytes.strConcat(lit, bytes.strConcat(" as ", primName))
-    assert(bytes.strContains(msg, wantCast), bytes.strConcat("expected cast suggestion for ", primName))
+    assert(msg.contains("E0108"), format("expected E0108 code for {}", primName))
+    assert(msg.contains("try:"), format("expected try label for {}", primName))
+    wantCast := format("{} as {}", lit, primName)
+    assert(msg.contains(wantCast), format("expected cast suggestion for {}", primName))
 
     // 3. Applying the suggested "x as prim" compiles cleanly even when func prim() exists
-    srcFix := bytes.strConcat("func ", bytes.strConcat(primName, bytes.strConcat("() ", bytes.strConcat(primName, bytes.strConcat(" { ", bytes.strConcat(retVal, bytes.strConcat(" }\nfunc f() ", bytes.strConcat(primName, bytes.strConcat(" { ", bytes.strConcat(lit, bytes.strConcat(" as ", bytes.strConcat(primName, " }\n"))))))))))))
+    let bFix: bytes.Bytes = bytes.withCap(128)
+    bFix.appendStr("func ")
+    bFix.appendStr(primName)
+    bFix.appendStr("() ")
+    bFix.appendStr(primName)
+    bFix.appendStr(" { ")
+    bFix.appendStr(retVal)
+    bFix.appendStr(" }\nfunc f() ")
+    bFix.appendStr(primName)
+    bFix.appendStr(" { ")
+    bFix.appendStr(lit)
+    bFix.appendStr(" as ")
+    bFix.appendStr(primName)
+    bFix.appendStr(" }\n")
+    srcFix := bFix.toString()
     pFix := parser.parseProgram(a, srcFix, "prim_fix.sib")
     assertEq(pFix.errors.len(), usize(0))
     anFix := sema.newAnalyzer(a, "Main")

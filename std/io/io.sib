@@ -95,13 +95,17 @@ func hasNulByte(p: *u8, n: usize) bool {
 }
 
 func parseContentLengthLine(line: string) ?usize {
-    lower := bytes.strToLower(line)
-    if !bytes.strStartsWith(lower, "content-length:") {
+    lower := line.toLower()
+    if !lower.startsWith("content-length:") {
         return null
     }
-    sliced := bytes.strSlice(line, 15, bytes.strLen(line))
-    rest := bytes.strTrim(sliced)
-    if bytes.strLen(rest) == 0 {
+    slicedOpt := line.slice(15, line.len())
+    if slicedOpt == null {
+        return null
+    }
+    let sliced: string = slicedOpt
+    rest := sliced.trim()
+    if rest.len() == 0 {
         return null
     }
     parsed := bytes.parseU64(rest)
@@ -118,7 +122,7 @@ pub {
     const ERR_INVALID: i32 = 22
 
     func writeStdout(s: string) !void {
-        slen := bytes.strLen(s)
+        slen := s.len()
         if slen == 0 {
             return
         }
@@ -127,7 +131,7 @@ pub {
     }
 
     func writeStderr(s: string) !void {
-        slen := bytes.strLen(s)
+        slen := s.len()
         if slen == 0 {
             return
         }
@@ -298,9 +302,13 @@ pub {
             return error(ERR_INVALID, "NUL byte in text line")
         }
         raw := lineBuf.toString()
-        rlen := bytes.strLen(raw)
-        if rlen > 0 && bytes.strByteAt(raw, rlen - 1) == '\r' {
-            return bytes.strSlice(raw, 0, rlen - 1)
+        rlen := raw.len()
+        if rlen > 0 && raw.byteAt(rlen - 1) == '\r' {
+            sOpt := raw.slice(0, rlen - 1)
+            if sOpt != null {
+                let sv: string = sOpt
+                return sv.copy()
+            }
         }
         raw
     }
@@ -373,23 +381,27 @@ pub {
             }
 
             let rawLine: string = lineBuf.toString()
-            llen := bytes.strLen(rawLine)
+            llen := rawLine.len()
             let cleanLine: string = rawLine
-            if llen > 0 && bytes.strByteAt(rawLine, llen - 1) == '\r' {
-                cleanLine = bytes.strSlice(rawLine, 0, llen - 1)
+            if llen > 0 && rawLine.byteAt(llen - 1) == '\r' {
+                sOpt := rawLine.slice(0, llen - 1)
+                if sOpt != null {
+                    let sv: string = sOpt
+                    cleanLine = sv.copy()
+                }
             }
             lineBuf.clear()
 
-            if bytes.strLen(cleanLine) == 0 {
+            if cleanLine.len() == 0 {
                 break
             }
 
-            if bytes.strLen(cleanLine) >= 15 {
+            if cleanLine.len() >= 15 {
                 let isCL: bool = true
                 let k: usize = 0
                 prefix := "content-length:"
                 while k < 15 {
-                    if bytes.asciiToLower(bytes.strByteAt(cleanLine, k)) != bytes.strByteAt(prefix, k) {
+                    if bytes.asciiToLower(cleanLine.byteAt(k)) != prefix.byteAt(k) {
                         isCL = false
                         break
                     }
@@ -415,7 +427,7 @@ pub {
     }
 
     func writeLspFrame(body: string) !void {
-        blen := bytes.strLen(body)
+        blen := body.len()
         let frame: bytes.Bytes = bytes.withCap(blen + 48)
         frame.appendStr("Content-Length: ")
         frame.appendU64(u64(blen))
@@ -494,20 +506,30 @@ pub {
 
     func readLines(path: string) !list.StrList {
         text := readFile(path)
-        let lines: list.StrList = bytes.strSplit(text, "\n")
-        let n: usize = lines.len()
-        if n == 0 {
+        let lines: list.StrList = list.newStrList()
+        if text.len() == 0 {
             return lines
         }
+        parts := text.split("\n")
+        let n: usize = parts.len()
         // Drop trailing empty line produced by final newline, and normalize CRLF -> LF.
-        if lines.get(n - 1) == "" {
-            _ := lines.pop()
+        if n > 0 && parts.get(n - 1) == "" {
             n = n - 1
         }
         let i: usize = 0
         while i < n {
-            if bytes.strLen(lines.get(i)) > 0 && bytes.strByteAt(lines.get(i), bytes.strLen(lines.get(i)) - 1) == '\r' {
-                lines.set(i, bytes.strSlice(lines.get(i), 0, bytes.strLen(lines.get(i)) - 1))
+            ln := parts.get(i)
+            lnLen := ln.len()
+            if lnLen > 0 && ln.byteAt(lnLen - 1) == '\r' {
+                sOpt := ln.slice(0, lnLen - 1)
+                if sOpt != null {
+                    let sv: string = sOpt
+                    lines.push(sv.copy())
+                } else {
+                    lines.push(ln.copy())
+                }
+            } else {
+                lines.push(ln.copy())
             }
             i = i + 1
         }
@@ -520,7 +542,7 @@ pub {
             return error(i32(0 - fd), "failed to open file for writing")
         }
         unsafe cp := __str_to_ptr(content)
-        w := writeAll(fd, cp, bytes.strLen(content))
+        w := writeAll(fd, cp, content.len())
         if w == error {
             unsafe __sys_close(fd)
             return error(w.code, w.msg.copy())
@@ -534,7 +556,7 @@ pub {
             return error(i32(0 - fd), "failed to open file for appending")
         }
         unsafe cp := __str_to_ptr(content)
-        w := writeAll(fd, cp, bytes.strLen(content))
+        w := writeAll(fd, cp, content.len())
         if w == error {
             unsafe __sys_close(fd)
             return error(w.code, w.msg.copy())
@@ -543,7 +565,7 @@ pub {
     }
 
     func copyFile(src: string, dst: string) !void {
-        if bytes.strLen(src) == 0 || bytes.strLen(dst) == 0 || isDir(src) {
+        if src.len() == 0 || dst.len() == 0 || isDir(src) {
             return error(ERR_INVALID, "invalid copyFile path")
         }
         unsafe inFd := __sys_open(src, O_RDONLY, 0)

@@ -5,7 +5,11 @@ import std/map
 import std/thread
 
 func testStatusHandler(req: http.Request) http.Response {
-    http.json(201, bytes.strConcat("{\"method\":\"", bytes.strConcat(req.method, "\"}")))
+    let sb: bytes.Bytes = bytes.withCap(32)
+    sb.appendStr("{\"method\":\"")
+    sb.appendStr(req.method)
+    sb.appendStr("\"}")
+    http.json(201, sb.toString())
 }
 
 @test
@@ -19,7 +23,7 @@ func test_std_http_client_validation_and_refused_conn() {
         r1 = http.response(0, "")
     }
     assert(r1Err, "empty url must fail cleanly")
-    assert(bytes.strLen(r1Msg) > 0, "expected error message on empty url")
+    assert(r1Msg.len() > 0, "expected error message on empty url")
 
     let r2Err: bool = false
     r2 := http.get("https://127.0.0.1/secure", timeoutMs: 500)
@@ -74,7 +78,7 @@ func test_std_http_client_validation_and_refused_conn() {
         badSrvErr = true
         badSrvMsg = badSrv.msg.copy()
         assert(badSrvErr, "invalid bind addr must return error")
-        assert(bytes.strLen(badSrvMsg) > 0, "expected listen error message")
+        assert(badSrvMsg.len() > 0, "expected listen error message")
         return
     }
     assert(false, "invalid bind addr must return error")
@@ -91,14 +95,14 @@ func test_std_http_server_loopback_and_closures() {
     tag :== "sibe-v1"
     srv.handle("GET", "/ping", func(req: http.Request) http.Response {
         _ :== req.query
-        http.text(200, bytes.strConcat("pong:", tag))
+        http.text(200, format("pong:{}", tag))
     })
     srv.handle("POST", "/echo", func(req: http.Request) http.Response {
         ctOpt := req.header("Content-Type")
         ct := if ctOpt != null : ctOpt ? "none"
         txtOpt := req.bodyText()
         txt := if txtOpt != null : txtOpt ? "<binary>"
-        http.response(200, bytes.strConcat(ct, bytes.strConcat("|", txt)), contentType: "text/plain")
+        http.response(200, format("{}|{}", ct, txt), contentType: "text/plain")
     })
     srv.handle("GET", "/fnref", testStatusHandler)
 
@@ -120,8 +124,8 @@ func test_std_http_server_loopback_and_closures() {
     assert(resp1Res != null, "client1 read eof")
     if resp1Res != null {
         let resp1: string = resp1Res
-        assert(bytes.strContains(resp1, "HTTP/1.1 200 OK"), "expected 200 OK")
-        assert(bytes.strContains(resp1, "pong:sibe-v1"), "expected captured tag in closure response")
+        assert(resp1.contains("HTTP/1.1 200 OK"), "expected 200 OK")
+        assert(resp1.contains("pong:sibe-v1"), "expected captured tag in closure response")
     }
 
     // 2. Live TCP HTTP/1.1 POST /echo with body + header lookup
@@ -139,7 +143,7 @@ func test_std_http_server_loopback_and_closures() {
         panic("client2 read failed")
     }
     c2.close()
-    assert(resp2Res != null && bytes.strContains(resp2Res, "application/json|{\"a\":123}"), "expected POST echo body")
+    assert(resp2Res != null && resp2Res.contains("application/json|{\"a\":123}"), "expected POST echo body")
 
     // 3. Function-pointer reference handler + 404 + 405
     c3Res := net.connect("127.0.0.1", port)
@@ -154,7 +158,7 @@ func test_std_http_server_loopback_and_closures() {
         panic("client3 read failed")
     }
     c3.close()
-    assert(resp3Res != null && bytes.strContains(resp3Res, "201 Created") && bytes.strContains(resp3Res, "\"method\":\"GET\""), "expected 201 JSON from named fn handler")
+    assert(resp3Res != null && resp3Res.contains("201 Created") && resp3Res.contains("\"method\":\"GET\""), "expected 201 JSON from named fn handler")
 
     c4Res := net.connect("127.0.0.1", port)
     if c4Res == error { panic("client4 connect failed") }
@@ -168,7 +172,7 @@ func test_std_http_server_loopback_and_closures() {
         panic("client4 read failed")
     }
     c4.close()
-    assert(resp4Res != null && bytes.strContains(resp4Res, "405 Method Not Allowed"), "expected 405")
+    assert(resp4Res != null && resp4Res.contains("405 Method Not Allowed"), "expected 405")
 
     c5Res := net.connect("127.0.0.1", port)
     if c5Res == error { panic("client5 connect failed") }
@@ -182,7 +186,7 @@ func test_std_http_server_loopback_and_closures() {
         panic("client5 read failed")
     }
     c5.close()
-    assert(resp5Res != null && bytes.strContains(resp5Res, "404 Not Found"), "expected 404")
+    assert(resp5Res != null && resp5Res.contains("404 Not Found"), "expected 404")
 
     srv.close()
 }
@@ -239,7 +243,7 @@ func test_std_http_binary_nul_bodies_and_header_rejection() {
     payload.push('C')
     payload.push('D')
 
-    binRes := http.postBytes(bytes.strConcat(baseUrl, "/bin"), &payload, timeoutMs: 1500)
+    binRes := http.postBytes(format("{}/bin", baseUrl), &payload, timeoutMs: 1500)
     if binRes == error { panic("http.postBytes with interior NUL must succeed: {}", binRes.msg) }
     let resp: http.Response = binRes
     assertEq(resp.status, i32(200))
@@ -254,7 +258,7 @@ func test_std_http_binary_nul_bodies_and_header_rejection() {
     assert(resp.bodyText() == null, "Response.bodyText() must reject NUL bytes")
 
     // 2. Clean text bodyText() returns exact string
-    txtRes := http.get(bytes.strConcat(baseUrl, "/txt"), timeoutMs: 1500)
+    txtRes := http.get(format("{}/txt", baseUrl), timeoutMs: 1500)
     if txtRes == error { panic("http.get /txt must succeed: {}", txtRes.msg) }
     let tr: http.Response = txtRes
     tOpt := tr.bodyText()
@@ -281,7 +285,7 @@ func test_std_http_binary_nul_bodies_and_header_rejection() {
         panic("read hdr response failed")
     }
     cHdr.close()
-    assert(hdrRespRes != null && bytes.strContains(hdrRespRes, "400 Bad Request"), "NUL in HTTP header value must return 400")
+    assert(hdrRespRes != null && hdrRespRes.contains("400 Bad Request"), "NUL in HTTP header value must return 400")
 
     // 4. NUL byte inside HTTP request line / header name must return 400 Bad Request
     cLineRes := net.connect("127.0.0.1", port)
@@ -300,7 +304,7 @@ func test_std_http_binary_nul_bodies_and_header_rejection() {
         panic("read line response failed")
     }
     cLine.close()
-    assert(lineRespRes != null && bytes.strContains(lineRespRes, "400 Bad Request"), "NUL in HTTP request target must return 400")
+    assert(lineRespRes != null && lineRespRes.contains("400 Bad Request"), "NUL in HTTP request target must return 400")
 
     _ :== worker.join()
 

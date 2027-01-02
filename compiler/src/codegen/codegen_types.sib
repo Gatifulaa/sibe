@@ -146,13 +146,13 @@ pub {
 }
 
 func strLessThan(a: string, b: string) bool {
-    la := bytes.strLen(a)
-    lb := bytes.strLen(b)
+    la := a.len()
+    lb := b.len()
     mn := if la < lb : la ? lb
     let i: usize = 0
     while i < mn {
-        ca := bytes.strByteAt(a, i)
-        cb := bytes.strByteAt(b, i)
+        ca := a.byteAt(i)
+        cb := b.byteAt(i)
         if ca != cb { return ca < cb }
         i = i + 1
     }
@@ -185,15 +185,15 @@ pub {
     }
 
     func strEndsWith(s: string, suffix: string) bool {
-        bytes.strEndsWith(s, suffix)
+        s.endsWith(suffix)
     }
 
     func strStartsWith(s: string, prefix: string) bool {
-        bytes.strStartsWith(s, prefix)
+        s.startsWith(prefix)
     }
 
     func strHasSub(s: string, needle: string) bool {
-        bytes.strContains(s, needle)
+        s.contains(needle)
     }
 
     func newFunctionContext(a: *mem.Arena, name: string, llvmName: string, retType: string, retSibe: *types.Type, implStruct: string) *FunctionContext {
@@ -297,11 +297,11 @@ pub {
     }
 
     func escapeLLVMString(a: *mem.Arena, s: string) string {
-        slen := bytes.strLen(s)
+        slen := s.len()
         b := arena_list.newArenaBuf(a, slen + 8)
         let i: usize = 0
         while i < slen {
-            c := bytes.strByteAt(s, i)
+            c := s.byteAt(i)
             if c >= 32 && c <= 126 && c != '"' && c != '\\' {
                 b.push(c)
             } else {
@@ -327,11 +327,11 @@ pub {
     }
 
     func parseFloatVal(s: string) f64 {
-        slen := bytes.strLen(s)
+        slen := s.len()
         let i: usize = 0
         let intPart: f64 = 0.0
         while i < slen {
-            ch := bytes.strByteAt(s, i)
+            ch := s.byteAt(i)
             if ch == '_' {
                 i = i + 1
                 continue
@@ -348,7 +348,7 @@ pub {
         let fracPart: f64 = 0.0
         let div: f64 = 10.0
         while i < slen {
-            ch := bytes.strByteAt(s, i)
+            ch := s.byteAt(i)
             if ch == '_' {
                 i = i + 1
                 continue
@@ -377,9 +377,9 @@ pub {
         if !strStartsWith(hexStr, "0x") { return hexStr }
         let bits: u64 = 0
         let i: usize = 2
-        slen := bytes.strLen(hexStr)
+        slen := hexStr.len()
         while i < slen {
-            ch := bytes.strByteAt(hexStr, i)
+            ch := hexStr.byteAt(i)
             let d: u64 = 0
             if ch >= '0' && ch <= '9' { d = u64(ch - '0') }
             else if ch >= 'A' && ch <= 'F' { d = u64(ch - 'A' + 10) }
@@ -395,15 +395,15 @@ pub {
     }
 
     func parseIntU128(s: string, okOut: *bool) u128 {
-        slen := bytes.strLen(s)
+        slen := s.len()
         if slen == 0 {
             *okOut = false
             return 0
         }
         let base: u128 = 10
         let i: usize = 0
-        if slen >= 2 && bytes.strByteAt(s, 0) == '0' {
-            c1 := bytes.strByteAt(s, 1)
+        if slen >= 2 && s.byteAt(0) == '0' {
+            c1 := s.byteAt(1)
             if c1 == 'x' || c1 == 'X' {
                 base = 16
                 i = 2
@@ -418,7 +418,7 @@ pub {
         let val: u128 = 0
         let anyDigit: bool = false
         while i < slen {
-            ch := bytes.strByteAt(s, i)
+            ch := s.byteAt(i)
             if ch == '_' {
                 i = i + 1
                 continue
@@ -567,7 +567,7 @@ pub impl CodeGen {
     }
 
     func mangleName(cg: *CodeGen, pkg: string, name: string) string {
-        if bytes.strLen(pkg) == 0 { return name }
+        if pkg.len() == 0 { return name }
         b := arena_list.newArenaBuf(cg.arena, 32)
         b.appendStr(pkg)
         b.push('_')
@@ -576,7 +576,7 @@ pub impl CodeGen {
     }
 
     func lookupStruct(cg: *CodeGen, pkgIn: string, name: string) ?*ast.StructDecl {
-        pkg := if bytes.strLen(pkgIn) == 0 : cg.packageName ? pkgIn
+        pkg := if pkgIn.len() == 0 : cg.packageName ? pkgIn
         k := cg.mangleName(pkg, name)
         v1 := cg.structTypes.get(k)
         if v1 != null {
@@ -601,7 +601,7 @@ pub impl CodeGen {
     }
 
     func lookupEnum(cg: *CodeGen, pkgIn: string, name: string) ?*ast.EnumDecl {
-        pkg := if bytes.strLen(pkgIn) == 0 : cg.packageName ? pkgIn
+        pkg := if pkgIn.len() == 0 : cg.packageName ? pkgIn
         k := cg.mangleName(pkg, name)
         v1 := cg.enumTypes.get(k)
         if v1 != null {
@@ -630,7 +630,7 @@ pub impl CodeGen {
     }
 
     func resolveSibeTypeInPkg(cg: *CodeGen, astType: ast.TypeId, pkgIn: string) *types.Type {
-        pkg := if bytes.strLen(pkgIn) == 0 : cg.packageName ? pkgIn
+        pkg := if pkgIn.len() == 0 : cg.packageName ? pkgIn
         if ast.isNoType(astType) {
             return types.makePrimType(cg.arena, types.KIND_VOID, "void", 0, false, false, false)
         }
@@ -675,17 +675,17 @@ pub impl CodeGen {
             let p: *types.Type = prim
             return p
         }
-        if bytes.strLen(tn.pkg) > 0 {
+        if tn.pkg.len() > 0 {
             if cg.lookupEnum(tn.pkg, tn.name) != null {
                 return types.makeCompositeType(cg.arena, types.KIND_ENUM, tn.name, tn.pkg, null, 0)
             }
             return types.makeCompositeType(cg.arena, types.KIND_STRUCT, tn.name, tn.pkg, null, 0)
         }
-        dot := bytes.strIndexOfByte(tn.name, '.')
-        if dot >= 0 {
-            idx := dot as usize
+        dotOpt := tn.name.indexOf(".")
+        if dotOpt != null {
+            let idx: usize = dotOpt
             pPart := arena_list.arenaSlice(cg.arena, tn.name, 0, idx)
-            nPart := arena_list.arenaSlice(cg.arena, tn.name, idx + 1, bytes.strLen(tn.name))
+            nPart := arena_list.arenaSlice(cg.arena, tn.name, idx + 1, tn.name.len())
             if cg.lookupEnum(pPart, nPart) != null {
                 return types.makeCompositeType(cg.arena, types.KIND_ENUM, nPart, pPart, null, 0)
             }
@@ -761,7 +761,7 @@ pub impl CodeGen {
             return b.toString()
         }
         if t.kind == types.KIND_STRUCT || t.kind == types.KIND_ENUM {
-            pkg := if bytes.strLen(t.pkg) == 0 : cg.packageName ? t.pkg
+            pkg := if t.pkg.len() == 0 : cg.packageName ? t.pkg
             b := arena_list.newArenaBuf(cg.arena, 32)
             b.push('%')
             b.appendStr(pkg)
@@ -791,7 +791,7 @@ pub impl CodeGen {
             return b.toString()
         }
         if t.kind == types.KIND_GENERIC {
-            if bytes.strStartsWith(t.name, "Map<") {
+            if t.name.startsWith("Map<") {
                 return "{ ptr, ptr, ptr, i64, i64, i64, i64, i64 }"
             }
             return "{ ptr, i64, i64 }"
@@ -853,7 +853,7 @@ pub impl CodeGen {
         }
         if t.kind == types.KIND_GENERIC {
             *alignOut = 8
-            if bytes.strStartsWith(t.name, "Map<") {
+            if t.name.startsWith("Map<") {
                 return 64
             }
             return 24
@@ -900,7 +900,7 @@ pub impl CodeGen {
             return alignUp(off, maxA)
         }
         if t.kind == types.KIND_STRUCT {
-            pkg := if bytes.strLen(t.pkg) == 0 : cg.packageName ? t.pkg
+            pkg := if t.pkg.len() == 0 : cg.packageName ? t.pkg
             stOpt := cg.lookupStruct(pkg, t.name)
             if stOpt == null {
                 *alignOut = 1
@@ -926,7 +926,7 @@ pub impl CodeGen {
             return alignUp(off, maxA)
         }
         if t.kind == types.KIND_ENUM {
-            pkg := if bytes.strLen(t.pkg) == 0 : cg.packageName ? t.pkg
+            pkg := if t.pkg.len() == 0 : cg.packageName ? t.pkg
             enOpt := cg.lookupEnum(pkg, t.name)
             if enOpt == null {
                 *alignOut = 4
@@ -994,26 +994,36 @@ pub impl CodeGen {
         if llvmTy == "ptr" { return i64(target.pointerBits(cg.tgt) / 8) }
         if llvmTy == "i128" { return 16 }
         if strEndsWith(llvmTy, "*") { return i64(target.pointerBits(cg.tgt) / 8) }
-        tlen := bytes.strLen(llvmTy)
+        tlen := llvmTy.len()
         if strStartsWith(llvmTy, "{ ") && strEndsWith(llvmTy, " }") && tlen > 4 {
             inner := arena_list.arenaSlice(cg.arena, llvmTy, 2, tlen - 2)
             let maxA: i64 = 1
             let pos: usize = 0
-            let ilen: usize = bytes.strLen(inner)
+            let ilen: usize = inner.len()
             while pos < ilen {
-                nextC := bytes.strIndexOfFrom(inner, ", ", pos)
-                let part: string = if nextC >= 0 : arena_list.arenaSlice(cg.arena, inner, pos, nextC as usize) ? arena_list.arenaSlice(cg.arena, inner, pos, ilen)
+                tailOpt := inner.slice(pos, ilen)
+                let nextCOpt: ?usize = null
+                if tailOpt != null {
+                    let tail: string = tailOpt
+                    relOpt := tail.indexOf(", ")
+                    if relOpt != null {
+                        let rel: usize = relOpt
+                        nextCOpt = pos + rel
+                    }
+                }
+                let part: string = if nextCOpt != null : arena_list.arenaSlice(cg.arena, inner, pos, nextCOpt) ? arena_list.arenaSlice(cg.arena, inner, pos, ilen)
                 let pa: i64 = cg.typeAlignDepth(part, depth + 1)
                 if pa > maxA { maxA = pa }
-                if nextC < 0 { break }
-                pos = (nextC as usize) + 2
+                if nextCOpt == null { break }
+                let nc: usize = nextCOpt
+                pos = nc + 2
             }
             return maxA
         }
         if strStartsWith(llvmTy, "[") && strHasSub(llvmTy, " x ") {
-            xp := bytes.strIndexOfFrom(llvmTy, " x ", 0)
-            if xp >= 0 {
-                xidx := xp as usize
+            xpOpt := llvmTy.indexOf(" x ")
+            if xpOpt != null {
+                let xidx: usize = xpOpt
                 elemTy := arena_list.arenaSlice(cg.arena, llvmTy, xidx + 3, tlen - 1)
                 return cg.typeAlignDepth(elemTy, depth + 1)
             }
@@ -1026,7 +1036,7 @@ pub impl CodeGen {
                 let pkg: string = cg.packageName
                 suf := arena_list.arenaConcat(cg.arena, "_", st.name)
                 if strEndsWith(key, suf) {
-                    pkg = arena_list.arenaSlice(cg.arena, key, 0, bytes.strLen(key) - bytes.strLen(suf))
+                    pkg = arena_list.arenaSlice(cg.arena, key, 0, key.len() - suf.len())
                 }
                 let maxAlign: i64 = 1
                 let i: usize = 0
@@ -1044,7 +1054,7 @@ pub impl CodeGen {
                 let pkg: string = cg.packageName
                 suf := arena_list.arenaConcat(cg.arena, "_", en.name)
                 if strEndsWith(key, suf) {
-                    pkg = arena_list.arenaSlice(cg.arena, key, 0, bytes.strLen(key) - bytes.strLen(suf))
+                    pkg = arena_list.arenaSlice(cg.arena, key, 0, key.len() - suf.len())
                 }
                 let ea: i64 = 4
                 _ := cg.enumLayout(pkg, en, depth + 1, &ea)
@@ -1223,7 +1233,7 @@ pub impl CodeGen {
         if curOpt != null {
             let c: *types.Type = curOpt
             if c.kind == types.KIND_STRUCT || c.kind == types.KIND_ENUM {
-                depPkg := if bytes.strLen(c.pkg) == 0 : defPkg ? c.pkg
+                depPkg := if c.pkg.len() == 0 : defPkg ? c.pkg
                 b := arena_list.newArenaBuf(cg.arena, 32)
                 b.push('%')
                 b.appendStr(depPkg)
@@ -1250,7 +1260,7 @@ pub impl CodeGen {
         let pi: usize = 0
         while pi < programs.len() {
             unsafe prog := programs.get(pi) as *ast.Program
-            pkg := if bytes.strLen(prog.packageName) == 0 : cg.packageName ? prog.packageName
+            pkg := if prog.packageName.len() == 0 : cg.packageName ? prog.packageName
             let si: usize = 0
             while si < prog.structs.len() {
                 s := prog.structs.get(si)
@@ -1381,14 +1391,14 @@ pub impl CodeGen {
         b.appendStr(" @")
         if fn.isExtern {
             b.appendStr(fn.name)
-        } else if bytes.strLen(typeName) > 0 {
+        } else if typeName.len() > 0 {
             b.appendStr(cg.mangleName(pkg, arena_list.arenaConcat(cg.arena, arena_list.arenaConcat(cg.arena, typeName, "_"), fn.name)))
         } else {
             b.appendStr(cg.mangleName(pkg, fn.name))
         }
         b.push('(')
         let needComma: bool = false
-        if bytes.strLen(typeName) > 0 {
+        if typeName.len() > 0 {
             let hasExplicit: bool = false
             if fn.params.len() > 0 {
                 p0 := fn.params.get(0)
@@ -1694,7 +1704,7 @@ pub impl CodeGen {
         unsafe sg := arena_list.arenaAllocZeroed(cg.arena, sizeof(StringGlobal)) as *StringGlobal
         sg.name = nb.toString()
         sg.value = arena_list.arenaDupStr(cg.arena, val)
-        sg.length = bytes.strLen(val) + 1
+        sg.length = val.len() + 1
         cg.stringGlobals.set(escKey.copy(), sg)
         unsafe cg.stringOrder.push(__str_to_ptr(escKey))
         sg

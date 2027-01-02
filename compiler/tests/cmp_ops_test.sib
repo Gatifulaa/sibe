@@ -15,8 +15,8 @@ func assertCmpE0205(src: string, name: string) {
     assert(an.errors.len() >= 1, name)
     if an.errors.len() >= 1 {
         unsafe msg := __ptr_to_str(an.errors.get(0))
-        assert(bytes.strContains(msg, "E0205"), name)
-        assert(bytes.strContains(msg, "note:"), name)
+        assert(msg.contains("E0205"), name)
+        assert(msg.contains("note:"), name)
     }
     unsafe a.destroy()
 }

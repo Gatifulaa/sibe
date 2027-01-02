@@ -70,7 +70,7 @@ pub {
         ent := if k == "lib" : "src/lib.sib" ? "src/main.sib"
         authors := arena_list.newArenaList(a, 4)
         at := arena_list.arenaTrim(a, author)
-        if bytes.strLen(at) > 0 {
+        if at.len() > 0 {
             unsafe authors.push(__str_to_ptr(arena_list.arenaDupStr(a, at)))
         }
         m.ok = true
@@ -95,27 +95,27 @@ pub {
     }
 
     func isLocalDepSpec(spec: string) bool {
-        n := bytes.strLen(spec)
+        n := spec.len()
         if n == 0 { return false }
-        b0 := bytes.strByteAt(spec, 0)
+        b0 := spec.byteAt(0)
         if b0 == '.' || b0 == '/' || b0 == '\\' {
             return true
         }
-        if bytes.strContains(spec, "/") || bytes.strContains(spec, "\\") {
+        if spec.contains("/") || spec.contains("\\") {
             return true
         }
-        if n >= 2 && bytes.strByteAt(spec, 1) == ':' {
+        if n >= 2 && spec.byteAt(1) == ':' {
             return true
         }
         false
     }
 
     func toLowerAsciiStr(a: *mem.Arena, s: string) string {
-        n := bytes.strLen(s)
+        n := s.len()
         b := arena_list.newArenaBuf(a, n + 1)
         let i: usize = 0
         while i < n {
-            ch := bytes.strByteAt(s, i)
+            ch := s.byteAt(i)
             if ch >= 'A' && ch <= 'Z' {
                 b.push(ch + 32)
             } else {
@@ -127,7 +127,7 @@ pub {
     }
 
     func isNativeDepSpec(spec: string) bool {
-        n := bytes.strLen(spec)
+        n := spec.len()
         if n == 0 { return false }
         if spec == "static" || spec == "STATIC" || spec == "Static" ||
            spec == "system" || spec == "SYSTEM" || spec == "System" ||
@@ -135,9 +135,9 @@ pub {
            spec == "shared" || spec == "SHARED" || spec == "Shared" {
             return true
         }
-        bytes.strEndsWith(spec, ".lib") || bytes.strEndsWith(spec, ".LIB") ||
-        bytes.strEndsWith(spec, ".a") || bytes.strEndsWith(spec, ".so") ||
-        bytes.strEndsWith(spec, ".dylib") || bytes.strEndsWith(spec, ".dll") || bytes.strEndsWith(spec, ".DLL")
+        spec.endsWith(".lib") || spec.endsWith(".LIB") ||
+        spec.endsWith(".a") || spec.endsWith(".so") ||
+        spec.endsWith(".dylib") || spec.endsWith(".dll") || spec.endsWith(".DLL")
     }
 }
 
@@ -160,14 +160,14 @@ func makeErrManifest(a: *mem.Arena, filename: string, line: i64, msg: string) *M
 }
 
 func stripBlockComments(a: *mem.Arena, src: string, errOut: *string, errLineOut: *i64) string {
-    n := bytes.strLen(src)
+    n := src.len()
     buf := arena_list.newArenaBuf(a, n + 16)
     let line: i64 = 1
     let inBlock: bool = false
     let startLine: i64 = 1
     let i: usize = 0
     while i < n {
-        ch := bytes.strByteAt(src, i)
+        ch := src.byteAt(i)
         if inBlock {
             if ch == '\n' {
                 line = line + 1
@@ -175,7 +175,7 @@ func stripBlockComments(a: *mem.Arena, src: string, errOut: *string, errLineOut:
                 i = i + 1
                 continue
             }
-            if ch == '*' && i + 1 < n && bytes.strByteAt(src, i + 1) == '/' {
+            if ch == '*' && i + 1 < n && src.byteAt(i + 1) == '/' {
                 inBlock = false
                 buf.push(' ')
                 buf.push(' ')
@@ -186,7 +186,7 @@ func stripBlockComments(a: *mem.Arena, src: string, errOut: *string, errLineOut:
             i = i + 1
             continue
         }
-        if ch == '/' && i + 1 < n && bytes.strByteAt(src, i + 1) == '*' {
+        if ch == '/' && i + 1 < n && src.byteAt(i + 1) == '*' {
             inBlock = true
             startLine = line
             buf.push(' ')
@@ -209,11 +209,11 @@ func stripBlockComments(a: *mem.Arena, src: string, errOut: *string, errLineOut:
 }
 
 func stripLineComment(a: *mem.Arena, line: string) string {
-    n := bytes.strLen(line)
+    n := line.len()
     let i: usize = 0
     while i + 1 < n {
-        if bytes.strByteAt(line, i) == '/' && bytes.strByteAt(line, i + 1) == '/' {
-            if i > 0 && bytes.strByteAt(line, i - 1) == ':' {
+        if line.byteAt(i) == '/' && line.byteAt(i + 1) == '/' {
+            if i > 0 && line.byteAt(i - 1) == ':' {
                 i = i + 2
                 continue
             }
@@ -226,15 +226,15 @@ func stripLineComment(a: *mem.Arena, line: string) string {
 
 func parseAuthorsInto(a: *mem.Arena, list: *arena_list.ArenaList, val: string) {
     list.clear()
-    n := bytes.strLen(val)
+    n := val.len()
     let pos: usize = 0
     while pos <= n {
         let end: usize = pos
-        while end < n && bytes.strByteAt(val, end) != ',' {
+        while end < n && val.byteAt(end) != ',' {
             end = end + 1
         }
         seg := arena_list.arenaTrim(a, arena_list.arenaSlice(a, val, pos, end))
-        if bytes.strLen(seg) > 0 {
+        if seg.len() > 0 {
             unsafe list.push(__str_to_ptr(seg))
         }
         pos = end + 1
@@ -335,7 +335,7 @@ pub {
         let blockErr: string = ""
         let blockLine: i64 = 0
         cleaned := stripBlockComments(a, src, &blockErr, &blockLine)
-        if bytes.strLen(blockErr) > 0 {
+        if blockErr.len() > 0 {
             return makeErrManifest(a, filename, blockLine, blockErr)
         }
 
@@ -352,24 +352,24 @@ pub {
         let sec: i32 = SEC_NONE
         let seenPkg: bool = false
         let lineNum: i64 = 1
-        let n: usize = bytes.strLen(cleaned)
+        let n: usize = cleaned.len()
         let pos: usize = 0
 
         while pos <= n {
             let lineEnd: usize = pos
-            while lineEnd < n && bytes.strByteAt(cleaned, lineEnd) != '\n' {
+            while lineEnd < n && cleaned.byteAt(lineEnd) != '\n' {
                 lineEnd = lineEnd + 1
             }
             rawLine := arena_list.arenaSlice(a, cleaned, pos, lineEnd)
             noComment := stripLineComment(a, rawLine)
             line := arena_list.arenaTrim(a, noComment)
 
-            if bytes.strLen(line) > 0 {
-                if (bytes.strContains(line, "{") || bytes.strContains(line, "}")) && !bytes.strContains(line, "://") {
+            if line.len() > 0 {
+                if (line.contains("{") || line.contains("}")) && !line.contains("://") {
                     return makeErrManifest(a, filename, lineNum, "unexpected brace in .gtt manifest")
                 }
-                if bytes.strByteAt(line, 0) == '@' {
-                    hdr := arena_list.arenaTrim(a, arena_list.arenaSlice(a, line, 1, bytes.strLen(line)))
+                if line.byteAt(0) == '@' {
+                    hdr := arena_list.arenaTrim(a, arena_list.arenaSlice(a, line, 1, line.len()))
                     if hdr == "app" {
                         if seenPkg && m.pkg.kind != "app" {
                             return makeErrManifest(a, filename, lineNum, "manifest cannot declare both @app and @lib")
@@ -403,8 +403,8 @@ pub {
                         return makeErrManifest(a, filename, lineNum, "key-value entry outside any @section")
                     }
                     let colon: usize = 0
-                    llen := bytes.strLen(line)
-                    while colon < llen && bytes.strByteAt(line, colon) != ':' {
+                    llen := line.len()
+                    while colon < llen && line.byteAt(colon) != ':' {
                         colon = colon + 1
                     }
                     if colon >= llen {
@@ -412,17 +412,17 @@ pub {
                     }
                     key := arena_list.arenaTrim(a, arena_list.arenaSlice(a, line, 0, colon))
                     val := arena_list.arenaTrim(a, arena_list.arenaSlice(a, line, colon + 1, llen))
-                    if bytes.strLen(key) == 0 {
+                    if key.len() == 0 {
                         return makeErrManifest(a, filename, lineNum, "empty key before ':'")
                     }
 
                     if sec == SEC_APP || sec == SEC_LIB {
                         fErr := applyPkgField(a, &m.pkg, key, val)
-                        if bytes.strLen(fErr) > 0 {
+                        if fErr.len() > 0 {
                             return makeErrManifest(a, filename, lineNum, fErr)
                         }
                     } else if sec == SEC_DEPS {
-                        if bytes.strLen(val) == 0 {
+                        if val.len() == 0 {
                             return makeErrManifest(a, filename, lineNum, "dependency missing version constraint or local path")
                         }
                         loc := isLocalDepSpec(val)
@@ -441,13 +441,13 @@ pub {
                         m.deps.push(dep)
                     } else if sec == SEC_RELEASE {
                         pErr := applyProfField(a, &m.rel, key, val)
-                        if bytes.strLen(pErr) > 0 { return makeErrManifest(a, filename, lineNum, pErr) }
+                        if pErr.len() > 0 { return makeErrManifest(a, filename, lineNum, pErr) }
                     } else if sec == SEC_DEV {
                         pErr := applyProfField(a, &m.dev, key, val)
-                        if bytes.strLen(pErr) > 0 { return makeErrManifest(a, filename, lineNum, pErr) }
+                        if pErr.len() > 0 { return makeErrManifest(a, filename, lineNum, pErr) }
                     } else if sec == SEC_NO_OPT {
                         pErr := applyProfField(a, &m.noOpt, key, val)
-                        if bytes.strLen(pErr) > 0 { return makeErrManifest(a, filename, lineNum, pErr) }
+                        if pErr.len() > 0 { return makeErrManifest(a, filename, lineNum, pErr) }
                     }
                 }
             }
@@ -460,7 +460,7 @@ pub {
         if !seenPkg {
             return makeErrManifest(a, filename, 0, "missing @app or @lib header")
         }
-        if bytes.strLen(m.pkg.version) > 0 {
+        if m.pkg.version.len() > 0 {
             sv := semver.parseSemVer(a, m.pkg.version)
             if !sv.ok {
                 return makeErrManifest(a, filename, 0, arena_list.arenaConcat(a, "invalid package version: ", sv.err))
@@ -480,8 +480,8 @@ pub {
     func setDependency(a: *mem.Arena, m: *Manifest, name: string, spec: string) string {
         nt := arena_list.arenaTrim(a, name)
         st := arena_list.arenaTrim(a, spec)
-        if bytes.strLen(nt) == 0 { return "dependency name cannot be empty" }
-        if bytes.strLen(st) == 0 { return "dependency requires version constraint or local path" }
+        if nt.len() == 0 { return "dependency name cannot be empty" }
+        if st.len() == 0 { return "dependency requires version constraint or local path" }
         loc := isLocalDepSpec(st)
         nat := isNativeDepSpec(st)
         if !loc && !nat {
@@ -514,23 +514,23 @@ pub {
         buf := arena_list.newArenaBuf(a, 512)
         k := if m.pkg.kind == "lib" : "@lib" ? "@app"
         buf.appendLine(k)
-        if bytes.strLen(m.pkg.name) > 0 {
+        if m.pkg.name.len() > 0 {
             buf.appendStr("name: ")
             buf.appendLine(m.pkg.name)
         }
-        if bytes.strLen(m.pkg.description) > 0 {
+        if m.pkg.description.len() > 0 {
             buf.appendStr("description: ")
             buf.appendLine(m.pkg.description)
         }
-        if bytes.strLen(m.pkg.version) > 0 {
+        if m.pkg.version.len() > 0 {
             buf.appendStr("version: ")
             buf.appendLine(m.pkg.version)
         }
-        if bytes.strLen(m.pkg.syntax) > 0 {
+        if m.pkg.syntax.len() > 0 {
             buf.appendStr("syntax: ")
             buf.appendLine(m.pkg.syntax)
         }
-        if bytes.strLen(m.pkg.entry) > 0 {
+        if m.pkg.entry.len() > 0 {
             buf.appendStr("entry: ")
             buf.appendLine(m.pkg.entry)
         }
@@ -545,11 +545,11 @@ pub {
             }
             buf.push('\n')
         }
-        if bytes.strLen(m.pkg.license) > 0 {
+        if m.pkg.license.len() > 0 {
             buf.appendStr("license: ")
             buf.appendLine(m.pkg.license)
         }
-        if bytes.strLen(m.pkg.homepage) > 0 {
+        if m.pkg.homepage.len() > 0 {
             buf.appendStr("homepage: ")
             buf.appendLine(m.pkg.homepage)
         }

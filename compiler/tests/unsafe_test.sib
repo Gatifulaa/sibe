@@ -11,7 +11,7 @@ func assertHasErr(a: *mem.Arena, src: string, name: string, code: string) {
     an := sema.newAnalyzer(a, "Main")
     sema.analyzeProgram(an, prog)
     assert(an.errors.len() >= 1, name)
-    unsafe assert(bytes.strContains(__ptr_to_str(an.errors.get(0)), code), name)
+    unsafe assert(__ptr_to_str(an.errors.get(0)).contains(code), name)
 }
 
 func assertOk(a: *mem.Arena, src: string, name: string) {

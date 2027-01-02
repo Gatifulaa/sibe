@@ -25,7 +25,7 @@ func test_const_int_overflow_compile_error() {
         an := sema.newAnalyzer(a, "Main")
         sema.analyzeProgram(an, prog)
         assert(an.errors.len() >= 1, "expected E0210")
-        unsafe assert(bytes.strContains(__ptr_to_str(an.errors.get(0)), "E0210"), "expected E0210 code")
+        unsafe assert(__ptr_to_str(an.errors.get(0)).contains("E0210"), "expected E0210 code")
         i = i + 1
     }
     unsafe a.destroy()

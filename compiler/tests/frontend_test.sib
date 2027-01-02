@@ -28,16 +28,16 @@ func test_frontend_diag_snippet_formatting() {
     let a: *mem.Arena = &raw
     src := "func f() {\n    bad_call()\n}\n"
     out := diag.formatError(a, "sample.sib", "E0109", "resolution", 2, 5, src, "undefined function", "not found", "define bad_call")
-    assert(bytes.strContains(out, "sample.sib:2:5: error[E0109] (resolution): undefined function"), "header mismatch")
-    assert(bytes.strContains(out, "bad_call()"), "source line snippet missing")
-    assert(bytes.strContains(out, "try: define bad_call"), "try hint missing")
+    assert(out.contains("sample.sib:2:5: error[E0109] (resolution): undefined function"), "header mismatch")
+    assert(out.contains("bad_call()"), "source line snippet missing")
+    assert(out.contains("try: define bad_call"), "try hint missing")
 
     ctx := diag.formatStyledErrorWithContext(a, "sample.sib", "E0620", "ownership", 3, 5, 2, 13, "value moved here", "func f() {\n    consume(buf)\n    buf.len()\n}\n", "cannot use 'buf' after passing ownership to 'consume'", "used after move", "consume(buf.copy())")
-    assert(bytes.strContains(ctx, "E0620"), "error code missing")
-    assert(bytes.strContains(ctx, "sample.sib:3:5"), "new '>' location marker missing")
-    assert(bytes.strContains(ctx, "^^^"), "primary caret underline missing")
-    assert(bytes.strContains(ctx, "~~~"), "secondary context tilde underline missing")
-    assert(bytes.strContains(ctx, "consume(buf.copy())"), "try suggestion missing")
+    assert(ctx.contains("E0620"), "error code missing")
+    assert(ctx.contains("sample.sib:3:5"), "new '>' location marker missing")
+    assert(ctx.contains("^^^"), "primary caret underline missing")
+    assert(ctx.contains("~~~"), "secondary context tilde underline missing")
+    assert(ctx.contains("consume(buf.copy())"), "try suggestion missing")
     unsafe a.destroy()
 }
 
@@ -75,7 +75,7 @@ func test_diag_1_50_1000_errors_no_quadratic_hang() {
     // 1 error at line 1000
     t1 := time.nowMs()
     e1 := diag.formatStyledError(a, "big.sib", "E0202", "type", 1000, 38, src, "type mismatch", "bad", "fix it")
-    assert(bytes.strContains(e1, "type mismatch"), "1 err msg")
+    assert(e1.contains("type mismatch"), "1 err msg")
     assert(time.nowMs() - t1 < 500, "1 err must finish in < 500ms")
 
     // 50 errors at line 1000
@@ -83,7 +83,7 @@ func test_diag_1_50_1000_errors_no_quadratic_hang() {
     let i: usize = 0
     while i < 50 {
         e := diag.formatStyledError(a, "big.sib", "E0202", "type", 1000, 38, src, "type mismatch", "bad", "fix it")
-        assert(bytes.strLen(e) > usize(0), "50 err non-empty")
+        assert(e.len() > usize(0), "50 err non-empty")
         i = i + 1
     }
     assert(time.nowMs() - t50 < 1000, "50 errs must finish in < 1000ms")
@@ -93,7 +93,7 @@ func test_diag_1_50_1000_errors_no_quadratic_hang() {
     i = 0
     while i < 1000 {
         e := diag.formatStyledError(a, "big.sib", "E0202", "type", i + 1, 10, src, "type mismatch", "bad", "fix it")
-        assert(bytes.strLen(e) > usize(0), "1000 err non-empty")
+        assert(e.len() > usize(0), "1000 err non-empty")
         i = i + 1
     }
     assert(time.nowMs() - t1000 < 2000, "1000 errs must finish in < 2000ms")

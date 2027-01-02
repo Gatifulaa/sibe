@@ -246,17 +246,17 @@ impl Parser {
                         elemTxt = "*T"
                         if !ast.isNoType(elNode.elem) {
                             inn := ast.getType(p.prog.astArena, elNode.elem)
-                            if bytes.strLen(inn.name) > 0 {
+                            if inn.name.len() > 0 {
                                 elemTxt = arena_list.arenaConcat(p.arena, "*", inn.name)
                             }
                         }
-                    } else if bytes.strLen(elNode.name) > 0 {
+                    } else if elNode.name.len() > 0 {
                         elemTxt = arena_list.arenaDupStr(p.arena, elNode.name)
                     }
                 }
                 tryTy := arena_list.arenaConcat(p.arena, "[", arena_list.arenaConcat(p.arena, elemTxt, arena_list.arenaConcat(p.arena, "; ", arena_list.arenaConcat(p.arena, nTok.lexeme, "]"))))
                 rawArrLen := arena_list.arenaConcat(p.arena, "[", arena_list.arenaConcat(p.arena, nTok.lexeme, arena_list.arenaConcat(p.arena, "]", elemTxt)))
-                fullTry := diag.replaceSpanInLine(p.arena, p.prog.source, tok.line, tok.col, bytes.strLen(rawArrLen), tryTy)
+                fullTry := diag.replaceSpanInLine(p.arena, p.prog.source, tok.line, tok.col, rawArrLen.len(), tryTy)
                 p.addErrCodeHelp(tok, "E0101", "cannot place the array size before the element type", fullTry)
                 p.depth = p.depth - 1
                 unsafe tn := arena_list.arenaAllocZeroed(p.arena, sizeof(ast.TypeNode)) as *ast.TypeNode
@@ -469,7 +469,7 @@ impl Parser {
                     continue
                 }
                 path := p.parseImportPath()
-                if bytes.strLen(path) > 0 {
+                if path.len() > 0 {
                     unsafe imp.aliases.push(__str_to_ptr(path))
                 }
                 if p.pos == beforePos {
@@ -776,14 +776,14 @@ impl Parser {
                 bp := p.pos
                 let itemPub: bool = isPub
                 let itemDoc: string = doc
-                if bytes.strLen(p.cur().doc) > 0 {
+                if p.cur().doc.len() > 0 {
                     let dt: *lexer.Token = p.cur()
                     itemDoc = arena_list.arenaDupStr(p.arena, dt.doc)
                 }
                 if p.atKind(lexer.TOK_PUB) {
                     p.advance()
                     itemPub = true
-                    if bytes.strLen(p.cur().doc) > 0 {
+                    if p.cur().doc.len() > 0 {
                         let dt2: *lexer.Token = p.cur()
                         itemDoc = arena_list.arenaDupStr(p.arena, dt2.doc)
                     }
@@ -1792,7 +1792,7 @@ impl Parser {
         if p.atKind(lexer.TOK_PUB) {
             p.advance()
             isPub = true
-            if bytes.strLen(p.cur().doc) > 0 {
+            if p.cur().doc.len() > 0 {
                 let dt1: *lexer.Token = p.cur()
                 doc = arena_list.arenaDupStr(p.arena, dt1.doc)
             }
@@ -1856,7 +1856,7 @@ impl Parser {
         }
         if k == lexer.TOK_AT {
             atTok := p.advance()
-            let attrDoc: string = if bytes.strLen(doc) > 0 : doc ? atTok.doc
+            let attrDoc: string = if doc.len() > 0 : doc ? atTok.doc
             if !p.atKind(lexer.TOK_IDENT) || p.cur().lexeme != "test" {
                 p.addErr(p.cur(), "unknown attribute (expected '@test')")
                 p.syncTop(outerPub)
@@ -1867,7 +1867,7 @@ impl Parser {
             if p.atKind(lexer.TOK_PUB) {
                 pt := p.advance()
                 fnPub = true
-                if bytes.strLen(pt.doc) > 0 { attrDoc = pt.doc }
+                if pt.doc.len() > 0 { attrDoc = pt.doc }
             }
             if !p.atKind(lexer.TOK_FUNC) {
                 p.addErr(p.cur(), "expected 'func' after '@test'")
@@ -2012,7 +2012,7 @@ func test_parser_declaration_syntax_enforcement() {
         assert(bp.errors.len() > 0, "expected declaration syntax error")
         pe := bp.errors.get(0)
         assertEq(pe.code, "E0102")
-        assert(bytes.strLen(pe.help) > 0, "expected help hint on E0102")
+        assert(pe.help.len() > 0, "expected help hint on E0102")
         i = i + 1
     }
     unsafe a.destroy()

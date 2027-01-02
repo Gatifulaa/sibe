@@ -21,7 +21,7 @@ func assertE0625(a: *mem.Arena, src: string, name: string) {
         panic("expected E0625 in {}, got 0 errors", name)
     }
     unsafe msg := __ptr_to_str(an.errors.get(0))
-    if !bytes.strContains(msg, "E0625") {
+    if !msg.contains("E0625") {
         panic("expected E0625 in {}, got: {}", name, msg)
     }
 }
@@ -122,7 +122,7 @@ func test_unsafe_strict_arena_stmt_no_leak() {
     rBad := driver.loadPackageGraph(a, cfgBad)
     rmBad := os.removeFile(pBad)
     if rmBad == error { }
-    assert(!rBad.ok && bytes.strContains(rBad.err, "semantic analysis failed"), "unsafe ar.destroy() must not leak to ar.reset()")
+    assert(!rBad.ok && rBad.err.contains("semantic analysis failed"), "unsafe ar.destroy() must not leak to ar.reset()")
 
     srcOk := "import std/mem\nfunc main() {\n    let ar: mem.Arena = mem.createScratchArena()\n    unsafe ar.destroy()\n    unsafe ar.reset()\n}\n"
     pOk := os.joinPath(td, "sibe_unsafe_noleak_ok.sib")
@@ -134,7 +134,7 @@ func test_unsafe_strict_arena_stmt_no_leak() {
     rOk := driver.loadPackageGraph(a, cfgOk)
     rmOk := os.removeFile(pOk)
     if rmOk == error { }
-    assert(rOk.ok, bytes.strConcat("expected both unsafe calls to pass: ", rOk.err))
+    assert(rOk.ok, format("expected both unsafe calls to pass: {}", rOk.err))
 
     unsafe a.destroy()
 }
@@ -150,8 +150,8 @@ func test_unsafe_method_call_uses_note_not_broken_try() {
     sema.analyzeProgram(an, prog)
     assert(an.errors.len() >= usize(1), "expected E0625 for unsafe method call")
     unsafe msg := __ptr_to_str(an.errors.get(0))
-    assert(bytes.strContains(msg, "E0625"), "expected E0625 code")
-    assert(bytes.strContains(msg, "note:"), "expected note: instead of broken try:")
-    assert(!bytes.strContains(msg, "try:"), "must not emit broken try: without receiver")
+    assert(msg.contains("E0625"), "expected E0625 code")
+    assert(msg.contains("note:"), "expected note: instead of broken try:")
+    assert(!msg.contains("try:"), "must not emit broken try: without receiver")
     unsafe a.destroy()
 }
