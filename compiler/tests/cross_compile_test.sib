@@ -1,0 +1,252 @@
+import {
+    std/bytes
+    std/io
+    std/mem
+    std/os
+    backend/target
+    backend/toolchain
+    driver/driver
+}
+
+func rmBestEffort(p: string) {
+    r := os.removeFile(p)
+    if r == error { }
+}
+
+func rmDirBestEffort(p: string) {
+    r := os.removeDirAll(p)
+    if r == error { }
+}
+
+func mkdirBestEffort(p: string) {
+    r := os.makeDirAll(p)
+    if r == error { }
+}
+
+func writeBestEffort(p: string, s: string) {
+    r := io.writeFile(p, s)
+    if r == error {
+        assert(false, "failed to write temp test file")
+    }
+}
+
+func makeTempDir(tag: string) string {
+    pid := os.getPid()
+    name := format("sibe_cross_test_{}_{}", tag, pid)
+    dir := os.joinPath(os.tempDir(), name).copy()
+    rmDirBestEffort(dir)
+    mkdirBestEffort(dir)
+    dir
+}
+
+func assertTargetSpec(a: *mem.Arena, spec: string, expOs: string, expArch: string, expTriple: string, expPtrBits: i32, expObjExt: string, expExeExt: string) {
+    t := target.parseSpec(a, spec)
+    assert(t.valid, "target spec must be valid")
+    assert(t.os == expOs, "target os mismatch")
+    assert(t.arch == expArch, "target arch mismatch")
+    assert(t.triple == expTriple, "target triple mismatch")
+    assert(target.pointerBits(t) == expPtrBits, "target pointerBits mismatch")
+    assert(t.objExt == expObjExt, "target objExt mismatch")
+    assert(t.exeExt == expExeExt, "target exeExt mismatch")
+}
+
+@test
+func test_target_parse_all_8_and_aliases() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    // Canonical <os>/<arch> specs for all 8 targets
+    assertTargetSpec(a, "linux/amd64", "linux", "amd64", "x86_64-unknown-linux-gnu", 64, ".o", "")
+    assertTargetSpec(a, "linux/x86", "linux", "x86", "i686-unknown-linux-gnu", 32, ".o", "")
+    assertTargetSpec(a, "linux/arm64", "linux", "arm64", "aarch64-unknown-linux-gnu", 64, ".o", "")
+    assertTargetSpec(a, "windows/amd64", "windows", "amd64", "x86_64-pc-windows-msvc", 64, ".obj", ".exe")
+    assertTargetSpec(a, "windows/x86", "windows", "x86", "i686-pc-windows-msvc", 32, ".obj", ".exe")
+    assertTargetSpec(a, "windows/arm64", "windows", "arm64", "aarch64-pc-windows-msvc", 64, ".obj", ".exe")
+    assertTargetSpec(a, "darwin/amd64", "darwin", "amd64", "x86_64-apple-darwin", 64, ".o", "")
+    assertTargetSpec(a, "darwin/arm64", "darwin", "arm64", "arm64-apple-darwin", 64, ".o", "")
+
+    // LLVM triples
+    assertTargetSpec(a, "x86_64-unknown-linux-gnu", "linux", "amd64", "x86_64-unknown-linux-gnu", 64, ".o", "")
+    assertTargetSpec(a, "i686-unknown-linux-gnu", "linux", "x86", "i686-unknown-linux-gnu", 32, ".o", "")
+    assertTargetSpec(a, "aarch64-unknown-linux-gnu", "linux", "arm64", "aarch64-unknown-linux-gnu", 64, ".o", "")
+    assertTargetSpec(a, "x86_64-pc-windows-msvc", "windows", "amd64", "x86_64-pc-windows-msvc", 64, ".obj", ".exe")
+    assertTargetSpec(a, "i686-pc-windows-msvc", "windows", "x86", "i686-pc-windows-msvc", 32, ".obj", ".exe")
+    assertTargetSpec(a, "aarch64-pc-windows-msvc", "windows", "arm64", "aarch64-pc-windows-msvc", 64, ".obj", ".exe")
+    assertTargetSpec(a, "x86_64-apple-darwin", "darwin", "amd64", "x86_64-apple-darwin", 64, ".o", "")
+    assertTargetSpec(a, "aarch64-apple-darwin", "darwin", "arm64", "arm64-apple-darwin", 64, ".o", "")
+
+    // Common aliases
+    assertTargetSpec(a, "macos/x64", "darwin", "amd64", "x86_64-apple-darwin", 64, ".o", "")
+    assertTargetSpec(a, "osx/aarch64", "darwin", "arm64", "arm64-apple-darwin", 64, ".o", "")
+    assertTargetSpec(a, "windows/win32", "windows", "x86", "i686-pc-windows-msvc", 32, ".obj", ".exe")
+    assertTargetSpec(a, "linux/i386", "linux", "x86", "i686-unknown-linux-gnu", 32, ".o", "")
+
+    // Target metadata checks
+    w64 := target.windowsAMD64()
+    assert(w64.lldMachine == "x64", "windows/amd64 lldMachine")
+    wx86 := target.windowsX86()
+    assert(wx86.lldMachine == "x86", "windows/x86 lldMachine")
+    warm := target.windowsARM64()
+    assert(warm.lldMachine == "arm64", "windows/arm64 lldMachine")
+    assert(target.linuxAMD64().dynamicLinker.contains("ld-linux-x86-64"), "linux/amd64 dynamicLinker")
+    assert(target.linuxX86().dynamicLinker.contains("ld-linux.so.2"), "linux/x86 dynamicLinker")
+    assert(target.linuxARM64().dynamicLinker.contains("ld-linux-aarch64"), "linux/arm64 dynamicLinker")
+
+    // Invalid targets must fail cleanly
+    bad1 := target.parseSpec(a, "solaris/sparc")
+    assert(!bad1.valid && bad1.errMsg.len() > 0, "solaris/sparc must be rejected")
+    bad2 := target.parseSpec(a, "linux/riscv99")
+    assert(!bad2.valid && bad2.errMsg.len() > 0, "linux/riscv99 must be rejected")
+
+    unsafe a.destroy()
+}
+
+func emitAndCheckObj(a: *mem.Arena, srcFile: string, outDir: string, spec: string, ext: string, kind: string, expClass: u8, expMachine: u32) {
+    outObj := os.joinPath(outDir, format("probe_{}{}", kind, ext)).copy()
+    rmBestEffort(outObj)
+
+    cfg := driver.newBuildConfig(a)
+    cfg.inputFile = srcFile.copy()
+    cfg.outputFile = outObj.copy()
+    cfg.targetSpec = spec.copy()
+    cfg.emitObj = true
+    cfg.verifyIr = true
+    cfg.optLevel = 1
+    cfg.quiet = true
+
+    err := driver.runBuild(a, cfg).copy()
+    assert(err.len() == 0, format("emit-obj failed for {}: {}", spec, err))
+
+    data := io.readBytes(outObj)
+    if data == error {
+        assert(false, format("failed to read emitted object for {}", spec))
+        return
+    }
+    assert(data.len() > 32, format("emitted object too small for {}", spec))
+    if kind == "elf64_amd64" || kind == "elf32_x86" || kind == "elf64_arm64" {
+        assert(data.at(0) == 0x7F && data.at(1) == u8('E') && data.at(2) == u8('L') && data.at(3) == u8('F'), format("ELF magic mismatch for {}", spec))
+        assert(data.at(4) == expClass, format("ELF class mismatch for {}", spec))
+        eMachine := u32(data.at(18)) | (u32(data.at(19)) << 8)
+        assert(eMachine == expMachine, format("ELF e_machine mismatch for {}", spec))
+    } else if kind == "coff_amd64" || kind == "coff_x86" || kind == "coff_arm64" {
+        cMachine := u32(data.at(0)) | (u32(data.at(1)) << 8)
+        assert(cMachine == expMachine, format("COFF machine mismatch for {}", spec))
+    } else if kind == "macho_amd64" || kind == "macho_arm64" {
+        m := u32(data.at(0)) | (u32(data.at(1)) << 8) | (u32(data.at(2)) << 16) | (u32(data.at(3)) << 24)
+        ct := u32(data.at(4)) | (u32(data.at(5)) << 8) | (u32(data.at(6)) << 16) | (u32(data.at(7)) << 24)
+        assert(m == 0xFEEDFACF, format("Mach-O 64 magic mismatch for {}", spec))
+        assert(ct == expMachine, format("Mach-O cputype mismatch for {}", spec))
+    }
+}
+
+@test
+func test_cross_emit_obj_all_8_targets() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    dir := makeTempDir("emit_obj")
+    srcFile := os.joinPath(dir, "probe.sib")
+    src := "import std/bytes\nfunc main() {\n    let xs: List<i64> = []\n    xs.push(1)\n    xs.push(2)\n    xs.push(3)\n    let acc: i64 = xs.get(0) + xs.get(1) + xs.get(2)\n    b := bytes.fromString(\"ok\")\n    println(\"{}:{}\", b.len(), acc)\n}\n"
+    writeBestEffort(srcFile, src)
+
+    emitAndCheckObj(a, srcFile, dir, "linux/amd64", ".o", "elf64_amd64", 2, 62)
+    emitAndCheckObj(a, srcFile, dir, "linux/x86", ".o", "elf32_x86", 1, 3)
+    emitAndCheckObj(a, srcFile, dir, "linux/arm64", ".o", "elf64_arm64", 2, 183)
+    emitAndCheckObj(a, srcFile, dir, "windows/amd64", ".obj", "coff_amd64", 0, 0x8664)
+    emitAndCheckObj(a, srcFile, dir, "windows/x86", ".obj", "coff_x86", 0, 0x014C)
+    emitAndCheckObj(a, srcFile, dir, "windows/arm64", ".obj", "coff_arm64", 0, 0xAA64)
+    emitAndCheckObj(a, srcFile, dir, "darwin/amd64", ".o", "macho_amd64", 0, 0x01000007)
+    emitAndCheckObj(a, srcFile, dir, "darwin/arm64", ".o", "macho_arm64", 0, 0x0100000C)
+
+    rmDirBestEffort(dir)
+    unsafe a.destroy()
+}
+
+@test
+func test_cross_emit_ll_and_sysroot_resolution() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    dir := makeTempDir("sysroot")
+    srcFile := os.joinPath(dir, "hello.sib")
+    writeBestEffort(srcFile, "func main() {\n    println(\"hello\")\n}\n")
+
+    // emit-ll for linux/x86 must contain triple and core runtime definitions
+    llX86 := os.joinPath(dir, "hello_x86.ll")
+    cfg1 := driver.newBuildConfig(a)
+    cfg1.inputFile = srcFile.copy()
+    cfg1.outputFile = llX86.copy()
+    cfg1.targetSpec = "linux/x86"
+    cfg1.emitLl = true
+    cfg1.quiet = true
+    err1 := driver.runBuild(a, cfg1).copy()
+    assert(err1.len() == 0, format("emit-ll linux/x86 failed: {}", err1))
+    ir1 := io.readFile(llX86)
+    if ir1 == error {
+        assert(false, "failed to read linux/x86 IR")
+        unsafe a.destroy()
+        return
+    }
+    assert(ir1.contains("target triple = \"i686-unknown-linux-gnu\""), "linux/x86 triple missing")
+    assert(ir1.contains("@__sibe_alloc"), "linux/x86 IR must define @__sibe_alloc")
+    assert(ir1.contains("@__sibe_strlen"), "linux/x86 IR must define @__sibe_strlen")
+
+    // emit-ll for darwin/arm64 must contain triple and core runtime definitions
+    llArm := os.joinPath(dir, "hello_darwin_arm64.ll")
+    cfg2 := driver.newBuildConfig(a)
+    cfg2.inputFile = srcFile.copy()
+    cfg2.outputFile = llArm.copy()
+    cfg2.targetSpec = "darwin/arm64"
+    cfg2.emitLl = true
+    cfg2.quiet = true
+    err2 := driver.runBuild(a, cfg2).copy()
+    assert(err2.len() == 0, format("emit-ll darwin/arm64 failed: {}", err2))
+    ir2 := io.readFile(llArm)
+    if ir2 == error {
+        assert(false, "failed to read darwin/arm64 IR")
+        unsafe a.destroy()
+        return
+    }
+    assert(ir2.contains("target triple = \"arm64-apple-darwin\""), "darwin/arm64 triple missing")
+    assert(ir2.contains("@__sibe_alloc"), "darwin/arm64 IR must define @__sibe_alloc")
+    assert(ir2.contains("@__sibe_strlen"), "darwin/arm64 IR must define @__sibe_strlen")
+
+    // Fake Linux i386 sysroot resolution
+    linuxSr := os.joinPath(dir, "linux_sr")
+    linuxLib := os.joinPath(linuxSr, "usr/lib/i386-linux-gnu")
+    mkdirBestEffort(linuxLib)
+    writeBestEffort(os.joinPath(linuxLib, "Scrt1.o"), "x")
+    writeBestEffort(os.joinPath(linuxLib, "crti.o"), "x")
+    writeBestEffort(os.joinPath(linuxLib, "crtn.o"), "x")
+    lx86 := target.linuxX86()
+    lres := toolchain.findLinuxCRTFiles(a, &lx86, linuxSr)
+    assert(lres.err.len() == 0, format("findLinuxCRTFiles i386 sysroot failed: {}", lres.err))
+    assert(lres.crt1.contains("i386-linux-gnu") && lres.crt1.endsWith("Scrt1.o"), "crt1 must resolve in i386 sysroot")
+    assert(lres.crti.contains("i386-linux-gnu") && lres.crti.endsWith("crti.o"), "crti must resolve in i386 sysroot")
+    assert(lres.crtn.contains("i386-linux-gnu") && lres.crtn.endsWith("crtn.o"), "crtn must resolve in i386 sysroot")
+
+    // Fake Windows arm64 sysroot resolution
+    winSr := os.joinPath(dir, "win_sr")
+    winCrt := os.joinPath(os.joinPath(os.joinPath(winSr, "crt"), "lib"), "arm64")
+    winUcrt := os.joinPath(os.joinPath(os.joinPath(os.joinPath(winSr, "sdk"), "lib"), "ucrt"), "arm64")
+    winUm := os.joinPath(os.joinPath(os.joinPath(os.joinPath(winSr, "sdk"), "lib"), "um"), "arm64")
+    mkdirBestEffort(winCrt)
+    mkdirBestEffort(winUcrt)
+    mkdirBestEffort(winUm)
+    writeBestEffort(os.joinPath(winCrt, "msvcrt.lib"), "x")
+    writeBestEffort(os.joinPath(winCrt, "vcruntime.lib"), "x")
+    writeBestEffort(os.joinPath(winCrt, "legacy_stdio_definitions.lib"), "x")
+    writeBestEffort(os.joinPath(winUcrt, "ucrt.lib"), "x")
+    writeBestEffort(os.joinPath(winUm, "kernel32.lib"), "x")
+    wres := toolchain.findWindowsCRTPaths(a, "arm64", winSr)
+    assert(wres.err.len() == 0, format("findWindowsCRTPaths arm64 sysroot failed: {}", wres.err))
+    assert(wres.libDirs.len() >= 3, "findWindowsCRTPaths must include sysroot dirs")
+
+    // Explicit sysroot overrides macOS SDK detection
+    customSdk := os.joinPath(dir, "fake_macos_sdk")
+    sdkGot := toolchain.findMacOSSDK(a, customSdk)
+    assert(sdkGot == customSdk, "findMacOSSDK must prefer explicit sysroot")
+
+    rmDirBestEffort(dir)
+    unsafe a.destroy()
+}
