@@ -592,7 +592,7 @@ jobs:
         run: |
           "${RUNNER_TEMP}/run-target.sh" << 'EOF'
           cd compiler
-          "../stage3/sibe${{ matrix.ext }}" test . --verify-ir
+          SIBE_TEST_ONLINE_TLS=1 "../stage3/sibe${{ matrix.ext }}" test . --verify-ir
           EOF
 
       - name: Measure peak RSS with /usr/bin/time -v (linux-x86_64)

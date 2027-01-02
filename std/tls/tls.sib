@@ -1,0 +1,929 @@
+import std/bytes
+import std/net
+import std/os
+import std/time
+
+const MAX_TLS_READ: usize = 67108864
+const TLS_KIND_CLOSED: i32 = -1
+const TLS_KIND_OPENSSL: i32 = 1
+const TLS_KIND_SCHANNEL: i32 = 2
+const TLS_KIND_NETWORK: i32 = 3
+
+const SEC_E_OK: i32 = 0
+const SEC_I_CONTINUE_NEEDED: i32 = 590610
+const SEC_I_CONTEXT_EXPIRED: i32 = 590615
+const SEC_I_RENEGOTIATE: i32 = 590625
+const SEC_E_INCOMPLETE_MESSAGE: i32 = -2146893032
+
+const MAX_TLS_HANDSHAKE_STEPS: i32 = 64
+const TLS_RECV_CHUNK: usize = 16384
+
+struct SchannelState {
+    cred: [u8; 16],
+    ctx: [u8; 16],
+    hasCtx: i32,
+    insecure: i32,
+    eof: i32,
+    hdrLen: u32,
+    trlLen: u32,
+    maxMsg: u32,
+    timeoutMs: i64,
+    hostC: ?*u8,
+    encBuf: ?*u8,
+    encLen: usize,
+    encCap: usize,
+    plainBuf: ?*u8,
+    plainOff: usize,
+    plainLen: usize,
+    plainCap: usize
+}
+
+func hasNulInBytes(p: *u8, n: usize) bool {
+    let i: usize = 0
+    while i < n {
+        unsafe b := p[i]
+        if b == 0 {
+            return true
+        }
+        i = i + 1
+    }
+    false
+}
+
+func isIpLiteral(host: string) bool {
+    if net.parseIpv4(host) != null {
+        return true
+    }
+    host.contains(":")
+}
+
+func allocCStr(s: string) !*u8 {
+    n := s.len()
+    unsafe p := __alloc(n + 1)
+    unsafe if __ptr_to_usize(p) == 0 {
+        return error(12, "out of memory")
+    }
+    if n > 0 {
+        unsafe __memcpy(p, __str_to_ptr(s), n)
+    }
+    unsafe p[n] = 0
+    p
+}
+
+func remainingMs(deadlineMs: i64, timeoutMs: i64) !i64 {
+    if timeoutMs <= 0 {
+        return 0
+    }
+    rem := deadlineMs - time.nowMs()
+    if rem <= 0 {
+        return error(if os.isWindows() : i32(10060) ? (if os.isMacOS() : i32(60) ? i32(110)), "TLS operation timed out")
+    }
+    rem
+}
+
+func tcpSendAll(fd: i64, data: *u8, total: usize) !void {
+    let sent: usize = 0
+    while sent < total {
+        unsafe p := __ptr_add(data, sent)
+        unsafe n := __net_write(fd, p, total - sent)
+        if n < 0 {
+            return error(i32(0 - n), "TLS socket write failed")
+        }
+        if n == 0 {
+            return error(32, "TLS socket closed during write")
+        }
+        sent = sent + usize(n)
+    }
+}
+
+func schEnsureEncCap(st: *SchannelState, need: usize) !void {
+    if need <= st.encCap {
+        return
+    }
+    let nextCap: usize = if st.encCap == 0 : usize(16384) ? st.encCap
+    while nextCap < need {
+        nextCap = nextCap * 2
+    }
+    unsafe nb := __alloc(nextCap)
+    unsafe if __ptr_to_usize(nb) == 0 {
+        return error(12, "out of memory")
+    }
+    if st.encLen > 0 {
+        unsafe __memcpy(nb, st.encBuf, st.encLen)
+    }
+    if st.encCap > 0 {
+        unsafe __free(st.encBuf)
+    }
+    st.encBuf = nb
+    st.encCap = nextCap
+}
+
+func schEnsurePlainCap(st: *SchannelState, need: usize) !void {
+    if need <= st.plainCap {
+        return
+    }
+    let nextCap: usize = if st.plainCap == 0 : usize(16384) ? st.plainCap
+    while nextCap < need {
+        nextCap = nextCap * 2
+    }
+    unsafe nb := __alloc(nextCap)
+    unsafe if __ptr_to_usize(nb) == 0 {
+        return error(12, "out of memory")
+    }
+    rem := st.plainLen - st.plainOff
+    if rem > 0 {
+        unsafe src := __ptr_add(st.plainBuf, st.plainOff)
+        unsafe __memcpy(nb, src, rem)
+    }
+    if st.plainCap > 0 {
+        unsafe __free(st.plainBuf)
+    }
+    st.plainBuf = nb
+    st.plainOff = 0
+    st.plainLen = rem
+    st.plainCap = nextCap
+}
+
+func schShiftEncExtra(st: *SchannelState, extraLen: usize) {
+    if extraLen == 0 {
+        st.encLen = 0
+        return
+    }
+    if extraLen >= st.encLen {
+        return
+    }
+    off := st.encLen - extraLen
+    if st.encBuf == null {
+        st.encLen = 0
+        return
+    }
+    let eb: *u8 = st.encBuf
+    unsafe {
+        let i: usize = 0
+        while i < extraLen {
+            eb[i] = eb[off + i]
+            i = i + 1
+        }
+    }
+    st.encLen = extraLen
+}
+
+func schRecvMore(fd: i64, st: *SchannelState) !bool {
+    schEnsureEncCap(st, st.encLen + TLS_RECV_CHUNK)
+    unsafe dst := __ptr_add(st.encBuf, st.encLen)
+    unsafe n := __net_read(fd, dst, TLS_RECV_CHUNK)
+    if n < 0 {
+        return error(i32(0 - n), "TLS socket read failed")
+    }
+    if n == 0 {
+        return false
+    }
+    st.encLen = st.encLen + usize(n)
+    true
+}
+
+func schFreeRawState(st: *SchannelState) {
+    if st.hostC != null {
+        unsafe __free(st.hostC)
+        st.hostC = null
+    }
+    if st.encCap > 0 {
+        unsafe __free(st.encBuf)
+        st.encBuf = null
+        st.encCap = 0
+    }
+    if st.plainCap > 0 {
+        unsafe __free(st.plainBuf)
+        st.plainBuf = null
+        st.plainCap = 0
+    }
+    unsafe __free(st as *u8)
+}
+
+func schCredPtr(st: *SchannelState) *u8 {
+    unsafe st as *u8
+}
+
+func schCtxPtr(st: *SchannelState) *u8 {
+    unsafe __ptr_add(st as *u8, 16)
+}
+
+func schSendTokenIfAny(fd: i64, tokPtrOut: *u8, tokLenOut: *u8) !void {
+    let tokPtr: ?*u8 = null
+    let tokLen: usize = 0
+    unsafe {
+        let tp: *u64 = tokPtrOut as *u64
+        let tl: *usize = tokLenOut as *usize
+        tokPtr = __usize_to_ptr(usize(*tp))
+        tokLen = *tl
+        if sizeof(usize) == 4 {
+            let tp32: *u32 = tokPtrOut as *u32
+            tokPtr = __usize_to_ptr(usize(*tp32))
+        }
+    }
+    if tokPtr != null && tokLen > 0 {
+        let sCode: i32 = 0
+        let sMsg: string = ""
+        sRes := tcpSendAll(fd, tokPtr, tokLen)
+        if sRes == error {
+            sCode = sRes.code
+            sMsg = sRes.msg.copy()
+        }
+        unsafe __win_sch_free_buf(tokPtr)
+        if sCode != 0 {
+            return error(sCode, sMsg)
+        }
+        return
+    }
+    if tokPtr != null {
+        unsafe __win_sch_free_buf(tokPtr)
+    }
+}
+
+func schHandshake(fd: i64, st: *SchannelState, deadlineMs: i64, renegotiate: bool) !void {
+    unsafe tokPtrOut := __alloc(8)
+    unsafe tokLenOut := __alloc(8)
+    unsafe extraLenOut := __alloc(8)
+    unsafe if __ptr_to_usize(tokPtrOut) == 0 || __ptr_to_usize(tokLenOut) == 0 || __ptr_to_usize(extraLenOut) == 0 {
+        if __ptr_to_usize(tokPtrOut) != 0 { __free(tokPtrOut) }
+        if __ptr_to_usize(tokLenOut) != 0 { __free(tokLenOut) }
+        if __ptr_to_usize(extraLenOut) != 0 { __free(extraLenOut) }
+        return error(12, "out of memory")
+    }
+
+    let first: bool = !renegotiate
+    let step: i32 = 0
+    let ok: bool = false
+    let errCode: i32 = 71
+    let errMsg: string = "TLS handshake failed"
+
+    while step < MAX_TLS_HANDSHAKE_STEPS {
+        rem := remainingMs(deadlineMs, st.timeoutMs)
+        if st.timeoutMs > 0 {
+            unsafe _ := __net_set_timeout(fd, 0, rem)
+        }
+        if !first && st.encLen == 0 {
+            got := schRecvMore(fd, st)
+            if got == error {
+                errCode = got.code
+                errMsg = got.msg.copy()
+                break
+            }
+            if !got {
+                errCode = 5
+                errMsg = "TLS handshake interrupted by EOF"
+                break
+            }
+        }
+        unsafe {
+            let zero64: *u64 = tokPtrOut as *u64
+            *zero64 = 0
+            let zeroLen: *u64 = tokLenOut as *u64
+            *zeroLen = 0
+            let zeroEx: *u64 = extraLenOut as *u64
+            *zeroEx = 0
+        }
+        let inPtr: ?*u8 = if first : null ? st.encBuf
+        let inLen: usize = if first : usize(0) ? st.encLen
+        let rc: i32 = 0
+        unsafe rc = __win_sch_init_ctx(schCredPtr(st), schCtxPtr(st), if first : i32(1) ? i32(0), st.insecure, st.hostC, inPtr, inLen, tokPtrOut, tokLenOut, extraLenOut, schCtxPtr(st))
+
+        if rc == SEC_E_INCOMPLETE_MESSAGE {
+            if first {
+                errCode = 71
+                errMsg = "unexpected incomplete message on initial TLS handshake"
+                break
+            }
+            got := schRecvMore(fd, st)
+            if got == error {
+                errCode = got.code
+                errMsg = got.msg.copy()
+                break
+            }
+            if !got {
+                errCode = 5
+                errMsg = "TLS handshake interrupted by EOF"
+                break
+            }
+            step = step + 1
+            continue
+        }
+
+        if rc == SEC_I_CONTINUE_NEEDED || rc == SEC_E_OK {
+            st.hasCtx = 1
+            first = false
+            stRes := schSendTokenIfAny(fd, tokPtrOut, tokLenOut)
+            if stRes == error {
+                errCode = stRes.code
+                errMsg = stRes.msg.copy()
+                break
+            }
+            let extraLen: usize = 0
+            unsafe {
+                let exP: *usize = extraLenOut as *usize
+                extraLen = *exP
+            }
+            schShiftEncExtra(st, extraLen)
+            if rc == SEC_E_OK {
+                ok = true
+                break
+            }
+            step = step + 1
+            continue
+        }
+
+        // Handshake failure (including untrusted/mismatched certificate)
+        errCode = 71
+        errMsg = "TLS handshake or certificate verification failed"
+        break
+    }
+
+    unsafe {
+        __free(tokPtrOut)
+        __free(tokLenOut)
+        __free(extraLenOut)
+    }
+
+    if !ok {
+        return error(errCode, errMsg)
+    }
+    if step >= MAX_TLS_HANDSHAKE_STEPS {
+        return error(71, "TLS handshake exceeded step limit")
+    }
+}
+
+func schQuerySizes(st: *SchannelState) !void {
+    unsafe hdrP := __alloc(4)
+    unsafe trlP := __alloc(4)
+    unsafe maxP := __alloc(4)
+    unsafe if __ptr_to_usize(hdrP) == 0 || __ptr_to_usize(trlP) == 0 || __ptr_to_usize(maxP) == 0 {
+        if __ptr_to_usize(hdrP) != 0 { __free(hdrP) }
+        if __ptr_to_usize(trlP) != 0 { __free(trlP) }
+        if __ptr_to_usize(maxP) != 0 { __free(maxP) }
+        return error(12, "out of memory")
+    }
+    unsafe rc := __win_sch_query_sizes(schCtxPtr(st), hdrP, trlP, maxP)
+    let hdr: u32 = 0
+    let trl: u32 = 0
+    let mx: u32 = 0
+    unsafe {
+        hdr = *(hdrP as *u32)
+        trl = *(trlP as *u32)
+        mx = *(maxP as *u32)
+        __free(hdrP)
+        __free(trlP)
+        __free(maxP)
+    }
+    if rc != 0 {
+        return error(71, "failed to query Schannel stream sizes")
+    }
+    st.hdrLen = hdr
+    st.trlLen = trl
+    st.maxMsg = mx
+}
+
+func schWriteAll(fd: i64, st: *SchannelState, data: *u8, total: usize) !usize {
+    let maxChunk: usize = if st.maxMsg > 0 : usize(st.maxMsg) ? usize(16384)
+    let pktCap: usize = usize(st.hdrLen) + maxChunk + usize(st.trlLen)
+    unsafe pkt := __alloc(pktCap)
+    unsafe if __ptr_to_usize(pkt) == 0 {
+        return error(12, "out of memory")
+    }
+    unsafe totOut := __alloc(4)
+    unsafe if __ptr_to_usize(totOut) == 0 {
+        __free(pkt)
+        return error(12, "out of memory")
+    }
+    let sent: usize = 0
+    let errCode: i32 = 0
+    let errMsg: string = ""
+    while sent < total {
+        rem := total - sent
+        chunk := if rem > maxChunk : maxChunk ? rem
+        unsafe {
+            dst := __ptr_add(pkt, usize(st.hdrLen))
+            src := __ptr_add(data, sent)
+            __memcpy(dst, src, chunk)
+            *(totOut as *u32) = 0
+        }
+        unsafe rc := __win_sch_encrypt(schCtxPtr(st), i32(st.hdrLen), i32(st.trlLen), pkt, i32(chunk), totOut)
+        if rc != 0 {
+            errCode = 32
+            errMsg = "TLS encryption failed"
+            break
+        }
+        let wireLen: usize = 0
+        unsafe wireLen = usize(*(totOut as *u32))
+        sRes := tcpSendAll(fd, pkt, wireLen)
+        if sRes == error {
+            errCode = sRes.code
+            errMsg = sRes.msg.copy()
+            break
+        }
+        sent = sent + chunk
+    }
+    unsafe {
+        __free(totOut)
+        __free(pkt)
+    }
+    if errCode != 0 {
+        if sent > 0 {
+            return sent
+        }
+        return error(errCode, errMsg)
+    }
+    sent
+}
+
+func schReadInto(fd: i64, st: *SchannelState, dst: *bytes.Bytes, maxBytes: usize) !?usize {
+    if st.plainOff < st.plainLen {
+        avail := st.plainLen - st.plainOff
+        take := if avail > maxBytes : maxBytes ? avail
+        unsafe src := __ptr_add(st.plainBuf, st.plainOff)
+        dst.appendRaw(src, take)
+        st.plainOff = st.plainOff + take
+        if st.plainOff >= st.plainLen {
+            st.plainOff = 0
+            st.plainLen = 0
+        }
+        return take
+    }
+    if st.eof != 0 {
+        return null
+    }
+
+    unsafe dOffP := __alloc(4)
+    unsafe dLenP := __alloc(4)
+    unsafe exLenP := __alloc(4)
+    unsafe if __ptr_to_usize(dOffP) == 0 || __ptr_to_usize(dLenP) == 0 || __ptr_to_usize(exLenP) == 0 {
+        if __ptr_to_usize(dOffP) != 0 { __free(dOffP) }
+        if __ptr_to_usize(dLenP) != 0 { __free(dLenP) }
+        if __ptr_to_usize(exLenP) != 0 { __free(exLenP) }
+        return error(12, "out of memory")
+    }
+
+    let outCount: usize = 0
+    let isEof: bool = false
+    let errCode: i32 = 0
+    let errMsg: string = ""
+    let iters: i32 = 0
+
+    while iters < 4096 {
+        iters = iters + 1
+        if st.encLen == 0 {
+            got := schRecvMore(fd, st)
+            if got == error {
+                errCode = got.code
+                errMsg = got.msg.copy()
+                break
+            }
+            if !got {
+                st.eof = 1
+                isEof = true
+                break
+            }
+        }
+        unsafe {
+            *(dOffP as *u32) = 0
+            *(dLenP as *u32) = 0
+            *(exLenP as *u32) = 0
+        }
+        unsafe rc := __win_sch_decrypt(schCtxPtr(st), st.encBuf, i32(st.encLen), dOffP, dLenP, exLenP)
+        if rc == SEC_E_INCOMPLETE_MESSAGE {
+            got := schRecvMore(fd, st)
+            if got == error {
+                errCode = got.code
+                errMsg = got.msg.copy()
+                break
+            }
+            if !got {
+                st.eof = 1
+                isEof = true
+                break
+            }
+            continue
+        }
+        let dOff: usize = 0
+        let dLen: usize = 0
+        let exLen: usize = 0
+        unsafe {
+            dOff = usize(*(dOffP as *u32))
+            dLen = usize(*(dLenP as *u32))
+            exLen = usize(*(exLenP as *u32))
+        }
+        if rc == SEC_E_OK {
+            if dLen > 0 {
+                let take: usize = if dLen > maxBytes : maxBytes ? dLen
+                unsafe pData := __ptr_add(st.encBuf, dOff)
+                dst.appendRaw(pData, take)
+                outCount = take
+                if dLen > take {
+                    left := dLen - take
+                    spRes := schEnsurePlainCap(st, left)
+                    if spRes == error {
+                        errCode = spRes.code
+                        errMsg = spRes.msg.copy()
+                        break
+                    }
+                    unsafe {
+                        pLeft := __ptr_add(pData, take)
+                        __memcpy(st.plainBuf, pLeft, left)
+                    }
+                    st.plainOff = 0
+                    st.plainLen = left
+                }
+            }
+            schShiftEncExtra(st, exLen)
+            if outCount > 0 {
+                break
+            }
+            continue
+        }
+        if rc == SEC_I_CONTEXT_EXPIRED {
+            st.eof = 1
+            isEof = true
+            break
+        }
+        if rc == SEC_I_RENEGOTIATE {
+            schShiftEncExtra(st, exLen)
+            let dl: i64 = if st.timeoutMs > 0 : (time.nowMs() + st.timeoutMs) ? i64(0)
+            hsRes := schHandshake(fd, st, dl, true)
+            if hsRes == error {
+                errCode = hsRes.code
+                errMsg = hsRes.msg.copy()
+                break
+            }
+            qsRes := schQuerySizes(st)
+            if qsRes == error {
+                errCode = qsRes.code
+                errMsg = qsRes.msg.copy()
+                break
+            }
+            continue
+        }
+        errCode = 5
+        errMsg = "TLS record decryption failed"
+        break
+    }
+
+    unsafe {
+        __free(dOffP)
+        __free(dLenP)
+        __free(exLenP)
+    }
+
+    if errCode != 0 {
+        return error(errCode, errMsg)
+    }
+    if isEof {
+        return null
+    }
+    if outCount == 0 {
+        return error(5, "TLS read exceeded iteration limit")
+    }
+    outCount
+}
+
+func schCloseState(fd: i64, st: *SchannelState) {
+    if st.hasCtx != 0 && fd >= 0 {
+        unsafe tokPtrOut := __alloc(8)
+        unsafe tokLenOut := __alloc(8)
+        unsafe if __ptr_to_usize(tokPtrOut) != 0 && __ptr_to_usize(tokLenOut) != 0 {
+            *(tokPtrOut as *u64) = 0
+            *(tokLenOut as *u64) = 0
+            rc := __win_sch_shutdown_token(schCredPtr(st), schCtxPtr(st), tokPtrOut, tokLenOut)
+            if rc >= 0 {
+                ig := schSendTokenIfAny(fd, tokPtrOut, tokLenOut)
+                if ig == error { }
+            }
+        }
+        unsafe {
+            if __ptr_to_usize(tokPtrOut) != 0 { __free(tokPtrOut) }
+            if __ptr_to_usize(tokLenOut) != 0 { __free(tokLenOut) }
+        }
+    }
+    unsafe __win_sch_close(schCredPtr(st), schCtxPtr(st), st.hasCtx)
+    if fd >= 0 {
+        unsafe _ := __net_close(fd)
+    }
+    schFreeRawState(st)
+}
+
+pub {
+    struct TlsStream {
+        pub kind: i32,
+        pub fd: i64,
+        pub handle: ?*u8
+    }
+
+    func connect(host: string, port: u16, timeoutMs: i64 = 0, insecureSkipVerify: bool = false) !TlsStream {
+        if host.len() == 0 {
+            return error(22, "empty TLS host")
+        }
+        if host.indexOf("\0") != null {
+            return error(22, "TLS host contains NUL byte")
+        }
+        deadlineMs := if timeoutMs > 0 : (time.nowMs() + timeoutMs) ? i64(0)
+        isIp := if isIpLiteral(host) : i32(1) ? i32(0)
+        ins := if insecureSkipVerify : i32(1) ? i32(0)
+        hostC := allocCStr(host)
+
+        if os.isMacOS() {
+            unsafe errP := __alloc(4)
+            unsafe if __ptr_to_usize(errP) == 0 {
+                __free(hostC)
+                return error(12, "out of memory")
+            }
+            unsafe *(errP as *i32) = 0
+            unsafe h := __tls_nw_connect(hostC, port, timeoutMs, isIp, ins, errP)
+            let ec: i32 = 0
+            unsafe {
+                ec = *(errP as *i32)
+                __free(errP)
+                __free(hostC)
+            }
+            if h == null {
+                return error(if ec != 0 : ec ? 71, if ec == 93 : "Network.framework TLS unavailable" ? "TLS connection failed")
+            }
+            return TlsStream{kind: TLS_KIND_NETWORK, fd: -1, handle: h}
+        }
+
+        tcpRes := net.connect(host, port, timeoutMs)
+        if tcpRes == error {
+            unsafe __free(hostC)
+            return error(tcpRes.code, tcpRes.msg.copy())
+        }
+        let tcp: net.TcpStream = tcpRes
+        fd := tcp.fd
+        // Transfer socket ownership out of `tcp` so drop does not close it early
+        tcp.fd = -1
+
+        if timeoutMs > 0 {
+            rem := remainingMs(deadlineMs, timeoutMs)
+            unsafe _ := __net_set_timeout(fd, 0, rem)
+        }
+
+        if os.isWindows() {
+            unsafe rawSt := __alloc(sizeof(SchannelState))
+            unsafe if __ptr_to_usize(rawSt) == 0 {
+                __net_close(fd)
+                __free(hostC)
+                return error(12, "out of memory")
+            }
+            unsafe {
+                let zi: usize = 0
+                while zi < sizeof(SchannelState) {
+                    rawSt[zi] = 0
+                    zi = zi + 1
+                }
+            }
+            unsafe st := rawSt as *SchannelState
+            st.insecure = ins
+            st.timeoutMs = timeoutMs
+            st.hostC = hostC
+            unsafe acq := __win_sch_acquire(ins, schCredPtr(st))
+            if acq != 0 {
+                unsafe _ := __net_close(fd)
+                schFreeRawState(st)
+                return error(71, "failed to acquire Schannel credentials")
+            }
+            hsRes := schHandshake(fd, st, deadlineMs, false)
+            if hsRes == error {
+                schCloseState(fd, st)
+                return error(hsRes.code, hsRes.msg.copy())
+            }
+            qsRes := schQuerySizes(st)
+            if qsRes == error {
+                schCloseState(fd, st)
+                return error(qsRes.code, qsRes.msg.copy())
+            }
+            if timeoutMs > 0 {
+                unsafe _ := __net_set_timeout(fd, 0, timeoutMs)
+            }
+            return TlsStream{kind: TLS_KIND_SCHANNEL, fd: fd, handle: rawSt}
+        }
+
+        // Linux: OpenSSL runtime dlopen/dlsym
+        unsafe errP := __alloc(4)
+        unsafe if __ptr_to_usize(errP) == 0 {
+            __net_close(fd)
+            __free(hostC)
+            return error(12, "out of memory")
+        }
+        unsafe *(errP as *i32) = 0
+        unsafe h := __tls_ossl_connect(fd, hostC, isIp, ins, errP)
+        let ec: i32 = 0
+        unsafe {
+            ec = *(errP as *i32)
+            __free(errP)
+            __free(hostC)
+        }
+        if h == null {
+            unsafe _ := __net_close(fd)
+            return error(if ec != 0 : ec ? 71, if ec == 93 : "OpenSSL libssl.so.3/libssl.so.1.1 not found" ? "TLS handshake or certificate verification failed")
+        }
+        TlsStream{kind: TLS_KIND_OPENSSL, fd: fd, handle: h}
+    }
+}
+
+pub impl TlsStream {
+    func isValid(s: *TlsStream) bool {
+        s.kind > 0 && s.handle != null
+    }
+
+    func readInto(s: *TlsStream, dst: *bytes.Bytes, maxBytes: usize) !?usize {
+        if !s.isValid() {
+            return error(22, "TLS stream is closed")
+        }
+        if maxBytes == 0 {
+            return usize(0)
+        }
+        cap := if maxBytes > MAX_TLS_READ : MAX_TLS_READ ? maxBytes
+        if s.kind == TLS_KIND_SCHANNEL {
+            unsafe st := s.handle as *SchannelState
+            return schReadInto(s.fd, st, dst, cap)
+        }
+        unsafe scratch := __alloc(cap)
+        unsafe if __ptr_to_usize(scratch) == 0 {
+            return error(12, "out of memory")
+        }
+        let n: isize = 0
+        if s.kind == TLS_KIND_OPENSSL {
+            unsafe n = __tls_ossl_read(s.handle, scratch, cap)
+        } else {
+            unsafe n = __tls_nw_read(s.handle, scratch, cap)
+        }
+        if n < 0 {
+            unsafe __free(scratch)
+            return error(i32(0 - n), "TLS read failed")
+        }
+        if n == 0 {
+            unsafe __free(scratch)
+            return null
+        }
+        un := usize(n)
+        dst.appendRaw(scratch, un)
+        unsafe __free(scratch)
+        un
+    }
+
+    func readBytes(s: *TlsStream, maxBytes: usize) !?bytes.Bytes {
+        if !s.isValid() {
+            return error(22, "TLS stream is closed")
+        }
+        let out: bytes.Bytes = bytes.withCap(if maxBytes > 16384 : usize(16384) ? (if maxBytes == 0 : usize(16) ? maxBytes))
+        let isEof: bool = false
+        let errCode: i32 = 0
+        let errMsg: string = ""
+        if true {
+            r := s.readInto(&out, maxBytes)
+            if r == error {
+                errCode = r.code
+                errMsg = r.msg.copy()
+                r = null
+            }
+            if errCode == 0 && r == null {
+                isEof = true
+            }
+        }
+        if errCode != 0 {
+            return error(errCode, errMsg)
+        }
+        if isEof {
+            return null
+        }
+        out
+    }
+
+    func read(s: *TlsStream, maxBytes: usize) !?string {
+        rbOpt := s.readBytes(maxBytes)
+        if rbOpt == null {
+            return null
+        }
+        let rb: bytes.Bytes = rbOpt
+        if hasNulInBytes(rb.dataPtr(), rb.len()) {
+            return error(22, "NUL byte in text stream")
+        }
+        rb.toString()
+    }
+
+    func writeBytes(s: *TlsStream, buf: *bytes.Bytes) !usize {
+        if !s.isValid() {
+            return error(22, "TLS stream is closed")
+        }
+        total := buf.len()
+        if total == 0 {
+            return usize(0)
+        }
+        ptr := buf.dataPtr()
+        if s.kind == TLS_KIND_SCHANNEL {
+            unsafe st := s.handle as *SchannelState
+            return schWriteAll(s.fd, st, ptr, total)
+        }
+        let sent: usize = 0
+        while sent < total {
+            unsafe p := __ptr_add(ptr, sent)
+            let n: isize = 0
+            if s.kind == TLS_KIND_OPENSSL {
+                unsafe n = __tls_ossl_write(s.handle, p, total - sent)
+            } else {
+                unsafe n = __tls_nw_write(s.handle, p, total - sent)
+            }
+            if n < 0 {
+                if sent > 0 {
+                    return sent
+                }
+                return error(i32(0 - n), "TLS write failed")
+            }
+            if n == 0 {
+                if sent > 0 {
+                    return sent
+                }
+                return error(32, "TLS write returned 0 bytes")
+            }
+            sent = sent + usize(n)
+        }
+        sent
+    }
+
+    func write(s: *TlsStream, data: string) !usize {
+        if !s.isValid() {
+            return error(22, "TLS stream is closed")
+        }
+        total := data.len()
+        if total == 0 {
+            return usize(0)
+        }
+        unsafe ptr := __str_to_ptr(data)
+        if s.kind == TLS_KIND_SCHANNEL {
+            unsafe st := s.handle as *SchannelState
+            return schWriteAll(s.fd, st, ptr, total)
+        }
+        let sent: usize = 0
+        while sent < total {
+            unsafe p := __ptr_add(ptr, sent)
+            let n: isize = 0
+            if s.kind == TLS_KIND_OPENSSL {
+                unsafe n = __tls_ossl_write(s.handle, p, total - sent)
+            } else {
+                unsafe n = __tls_nw_write(s.handle, p, total - sent)
+            }
+            if n < 0 {
+                if sent > 0 {
+                    return sent
+                }
+                return error(i32(0 - n), "TLS write failed")
+            }
+            if n == 0 {
+                if sent > 0 {
+                    return sent
+                }
+                return error(32, "TLS write returned 0 bytes")
+            }
+            sent = sent + usize(n)
+        }
+        sent
+    }
+
+    func setTimeout(s: *TlsStream, timeoutMs: i64) !void {
+        if !s.isValid() {
+            return error(22, "TLS stream is closed")
+        }
+        if s.kind == TLS_KIND_NETWORK {
+            unsafe rc := __tls_nw_set_timeout(s.handle, timeoutMs)
+            if rc != 0 {
+                return error(if rc < 0 : i32(0 - rc) ? rc, "failed to set TLS timeout")
+            }
+            return
+        }
+        if s.kind == TLS_KIND_SCHANNEL {
+            unsafe st := s.handle as *SchannelState
+            st.timeoutMs = timeoutMs
+        }
+        unsafe rc := __net_set_timeout(s.fd, 0, timeoutMs)
+        if rc != 0 {
+            return error(if rc < 0 : i32(0 - rc) ? rc, "failed to set TLS socket timeout")
+        }
+    }
+
+    func close(s: *TlsStream) {
+        if s.kind == TLS_KIND_SCHANNEL && s.handle != null {
+            unsafe st := s.handle as *SchannelState
+            schCloseState(s.fd, st)
+        } else if s.kind == TLS_KIND_OPENSSL && s.handle != null {
+            unsafe _ := __tls_ossl_close(s.handle)
+            if s.fd >= 0 {
+                unsafe _ := __net_close(s.fd)
+            }
+        } else if s.kind == TLS_KIND_NETWORK && s.handle != null {
+            unsafe _ := __tls_nw_close(s.handle)
+        }
+        s.kind = TLS_KIND_CLOSED
+        s.fd = -1
+        s.handle = null
+    }
+
+    func drop(self: *TlsStream) {
+        self.close()
+    }
+}

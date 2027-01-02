@@ -382,12 +382,12 @@ func test_std_http_redirects_and_security() {
     assertEq(ftpErr, i32(22))
 
     let tlsErr: i32 = 0
-    tlsRes := http.get("https://127.0.0.1/secure", timeoutMs: 300)
+    tlsRes := http.get("https://127.0.0.1:1/secure", timeoutMs: 300)
     if tlsRes == error {
         tlsErr = tlsRes.code
         tlsRes = http.response(0, "")
     }
-    assertEq(tlsErr, i32(93))
+    assert(tlsErr != 0 && tlsErr != 93, "https must attempt real TLS and fail on closed port")
 
     srvARes := http.listen("127.0.0.1:0")
     if srvARes == error { panic("server A listen failed") }

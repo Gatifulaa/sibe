@@ -4,6 +4,7 @@ import {
     std/os
     backend/syscalls
     backend/syscalls_net
+    backend/syscalls_tls
     backend/target
     backend/toolchain
 }
@@ -99,6 +100,36 @@ func test_chmod_and_connect_timeout_ir_targets() {
     assert(wx86Net.contains("define internal i32 @__sibe_net_connect_timeout("), "windows x86 connect_timeout def")
     assert(wx86Net.contains("@ioctlsocket("), "windows x86 connect_timeout toggles nonblocking")
     assert(wx86Net.contains("call x86_stdcallcc i32 @connect("), "windows x86 connect_timeout stdcall connect")
+
+    unsafe a.destroy()
+}
+
+@test
+func test_tls_emitter_ir_targets() {
+    let raw: mem.Arena = mem.createScratchArena()
+    let a: *mem.Arena = &raw
+
+    let wx86Tgt: target.Target = target.parseSpec(a, "i686-pc-windows-msvc")
+    wx86Tls := syscalls_tls.emitTlsOps(a, wx86Tgt, true, "ptr", "ptr", "ptr", "ptr", "i32", "x86_stdcallcc ")
+    assert(wx86Tls.contains("call x86_stdcallcc i32 @AcquireCredentialsHandleA("), "windows x86 AcquireCredentialsHandleA stdcall")
+    assert(wx86Tls.contains("call x86_stdcallcc i32 @InitializeSecurityContextA("), "windows x86 InitializeSecurityContextA stdcall")
+    assert(wx86Tls.contains("call x86_stdcallcc i32 @EncryptMessage("), "windows x86 EncryptMessage stdcall")
+    assert(wx86Tls.contains("call x86_stdcallcc i32 @DecryptMessage("), "windows x86 DecryptMessage stdcall")
+    assert(!wx86Tls.contains("trunc i32"), "windows x86 must not emit invalid trunc i32 to i32")
+    assert(!wx86Tls.contains("zext i32 "), "windows x86 must not emit invalid zext i32 to i32")
+
+    let lx86Tgt: target.Target = target.parseSpec(a, "i686-unknown-linux-gnu")
+    lx86Tls := syscalls_tls.emitTlsOps(a, lx86Tgt, true, "ptr", "ptr", "ptr", "ptr", "i32", "")
+    assert(lx86Tls.contains("call ptr @dlopen("), "linux x86 dlopen")
+    assert(lx86Tls.contains("i32 (ptr, i32, i32, ptr)*"), "linux x86 SSL_ctrl uses 32-bit long")
+    assert(!lx86Tls.contains("trunc i32"), "linux x86 must not emit invalid trunc i32 to i32")
+    assert(!lx86Tls.contains("sext i32 "), "linux x86 must not emit invalid sext i32 to i32")
+
+    let armTgt: target.Target = target.parseSpec(a, "aarch64-apple-darwin")
+    armTls := syscalls_tls.emitTlsOps(a, armTgt, true, "ptr", "ptr", "ptr", "ptr", "i64", "")
+    assert(armTls.contains("store ptr @_NSConcreteStackBlock,"), "darwin arm64 stack block ABI")
+    assert(armTls.contains("@__sibe_nw_p_create_secure_tcp"), "darwin arm64 Network.framework secure tcp")
+    assert(armTls.contains("atomicrmw xchg ptr %fp, i32 1 acq_rel"), "darwin arm64 atomic recv timeout guard")
 
     unsafe a.destroy()
 }
