@@ -23,6 +23,41 @@ import {
     backend/toolchain
 }
 
+func isTestRunnerLine(line: string) bool {
+    bytes.strStartsWith(line, "running ") ||
+    bytes.strStartsWith(line, "  [PASS] ") ||
+    bytes.strStartsWith(line, "  [FAIL] ") ||
+    bytes.strStartsWith(line, "    assertion failed") ||
+    bytes.strStartsWith(line, "test result: ")
+}
+
+func runTestCaptured(exePath: string, emptyArgs: list.StrList) i32 {
+    res := os.exec(exePath, emptyArgs)
+    if res.exitCode != 0 {
+        if bytes.strLen(res.stdout) > 0 {
+            _ := io.writeStdout(res.stdout)
+        }
+        if bytes.strLen(res.stderr) > 0 {
+            _ := io.writeStderr(res.stderr)
+        }
+        return res.exitCode
+    }
+    lines := bytes.strSplit(res.stdout, "\n")
+    let i: usize = 0
+    while i < lines.len() {
+        ln := bytes.strTrimRight(lines.get(i))
+        if isTestRunnerLine(ln) {
+            if bytes.strStartsWith(ln, "test result: ") {
+                _ := io.writeStdout("\n")
+            }
+            _ := io.writeStdout(ln)
+            _ := io.writeStdout("\n")
+        }
+        i = i + 1
+    }
+    res.exitCode
+}
+
 pub {
     const VERSION: string = "0.1.0"
 
@@ -529,6 +564,7 @@ func visitUnit(
     state: *arena_map.ArenaStrMap,
     byKey: *arena_map.ArenaStrMap,
     graphRes: *GraphResult,
+    quiet: bool,
     errOut: *string
 ) ?*LoadedPkg {
     if state.get(importKey) != null {
@@ -548,7 +584,9 @@ func visitUnit(
 
     prog := parser.parseProgram(a, source, displayPath)
     if prog.errors.len() > 0 {
-        printProgParseErrors(a, prog)
+        if !quiet {
+            printProgParseErrors(a, prog)
+        }
         *errOut = arena_list.arenaConcat(a, "parse failed in ", displayPath)
         return null
     }
@@ -587,7 +625,7 @@ func visitUnit(
         fromDep := depRoots.has(firstSeg)
         qual := importQualifier(a, impPath, ir.pkgDir, fromDep)
 
-        depOpt := visitUnit(a, ir.key, ir.displayPath, ir.pkgDir, ir.src, qual, depRoots, extraRoots, state, byKey, graphRes, errOut)
+        depOpt := visitUnit(a, ir.key, ir.displayPath, ir.pkgDir, ir.src, qual, depRoots, extraRoots, state, byKey, graphRes, quiet, errOut)
         if depOpt == null {
             return null
         }
@@ -657,7 +695,9 @@ func visitUnit(
     }
 
     sema.analyzeProgram(unit.analyzer, prog)
-    printAnalyzerDiagnostics(unit.analyzer)
+    if !quiet {
+        printAnalyzerDiagnostics(unit.analyzer)
+    }
     if unit.analyzer.errors.len() > 0 {
         *errOut = arena_list.arenaConcat(a, "semantic analysis failed in ", displayPath)
         return null
@@ -846,8 +886,9 @@ pub {
             i = i + 1
         }
 
+        quietDiags := cfg.quiet && !cfg.testMode
         let errMsg: string = ""
-        entryOpt := visitUnit(a, absEntry, cfg.inputFile, os.dirName(absEntry), entrySrc, "Main", cfg.depRoots, roots, state, byKey, res, &errMsg)
+        entryOpt := visitUnit(a, absEntry, cfg.inputFile, os.dirName(absEntry), entrySrc, "Main", cfg.depRoots, roots, state, byKey, res, quietDiags, &errMsg)
         if entryOpt == null {
             res.err = if bytes.strLen(errMsg) > 0 : errMsg ? "compilation failed"
             return res
@@ -887,7 +928,7 @@ pub {
                     }
                     unsafe usedPkgs.set(candPkg, __str_to_ptr("1"))
                     let tfErr: string = ""
-                    tOpt := visitUnit(a, absTf, tf, os.dirName(absTf), tSrc, candPkg, cfg.depRoots, roots, state, byKey, res, &tfErr)
+                    tOpt := visitUnit(a, absTf, tf, os.dirName(absTf), tSrc, candPkg, cfg.depRoots, roots, state, byKey, res, quietDiags, &tfErr)
                     if tOpt == null {
                         res.err = if bytes.strLen(tfErr) > 0 : tfErr ? "test compilation failed"
                         return res
@@ -1408,7 +1449,7 @@ pub {
             return 1
         }
         let emptyArgs: list.StrList = list.newStrList()
-        rc := execChildDirect(a, cfg.outputFile, &emptyArgs, 0)
+        rc := runTestCaptured(cfg.outputFile, emptyArgs)
         if bytes.strLen(tmpDir) > 0 {
             _ := os.removeDirAll(tmpDir)
         }
